@@ -4372,8 +4372,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             if clear_combat {
                 unsafe {
-                    let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-                    let _ = clear_ped_tasks_real_locked(ped);
+                    let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
                 }
                 clear_combat = false;
                 tracing::info!(
@@ -4490,8 +4489,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if entering_vehicle && client_vehicle != Some(c_veh) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                    let _ = clear_ped_tasks_real_locked(c_ped);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                 }
                 tracing::info!(
                     "intimacy[escort]: cancelled ambient vehicle re-entry task for negotiation client ped={c_ped:#x}"
@@ -4512,8 +4510,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                     let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
                     let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                    let _ = clear_ped_tasks_real_locked(c_ped);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                     task_leave_vehicle_locked(c_ped, c_veh, flags)
                 };
                 tracing::info!(
@@ -4590,8 +4587,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 let _ = unlock_vehicle_doors_locked(c_veh);
                                 let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                                 let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
-                                let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                                let _ = clear_ped_tasks_real_locked(c_ped);
+                                let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                                 task_leave_vehicle_locked(c_ped, c_veh, flags)
                             };
                             tracing::info!(
@@ -4640,7 +4636,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         st.last_drive_cmd_ms = now_ms;
                         let ok = unsafe {
                             let _ = unlock_vehicle_doors_locked(c_veh);
-                            let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
+                            let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                             task_leave_vehicle_locked(c_ped, c_veh, 0)
                         };
                         tracing::info!(
@@ -4662,8 +4658,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         if first_cmd {
                             unsafe {
                                 let _ =
-                                    clear_ped_tasks_immediately_real_locked(c_ped, false);
-                                let _ = clear_ped_tasks_real_locked(c_ped);
+                                    clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                             }
                         }
                         let ok = unsafe {

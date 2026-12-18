@@ -1211,8 +1211,7 @@ fn lookup_recruited_orig_rel(history: &[(usize, u32, u32)], ped: usize, handle: 
 unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> (Option<GroupId16>, u32) {
     unsafe {
         let _ = remove_ped_from_group_locked(mandy);
-        let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-        let _ = clear_ped_tasks_real_locked(mandy);
+        let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
     }
     let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
     let Some(group) = (unsafe { get_ped_group_index_locked(player) }) else {
@@ -1230,7 +1229,7 @@ unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -
     let mut in_group = unsafe { is_ped_in_group_of_locked(mandy, &group, false) };
     if !in_group {
         unsafe {
-            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
             let _ = set_ped_as_group_member_locked(mandy, &group);
             let _ = set_ped_never_leaves_group_locked(mandy, &group, true);
         }
@@ -1658,13 +1657,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
 
         unsafe {
-            let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-            crate::rva::clear_ped_tasks_real_locked(ped);
+            let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
         }
         let (rel_before, rel_after, block_ok) = unsafe {
             let _ = remove_ped_from_group_locked(ped);
-            let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-            let _ = clear_ped_tasks_real_locked(ped);
+            let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
             configure_companion_ped_locked(ped, true)
         };
         record_recruited_ped(&mut st.recruited_history, ped, rel_before);
@@ -1783,8 +1780,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
                 let (rel_before, _, _) = unsafe {
                     let _ = remove_ped_from_group_locked(ped);
-                    let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-                    let _ = clear_ped_tasks_real_locked(ped);
+                    let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
                     configure_companion_ped_locked(ped, true)
                 };
                 unsafe {
@@ -2083,7 +2079,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
                 let (group, rel_before) = if st.adopted_world_ped {
                     unsafe {
-                        let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                        let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                         let _ = task_follow_nav_mesh_to_coord_locked(
                             mandy,
                             ppos,
@@ -2551,7 +2547,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                         if !entering {
                             unsafe {
-                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                                 let _ = task_enter_vehicle_locked(
                                     mandy,
                                     player_veh,
@@ -2574,7 +2570,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                         if !leaving {
                             unsafe {
-                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                                 let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
                             }
                             tracing::warn!(
@@ -2590,7 +2586,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                         if !leaving {
                             unsafe {
-                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                                 let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
                             }
                             tracing::warn!(
