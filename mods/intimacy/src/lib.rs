@@ -114,6 +114,7 @@ static LAST_KB_KEY_MS: AtomicU64 = AtomicU64::new(0);
 /// Live last-used input device (`true` = Keyboard & Mouse, `false` = Controller) so the game's native
 /// `CUiPrompt::m_controls` switches seamlessly between KB+M keycap icons and controller button icons.
 static ACTIVE_INPUT_KBM: AtomicBool = AtomicBool::new(true);
+static FOLLOWUP_LOCK_BLOCKED: AtomicBool = AtomicBool::new(false);
 /// Keyboard Numpad nudge target: `0` = Actor 0 (Jason), `1` = Actor 1 (Mandy), `2` = Whole Scene (Both).
 static NUDGE_MODE: AtomicU8 = AtomicU8::new(2);
 
@@ -178,6 +179,10 @@ pub(crate) fn is_scene_active() -> bool {
 
 pub(crate) fn is_kbm_input_active() -> bool {
     ACTIVE_INPUT_KBM.load(Ordering::Relaxed)
+}
+
+pub(crate) fn followup_lock_blocked() -> bool {
+    FOLLOWUP_LOCK_BLOCKED.load(Ordering::Acquire)
 }
 
 struct SceneSession {
@@ -431,6 +436,13 @@ fn is_kb_prompt_active(
         return false;
     }
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
+}
+
+fn followup_lock_input_blocked(keys: &KeyLatch, pad: &gamepad::PadState) -> bool {
+    keys.held(keybinds::VK_RBUTTON)
+        || keys.prev_held(keybinds::VK_RBUTTON)
+        || pad.any_held(gamepad::BTN_LT)
+        || pad.prev_any_held(gamepad::BTN_LT)
 }
 
 /// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
@@ -1284,6 +1296,7 @@ fn tick_frame() {
     }
 
     if !game_is_foreground() {
+        FOLLOWUP_LOCK_BLOCKED.store(false, Ordering::Release);
         mouse::set_capture(false);
         let _ = mouse::take_bind_wheel();
         let _ = mouse::take_mouse_activity();
@@ -1327,6 +1340,8 @@ fn tick_frame() {
     static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
     let rmb_held = keys.held(keybinds::VK_RBUTTON);
     let lt_held = pad.held(gamepad::BTN_LT);
+    let followup_blocked = !active && followup_lock_input_blocked(&keys, &pad);
+    FOLLOWUP_LOCK_BLOCKED.store(followup_blocked, Ordering::Release);
     if (rmb_held || lt_held)
         && (keys.pressed(keybinds::VK_RBUTTON)
             || pad.pressed(gamepad::BTN_LT)
@@ -1342,8 +1357,9 @@ fn tick_frame() {
         };
         let (setup, capture, takeover, packets, started) = mouse::diagnostic_snapshot();
         let crib = bootycall::crib_prompts_visible();
+        let visible_slots = prompt::diagnostic_visible_slots();
         tracing::info!(
-            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
             is_kbm_input_active(),
             binds.crib_used_pad_modifiers(),
             binds.crib_used_kb_modifiers().as_slice(),
@@ -1398,12 +1414,12 @@ fn tick_frame() {
     let dismiss_kb_is_combo = dismiss_k.0.modifier != 0 || dismiss_k.1.modifier != 0;
     let dismiss_p = binds.get_pad(keybinds::PadAction::SendHome);
 
-    let spend_custom = crib_vis
+    let spend_custom = !followup_blocked && crib_vis
         && (kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods)
             || pad_act_ex(keybinds::PadAction::SpendTime, crib_mods));
-    let dismiss_kb_pressed = !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
+    let dismiss_kb_pressed = !followup_blocked && !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
     let dismiss_pad_pressed =
-        !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
+        !followup_blocked && !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
     // Singular binds (e.g. `R`/`V`/`C` on KB or `Y`/`X` on pad) only dismiss at the crib while the
     // prompt is shown so reloading, entering cars, or jumping outside the crib never accidentally
     // dismisses Mandy/escorts; 2-input combos (e.g. `Ctrl+R`, `LB+X`, `LT+X`) dismiss anytime.
@@ -1429,13 +1445,13 @@ fn tick_frame() {
         kb_any,
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
-    let (prompt_primary, prompt_secondary) = if crib_vis {
+    let (prompt_primary, prompt_secondary) = if crib_vis && !followup_blocked {
         prompt::poll_triggered(kb_active)
     } else {
         prompt::reset_trigger_latches();
         (false, false)
     };
-    let (furn_primary, furn_secondary) = if !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target() {
+    let (furn_primary, furn_secondary) = if !followup_blocked && !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target() {
         prompt::poll_furniture_triggered()
     } else {
         prompt::reset_furniture_latch();
@@ -3147,10 +3163,22 @@ mod device_view_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_kb_prompt_active, should_allow_native_crib_slot};
+    use super::{followup_lock_input_blocked, is_kb_prompt_active, should_allow_native_crib_slot, KeyLatch};
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
+
+    #[test]
+    fn followup_controls_wait_until_lock_release_frame_passes() {
+        let idle = KeyLatch::from_test_state(&[], &[], 0);
+        let no_pad = PadState::from_masks(0, 0);
+        let rmb = crate::keybinds::VK_RBUTTON;
+        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[], &[rmb], 0), &no_pad));
+        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[rmb], &[], 0), &no_pad));
+        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(0, BTN_LT)));
+        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(BTN_LT, 0)));
+        assert!(!followup_lock_input_blocked(&idle, &no_pad));
+    }
 
     #[test]
     fn kb_prompt_active_never_fires_on_controller_release_frame() {

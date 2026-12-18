@@ -14,7 +14,7 @@
 //!    - In-dance native `CUiPrompt` controls: `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit`,
 //!      `[B] Stop Dancing` (KB+M & Controller).
 //! 2. **Twerk Anywhere (On Foot):**
-//!    - While aiming / holding target lock, press **`F`** (KB) or **`Y`** (Controller) to toggle street twerking;
+//!    - While aiming / holding target lock, press **`F`** (KB) or **`Y`** (Controller) to start street twerking;
 //!      no NPC needs to be targeted.
 //!    - Streams/plays the game's real `scripted@non_interactive_events@ped_twerk@showoff_twerk` (standing &
 //!      hands-on-ground twerk loops) and `ambient@scenarios@stand@dance@twerk@female_a/b` clips.
@@ -2466,14 +2466,18 @@ pub fn tick_frame(
 
     let club_owns_prompts = crate::strip_club::owns_escort_prompts();
 
+    let Ok(mut st) = STATE.lock() else { return };
+    let followup_blocked = street_followup_blocked(&st, crate::followup_lock_blocked());
+
     // Poll native CUiPrompt slots [6..9] ONLY when `strip_club` does not own them this frame.
     let (p_primary, p_secondary, p_cancel) = if club_owns_prompts {
+        (false, false, false)
+    } else if followup_blocked || twerk_toggle_pressed {
+        crate::prompt::reset_escort_latches();
         (false, false, false)
     } else {
         crate::prompt::poll_escort_triggered()
     };
-
-    let Ok(mut st) = STATE.lock() else { return };
 
     // 1) Scan nearby stripper pole every 250ms when on foot & idle (no active companion / solicitation ride)
     if in_veh.is_none() && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle && !companion_active {
@@ -2512,47 +2516,46 @@ pub fn tick_frame(
         st.nearby_pole = None;
     }
 
-    // 2) Handle Street Twerk Toggle (`RMB + F` on KB or `LT + Y` on Controller)
-    if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none() {
-        match st.dance_mode {
-            DanceMode::None if st.solicit == SolicitPhase::Idle => {
-                st.dance_mode = DanceMode::StreetTwerk;
-                st.move_idx = 0;
-                queue_move_anim(&mut st, now);
-                let indoors = get_interior_at_coords(ppos) != 0;
-                if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
-                    st.solicit = SolicitPhase::Soliciting;
-                    st.client_entered_phase_ms = now;
-                    st.last_traffic_scan_ms = 0;
-                    set_desired_objective(
-                        &mut st,
-                        Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
-                    );
-                    undress::request_toast(
-                        "STREET SOLICITING",
-                        "Twerking on the street! Wait for a guy to pull up.",
-                        3.5,
-                    );
-                } else {
-                    undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
-                }
-                tracing::info!(
-                    "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
-                    st.solicit
-                );
-            }
-            DanceMode::StreetTwerk | DanceMode::Pole { .. } => {
-                let was_soliciting = st.solicit == SolicitPhase::Soliciting;
-                let restore_outfit = !crate::strip_club::is_on_shift();
-                stop_dance_inner(&mut st, restore_outfit);
-                if was_soliciting {
-                    st.solicit = SolicitPhase::Idle;
-                    set_desired_objective(&mut st, None);
-                }
-                tracing::info!("intimacy[dance]: stopped dancing via toggle");
-            }
-            _ => {}
+    // 2) Start Street Twerk (`RMB + F` on KB or `LT + Y` on Controller)
+    let mut just_started_twerk = false;
+    if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+        && can_start_street_twerk(&st)
+    {
+        st.dance_mode = DanceMode::StreetTwerk;
+        just_started_twerk = true;
+        st.move_idx = 0;
+        queue_move_anim(&mut st, now);
+        let indoors = get_interior_at_coords(ppos) != 0;
+        if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
+            st.solicit = SolicitPhase::Soliciting;
+            st.client_entered_phase_ms = now;
+            st.last_traffic_scan_ms = 0;
+            set_desired_objective(
+                &mut st,
+                Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
+            );
+            undress::request_toast(
+                "STREET SOLICITING",
+                "Twerking on the street! Wait for a guy to pull up.",
+                3.5,
+            );
+        } else {
+            undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
         }
+        tracing::info!(
+            "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
+            st.solicit
+        );
+    } else if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+        && matches!(st.dance_mode, DanceMode::Pole { .. })
+    {
+        let was_soliciting = st.solicit == SolicitPhase::Soliciting;
+        stop_dance_inner(&mut st, !crate::strip_club::is_on_shift());
+        if was_soliciting {
+            st.solicit = SolicitPhase::Idle;
+            set_desired_objective(&mut st, None);
+        }
+        tracing::info!("intimacy[dance]: stopped dancing via toggle");
     }
 
     // 3) Handle Starting Pole Dance (`[X / G] Dance on Pole` avoids apartment interaction conflicts).
@@ -2622,7 +2625,7 @@ pub fn tick_frame(
     }
 
     // 4) Handle In-Dance Controls (Cycle Move / Strip Outfit / Stop)
-    if st.dance_mode != DanceMode::None && !just_started_pole {
+    if st.dance_mode != DanceMode::None && !just_started_pole && !just_started_twerk {
         // Ensure script-thread native pole camera keeps ticking every frame while on a pole.
         if matches!(st.dance_mode, DanceMode::Pole { .. }) {
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -3605,7 +3608,7 @@ pub fn tick_frame(
         let handed_back = st.was_club_owned;
         st.was_club_owned = false;
         let (want_p, want_s, want_c) =
-            compute_desired_prompts(&st, ppos, in_veh, companion_active, twerk_aim_held);
+            compute_desired_prompts(&st, ppos, in_veh, companion_active, twerk_aim_held, crate::followup_lock_blocked());
         set_desired_prompts(&mut st, want_p, want_s, want_c);
         if handed_back {
             st.prompts_dirty = true;
@@ -3638,14 +3641,24 @@ pub fn tick_frame(
     }
 }
 
+fn can_start_street_twerk(st: &EscortState) -> bool {
+    st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
+}
+
+fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
+    lock_blocked
+        && (st.dance_mode == DanceMode::StreetTwerk || st.solicit != SolicitPhase::Idle)
+}
+
 fn compute_desired_prompts(
     st: &EscortState,
     ppos: Vec3,
     in_veh: Option<usize>,
     companion_active: bool,
     twerk_aim_held: bool,
+    lock_blocked: bool,
 ) -> (Option<&'static str>, Option<&'static str>, Option<&'static str>) {
-    if companion_active {
+    if companion_active || street_followup_blocked(st, lock_blocked) {
         return (None, None, None);
     }
     match st.solicit {
@@ -5261,14 +5274,47 @@ mod tests {
         let mut state = EscortState::new();
         state.solicit = SolicitPhase::FollowToCar;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
 
         state.deal_cancelled = true;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
             (None, None, None)
+        );
+    }
+
+    #[test]
+    fn street_followups_yield_to_target_lock_without_disabling_start() {
+        let mut state = EscortState::new();
+        assert!(can_start_street_twerk(&state));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            (Some("Start Street Twerk"), None, None)
+        );
+
+        state.dance_mode = DanceMode::StreetTwerk;
+        assert!(!can_start_street_twerk(&state));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            (None, None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false).0,
+            Some("Next Twerk Style")
+        );
+
+        state.dance_mode = DanceMode::None;
+        state.solicit = SolicitPhase::FollowToCar;
+        assert!(!can_start_street_twerk(&state));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            (None, None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
+            (None, Some("Cancel Deal"), None)
         );
     }
 

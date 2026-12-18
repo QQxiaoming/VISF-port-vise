@@ -577,6 +577,9 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 unsafe { set_prompt_text_cstr(base, slot.ptr, lbl) };
                 slot.last_text.clear();
                 slot.last_text.push_str(lbl);
+                if slot.visible {
+                    tracing::info!("intimacy[prompt-diag]: slot={:#x} label={lbl:?}", slot.ptr);
+                }
             }
             if !slot.visible {
                 unsafe {
@@ -586,6 +589,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = true;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
+                tracing::info!("intimacy[prompt-diag]: slot={:#x} shown label={lbl:?}", slot.ptr);
             }
         }
         _ => {
@@ -597,9 +601,20 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = false;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
+                tracing::info!("intimacy[prompt-diag]: slot={:#x} hidden label={:?}", slot.ptr, slot.last_text);
             }
         }
     }
+}
+
+pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    Some(
+        mgr.slots.iter().enumerate()
+            .filter(|(_, slot)| slot.visible)
+            .map(|(index, slot)| (index, slot.last_text.clone()))
+            .collect(),
+    )
 }
 
 #[inline]

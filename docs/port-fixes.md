@@ -67,6 +67,8 @@
 
 **状态：键鼠入口及既有舞蹈操作已有实机通过；手柄入口仍待验证，本轮未改动入口逻辑。**
 
+- 本次改动待实机验证：保留 `RMB + F` / `LT + Y` 开始，热舞和客户流程进行时持有锁定键不触发后续操作；松开后使用原有提示操作，停止热舞使用 `Stop Twerking`。
+- 所有同伴的后续互动也采用同样保护，锁定期间暂时隐藏对应提示并忽略操作（包括自定义同伴组合键）；原生选择对话框和场景内操作不受该保护影响。
 - [x] 键鼠按住 `RMB + F` 可在没有 NPC 锁定目标时开始街头热舞。
 - [ ] 手柄按住 `LT + Y` 可在没有 NPC 锁定目标时开始街头热舞。
 - [x] 按住目标锁定键时显示“开始街头热舞”提示。
@@ -191,6 +193,8 @@
 - Pester Imani 图片日志确认代码绑定为 `tiled=txd=0xE420B45DECA66029`、`txn=0xCDBA1E30`；这只证明请求的 key 正确，不证明运行器加载了 patched texture payload。
 - 本地 `game-data/ttdb_ui.ttpf` 经 patcher `--status` 检查仍为 Stock（52-Slot SHA `2f2f83...`），而最新 `play.log/visf.log` 没有任何 `vise-vfs` / `ttdb_ui` redirect 命中。因此当前实机“错误图片”首先应判定为资源安装/加载链问题，而不是 TXD/TXN hash 错误。
 - 场景相机使用 `share-host-IAT`；IAT hook 收到 Raw Input 包，但 `orbit_packets=0`。下一版日志进一步拆分 relative、absolute、button、wheel 包类型。
+- 人物名称出现但原生互动按钮有时消失，Jason 和 Lucia 均会遇到；原因尚未确认。Flirt 和 Lucia 的 `Start Street Twerk` 均可能在锁定时显示使用 `INPUT_CONTEXT_Y` 的 `CUiPrompt`，存在提示控制桶竞争的可能，但现有日志不能证明故障发生时的提示状态或因果关系，需实机对照验证。
+- 诊断版记录 `intimacy[prompt-diag]` 的 VISF 提示显示、文本变化和隐藏，以及 `intimacy[lock-diag]` 中的 `visf_prompt_slots` 快照（`None` 表示当时互斥锁忙，并非没有提示）。复现时分别记录 Jason/Lucia 的人物、时间、原生按钮和 VISF 提示是否可见，并对照正常与异常情况；日志只反映 VISF 自身状态，不能直接证明原生提示是否显示或受其影响。
 - `play.log.err` 包含 2842 次 `live_*.dll+0x2d1b3d` first-chance exception，栈一致经过 `modmee.asi -> vise_core.dll`，运行期间被处理；另有一次 fatal `vise-menu.asi+0xc664e`（读取 `0x18`），需要 VISE `vise-menu.asi` 对应 PDB/源码版本进一步符号化。
 - NVIDIA shader heap 已确认实际为 2048MiB，本次无 `0x887A0005`。
 

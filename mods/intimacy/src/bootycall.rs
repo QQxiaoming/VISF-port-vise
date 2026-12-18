@@ -1920,6 +1920,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     let can_interact = !phone_open
                         && !modal_open
                         && !scene_active
+                        && !crate::followup_lock_blocked()
                         && !escort_busy
                         && !is_on_mission()
                         && ((pveh.is_some() && pveh == mveh)
@@ -2797,6 +2798,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let can_scan_context = !phone_open
                 && !modal_open
                 && !scene_active
+                && !crate::followup_lock_blocked()
                 && ((jason_veh.is_some() && jason_veh == mandy_veh)
                     || (jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M));
 
