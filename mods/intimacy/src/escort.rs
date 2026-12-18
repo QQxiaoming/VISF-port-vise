@@ -44,7 +44,7 @@ use crate::rva::{
     ANIM_FLAG_EXTRACT_INITIAL_OFFSET, ANIM_FLAG_LOOPING, ANIM_FLAG_NOT_INTERRUPTABLE,
     ANIM_FLAG_OVERRIDE_PHYSICS, ANIM_FLAG_USE_KINEMATIC_PHYSICS, DEFAULT_NAVMESH_FINAL_HEADING,
     DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT,
-    TASK_ID_ENTER_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
+    TASK_ID_ENTER_VEHICLE, TASK_ID_LEAVE_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
     TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
     add_native_blip_modifier_locked, add_player_cash_locked, clear_native_blip_route_locked,
     clear_native_objective_text, clear_ped_tasks_immediately_real_locked,
@@ -108,9 +108,8 @@ fn client_dismiss_needs_combat_cleanup(phase: SolicitPhase) -> bool {
 }
 
 fn client_must_stay_on_foot(phase: SolicitPhase, now_ms: u64, hold_until_ms: u64) -> bool {
-    phase == SolicitPhase::ClientWalkingToPlayer
-        || (matches!(phase, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
-            && now_ms < hold_until_ms)
+    matches!(phase, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
+        && now_ms < hold_until_ms
 }
 
 const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
@@ -4429,6 +4428,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) },
                 0 | 1
             );
+            let leaving_vehicle = matches!(
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) },
+                0 | 1
+            );
             if entering_vehicle && client_vehicle != Some(c_veh) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
@@ -4439,6 +4442,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     "intimacy[escort]: cancelled ambient vehicle re-entry task for negotiation client ped={c_ped:#x}"
                 );
             } else if client_vehicle == Some(c_veh)
+                && !leaving_vehicle
                 && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 900
             {
                 let flags = if now_ms.saturating_sub(st.client_entered_phase_ms) >= 2_800 {
@@ -4447,6 +4451,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     0
                 };
                 st.last_drive_cmd_ms = now_ms;
+                st.client_exited_car_cmd_sent = true;
                 let ok = unsafe {
                     let _ = unlock_vehicle_doors_locked(c_veh);
                     let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
@@ -4496,6 +4501,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             SolicitPhase::ClientWalkingToPlayer => {
                 if ped_current_vehicle(c_ped) == Some(c_veh) {
+                    let leaving_vehicle = matches!(
+                        unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) },
+                        0 | 1
+                    );
                     // First bring the car to a smooth stop; then task client out via TASK_LEAVE_VEHICLE.
                     if st.last_drive_cmd_ms == 0 {
                         st.last_drive_cmd_ms = now_ms;
@@ -4511,6 +4520,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         let elapsed = now_ms.saturating_sub(st.client_entered_phase_ms);
                         let ready_to_exit = car_slow || elapsed >= 1_600;
                         if ready_to_exit
+                            && !leaving_vehicle
                             && (!st.client_exited_car_cmd_sent
                                 || now_ms.saturating_sub(st.last_drive_cmd_ms) >= 2_800)
                         {
@@ -5248,7 +5258,11 @@ mod tests {
     #[test]
     fn client_stays_out_of_car_through_five_minute_negotiation_window() {
         let deadline = 10_000 + CLIENT_NEGOTIATION_HOLD_MS;
-        assert!(client_must_stay_on_foot(SolicitPhase::ClientWalkingToPlayer, 0, 0));
+        assert!(!client_must_stay_on_foot(
+            SolicitPhase::ClientWalkingToPlayer,
+            0,
+            0
+        ));
         assert!(client_must_stay_on_foot(
             SolicitPhase::ClientWaiting,
             deadline - 1,

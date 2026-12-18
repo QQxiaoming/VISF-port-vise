@@ -25,7 +25,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use crate::math::Vec3;
 use crate::rva::{
     ActiveProtagonist, DEFAULT_NAVMESH_FINAL_HEADING, GroupId16, JASON_MODEL_KEY, LUCIA_MODEL_KEY, MANDY_MODEL_KEY,
-    MANDY_PIPEWORK_OUTFIT_ID, MANDY_PROMPT_NAME_HASH, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT, active_protagonist,
+    MANDY_PIPEWORK_OUTFIT_ID, MANDY_PROMPT_NAME_HASH, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT,
+    TASK_ID_ENTER_VEHICLE, TASK_ID_LEAVE_VEHICLE, active_protagonist,
     add_native_blip_modifier_locked, clear_native_blip_route_locked,
     clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked,
     configure_companion_ped_locked, create_native_blip_at_coords_locked, default_model_look,
@@ -692,6 +693,7 @@ struct BootycallState {
     flee_sample_mpos: Vec3,
     flee_sample_dist: f32,
     last_follow_recover_ms: u64,
+    last_follow_group_recover_ms: u64,
     last_flee_recover_ms: u64,
     /// Original `CRelationshipGroup` hash of each recruited companion `(ped, handle, orig_rel_hash)`
     /// so dismissal and "Dismiss All Followers" cleanly restore ambient relationship & flags.
@@ -722,6 +724,7 @@ impl BootycallState {
             flee_sample_mpos: Vec3::ZERO,
             flee_sample_dist: 0.0,
             last_follow_recover_ms: 0,
+            last_follow_group_recover_ms: 0,
             last_flee_recover_ms: 0,
             recruited_history: Vec::new(),
         }
@@ -1416,6 +1419,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
     st.flee_sample_ms = 0;
     st.flee_sample_dist = 0.0;
     st.last_follow_recover_ms = 0;
+    st.last_follow_group_recover_ms = 0;
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
@@ -1456,6 +1460,7 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     st.flee_sample_ms = 0;
     st.flee_sample_dist = 0.0;
     st.last_follow_recover_ms = 0;
+    st.last_follow_group_recover_ms = 0;
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
@@ -1646,6 +1651,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.flee_sample_ms = 0;
         st.flee_sample_dist = 0.0;
         st.last_follow_recover_ms = 0;
+        st.last_follow_group_recover_ms = 0;
         st.last_flee_recover_ms = 0;
         ACTIVE_MODEL_KEY.store(model_key, Ordering::Release);
         ACTIVE_MANDY_PED.store(ped, Ordering::Release);
@@ -1655,8 +1661,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let _ = clear_ped_tasks_immediately_real_locked(ped, false);
             crate::rva::clear_ped_tasks_real_locked(ped);
         }
-        let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "flirt_adopt") };
+        let (rel_before, rel_after, block_ok) = unsafe {
+            let _ = remove_ped_from_group_locked(ped);
+            let _ = clear_ped_tasks_immediately_real_locked(ped, false);
+            let _ = clear_ped_tasks_real_locked(ped);
+            configure_companion_ped_locked(ped, true)
+        };
         record_recruited_ped(&mut st.recruited_history, ped, rel_before);
+        unsafe {
+            let _ = task_follow_nav_mesh_to_coord_locked(
+                ped,
+                ppos,
+                1.55,
+                -1,
+                1.5,
+                DEFAULT_NAVMESH_FINAL_HEADING,
+            );
+        }
+        let group = None;
         let blip_id = unsafe { create_native_blip_at_coords_locked(mpos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, display_name) };
         let at_safe = is_in_any_safehouse_live(ppos);
         let crib_blip_id = if !at_safe {
@@ -1683,8 +1705,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             last_log_ms: now_ms,
         };
         tracing::info!(
-            "intimacy/bootycall: ADOPTED live world woman '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
-            profile.genitals
+            "intimacy/bootycall: ADOPTED live world woman '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id}, rel={rel_before:#x}->{rel_after:#x}, block_ev={block_ok}, group=direct-nav)",
+            profile.genitals,
         );
     }
 
@@ -1749,6 +1771,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 st.flee_sample_ms = 0;
                 st.flee_sample_dist = 0.0;
                 st.last_follow_recover_ms = 0;
+                st.last_follow_group_recover_ms = 0;
                 st.last_flee_recover_ms = 0;
                 if let Some(mp) = next_spec.male_nude_profile {
                     crate::undress::register_ped_male_nude_profile(ped, mp);
@@ -1758,8 +1781,23 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 crate::undress::set_protected_companion_ped(ped);
                 ACTIVE_MANDY_PED.store(ped, Ordering::Release);
                 ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
-                unsafe { crate::rva::clear_ped_tasks_real_locked(ped) };
-                let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "protag_whatup_adopt") };
+                let (rel_before, _, _) = unsafe {
+                    let _ = remove_ped_from_group_locked(ped);
+                    let _ = clear_ped_tasks_immediately_real_locked(ped, false);
+                    let _ = clear_ped_tasks_real_locked(ped);
+                    configure_companion_ped_locked(ped, true)
+                };
+                unsafe {
+                    let _ = task_follow_nav_mesh_to_coord_locked(
+                        ped,
+                        ppos,
+                        1.55,
+                        -1,
+                        1.5,
+                        DEFAULT_NAVMESH_FINAL_HEADING,
+                    );
+                }
+                let group = None;
                 record_recruited_ped(&mut st.recruited_history, ped, rel_before);
                 let blip_id = unsafe {
                     create_native_blip_at_coords_locked(
@@ -1806,6 +1844,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.flee_sample_ms = 0;
             st.flee_sample_dist = 0.0;
             st.last_follow_recover_ms = 0;
+            st.last_follow_group_recover_ms = 0;
             st.last_flee_recover_ms = 0;
             if should_defer_pickup_spawn_for(mode, ppos, next_spec.pickup_pos) {
                 let blip_id = unsafe {
@@ -2041,7 +2080,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     unsafe { reset_state_for_world_teardown_locked(&mut st, "companion gone on scene exit") };
                     return;
                 }
-                let (group, rel_before) = unsafe { join_player_group_locked(player, mandy, "exit_scene") };
+                let (group, rel_before) = if st.adopted_world_ped {
+                    unsafe {
+                        let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                        let _ = task_follow_nav_mesh_to_coord_locked(
+                            mandy,
+                            ppos,
+                            1.55,
+                            -1,
+                            1.5,
+                            DEFAULT_NAVMESH_FINAL_HEADING,
+                        );
+                        (None, 0)
+                    }
+                } else {
+                    unsafe { join_player_group_locked(player, mandy, "exit_scene") }
+                };
                 record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
                 st.flee_sample_ms = 0;
                 st.phase = Phase::Following {
@@ -2431,28 +2485,32 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let at_safehouse = is_in_any_safehouse_live(ppos);
             let mut in_group = group
                 .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
-            if !in_group
+            if st.adopted_world_ped
                 && !scene_active
                 && jason_veh.is_none()
                 && mandy_veh.is_none()
-                && now_ms.saturating_sub(st.last_follow_recover_ms) >= 750
             {
-                st.last_follow_recover_ms = now_ms;
-                unsafe {
-                    let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                let moving = is_ped_task_active(mandy, TASK_ID_CONTROL_MOVEMENT);
+                if !moving || now_ms.saturating_sub(st.last_follow_recover_ms) >= 2_000 {
+                    unsafe {
+                        let _ = task_follow_nav_mesh_to_coord_locked(
+                            mandy,
+                            ppos,
+                            1.55,
+                            -1,
+                            1.5,
+                            DEFAULT_NAVMESH_FINAL_HEADING,
+                        );
+                    }
+                    st.last_follow_recover_ms = now_ms;
                 }
-                let (new_group, rel_before) =
-                    unsafe { join_player_group_locked(player, mandy, "rejoin_follow_immediate") };
-                group = new_group;
-                record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
-                in_group = group
-                    .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
-                if in_group {
-                    tracing::info!(
-                        "intimacy/bootycall: live-adopted companion '{}' recovered into CPedGroup after scripted-task drift",
-                        spec.display_name
-                    );
-                } else {
+            } else if !in_group
+                && !scene_active
+                && jason_veh.is_none()
+                && mandy_veh.is_none()
+            {
+                let moving = is_ped_task_active(mandy, TASK_ID_CONTROL_MOVEMENT);
+                if !moving || now_ms.saturating_sub(st.last_follow_recover_ms) >= 2_000 {
                     let _ = unsafe {
                         task_follow_nav_mesh_to_coord_locked(
                             mandy,
@@ -2463,8 +2521,19 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             DEFAULT_NAVMESH_FINAL_HEADING,
                         )
                     };
+                    st.last_follow_recover_ms = now_ms;
+                }
+                if now_ms.saturating_sub(st.last_follow_group_recover_ms) >= 5_000 {
+                    let (new_group, rel_before) =
+                        unsafe { join_player_group_locked(player, mandy, "rejoin_follow") };
+                    group = new_group;
+                    record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                    in_group = group
+                        .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
+                    st.last_follow_recover_ms = now_ms;
+                    st.last_follow_group_recover_ms = now_ms;
                     tracing::warn!(
-                        "intimacy/bootycall: CPedGroup join unavailable for '{}'; issuing direct nav fallback toward Jason",
+                        "intimacy/bootycall: retried CPedGroup for '{}' (in_group={in_group})",
                         spec.display_name
                     );
                 }
@@ -2475,41 +2544,59 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 st.last_follow_recover_ms = now_ms;
                 match (jason_veh, mandy_veh) {
                     (Some(player_veh), None) => {
-                        unsafe {
-                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-                            let _ = task_enter_vehicle_locked(
-                                mandy,
-                                player_veh,
-                                20_000,
-                                0,
-                                2.0,
-                                0x0010,
+                        let entering = matches!(
+                            unsafe { crate::rva::get_script_task_status_locked(mandy, TASK_ID_ENTER_VEHICLE) },
+                            0 | 1
+                        );
+                        if !entering {
+                            unsafe {
+                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = task_enter_vehicle_locked(
+                                    mandy,
+                                    player_veh,
+                                    20_000,
+                                    0,
+                                    2.0,
+                                    0x0010,
+                                );
+                            }
+                            tracing::warn!(
+                                "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-entry task",
+                                spec.display_name
                             );
                         }
-                        tracing::warn!(
-                            "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-entry task",
-                            spec.display_name
-                        );
                     }
                     (None, Some(companion_veh)) => {
-                        unsafe {
-                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-                            let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
-                        }
-                        tracing::warn!(
-                            "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-exit task",
-                            spec.display_name
+                        let leaving = matches!(
+                            unsafe { crate::rva::get_script_task_status_locked(mandy, TASK_ID_LEAVE_VEHICLE) },
+                            0 | 1
                         );
+                        if !leaving {
+                            unsafe {
+                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
+                            }
+                            tracing::warn!(
+                                "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-exit task",
+                                spec.display_name
+                            );
+                        }
                     }
                     (Some(player_veh), Some(companion_veh)) if player_veh != companion_veh => {
-                        unsafe {
-                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-                            let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
-                        }
-                        tracing::warn!(
-                            "intimacy/bootycall: '{}' followed an unrelated vehicle; forcing exit to rejoin Jason",
-                            spec.display_name
+                        let leaving = matches!(
+                            unsafe { crate::rva::get_script_task_status_locked(mandy, TASK_ID_LEAVE_VEHICLE) },
+                            0 | 1
                         );
+                        if !leaving {
+                            unsafe {
+                                let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
+                            }
+                            tracing::warn!(
+                                "intimacy/bootycall: '{}' followed an unrelated vehicle; forcing exit to rejoin Jason",
+                                spec.display_name
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -2535,12 +2622,28 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                     let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                                     set_entity_coords_locked(mandy, entry_pos, yaw);
                                 }
-                                // Let native `CPedGroup` formation AI walk them smoothly to the player
-                                // (combining `task_follow_nav_mesh_to_coord` + `join_player_group` stalled movement).
-                                let (new_group, rel_before) =
-                                    unsafe { join_player_group_locked(player, mandy, "elevator_catchup") };
-                                group = new_group;
-                                record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                                if st.adopted_world_ped {
+                                    let _ = unsafe {
+                                        task_follow_nav_mesh_to_coord_locked(
+                                            mandy,
+                                            ppos,
+                                            1.55,
+                                            -1,
+                                            1.5,
+                                            DEFAULT_NAVMESH_FINAL_HEADING,
+                                        )
+                                    };
+                                    group = None;
+                                } else {
+                                    let (new_group, rel_before) =
+                                        unsafe { join_player_group_locked(player, mandy, "elevator_catchup") };
+                                    group = new_group;
+                                    record_recruited_ped(
+                                        &mut st.recruited_history,
+                                        mandy,
+                                        rel_before,
+                                    );
+                                }
                                 st.apt_exit_door = exit_door;
                                 st.floor_mismatch_since_ms = 0;
                                 st.flee_sample_ms = now_ms;
@@ -2593,10 +2696,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         unsafe {
                             let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                         }
-                        let (new_group, rel_before) =
-                            unsafe { join_player_group_locked(player, mandy, "anti_flee_recover") };
-                        group = new_group;
-                        record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                        if st.adopted_world_ped {
+                            let _ = unsafe {
+                                task_follow_nav_mesh_to_coord_locked(
+                                    mandy,
+                                    ppos,
+                                    1.55,
+                                    -1,
+                                    1.5,
+                                    DEFAULT_NAVMESH_FINAL_HEADING,
+                                )
+                            };
+                            group = None;
+                        } else {
+                            let (new_group, rel_before) =
+                                unsafe { join_player_group_locked(player, mandy, "anti_flee_recover") };
+                            group = new_group;
+                            record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                        }
                         st.last_flee_recover_ms = now_ms;
                         tracing::info!(
                             "intimacy/bootycall: cancelled stray flee/drift on '{}' (dist {:.1}m -> {:.1}m, away={:.1}m, at_safehouse={at_safehouse}) -> rejoined CPedGroup",
@@ -2618,7 +2735,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if now_ms.saturating_sub(last_log_ms) >= 5000 {
                 last_log_ms = now_ms;
                 // Self-heal if the Xbox title ever dropped group membership after a vehicle/physics event.
-                if !in_group && !scene_active {
+                if !in_group && !scene_active && !st.adopted_world_ped {
                     let (new_group, rel_before) =
                         unsafe { join_player_group_locked(player, mandy, "rejoin_follow") };
                     group = new_group;

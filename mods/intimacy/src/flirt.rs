@@ -27,11 +27,11 @@ use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
 use crate::rva::{
     DEFAULT_NAVMESH_FINAL_HEADING, clear_ped_tasks_real_locked, does_anim_dict_exist_locked,
-    entity_handle, entity_to_ref16_locked, entity_world_pos, for_each_live_ped,
+    entity_handle, entity_world_pos,
     get_anim_clip_locked, get_interior_at_coords, has_anim_dict_loaded_locked, interior_proxy_info,
     is_cellphone_active, is_jason_ped, is_lucia_ped, is_mandy_ped, is_on_mission,
     is_ped_dead_or_dying, is_ped_female_human, is_ped_live, local_player_ped, ped_current_vehicle,
-    player_interaction_target_ref_locked, request_anim_dict_locked, task_scripted_anim_locked,
+    player_interaction_target_ped_locked, request_anim_dict_locked, task_scripted_anim_locked,
     task_turn_ped_to_face_entity_locked, task_wander_standard_locked,
 };
 
@@ -421,6 +421,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         if st.phase != FlirtPhase::Idle || st.prompt_visible {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            tracing::warn!("intimacy/flirt: aborting interaction because the local player ped is unavailable");
         }
         return;
     };
@@ -438,6 +439,15 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         if st.phase != FlirtPhase::Idle || st.prompt_visible {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            tracing::warn!(
+                "intimacy/flirt: aborting interaction because eligibility changed (jason={} mission={} dead={} vehicle={} phone={} companion_busy={})",
+                is_jason_ped(player),
+                is_on_mission(),
+                is_ped_dead_or_dying(player),
+                ped_current_vehicle(player).is_some(),
+                is_cellphone_active(),
+                companion_busy,
+            );
         }
         crate::prompt::reset_flirt_latch();
         return;
@@ -446,13 +456,23 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
     if st.phase != FlirtPhase::Idle {
         // Active Choosing / Reacting phases run on script thread; abort if player walks far away.
         if let (Some(ppos), Some(tpos)) = (entity_world_pos(player), entity_world_pos(st.target_ped)) {
-            if ppos.dist(tpos) > FLIRT_ABORT_DIST_M || !is_ped_live(st.target_ped) || is_ped_dead_or_dying(st.target_ped) {
+            let distance = ppos.dist(tpos);
+            if distance > FLIRT_ABORT_DIST_M
+                || !is_ped_live(st.target_ped)
+                || is_ped_dead_or_dying(st.target_ped)
+            {
                 st.pending_abort = true;
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                tracing::warn!(
+                    "intimacy/flirt: aborting interaction after target left valid range/state (distance={distance:.2}m, live={}, dying={})",
+                    is_ped_live(st.target_ped),
+                    is_ped_dead_or_dying(st.target_ped),
+                );
             }
         } else {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            tracing::warn!("intimacy/flirt: aborting interaction because player/target position is unavailable");
         }
         return;
     }
@@ -558,32 +578,26 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let now = crate::now_ms();
         let player = local_player_ped().filter(|&p| is_ped_live(p));
         let ppos = player.and_then(entity_world_pos);
-        let target_ref = unsafe { player_interaction_target_ref_locked() };
         let mut candidate = None;
-        if let (Some(player), Some(ppos), Some(target_ref)) = (player, ppos, target_ref) {
-            for_each_live_ped(player, |ped, tpos, _| {
-                if candidate.is_some()
-                    || is_ped_dead_or_dying(ped)
-                    || ped_current_vehicle(ped).is_some()
-                    || !is_ped_female_human(ped)
-                    || is_lucia_ped(ped)
-                    || is_mandy_ped(ped)
-                    || ppos.dist(tpos) > FLIRT_MAX_DIST_M
-                    || (ppos.z - tpos.z).abs() > FLIRT_MAX_DZ_M
-                {
-                    return;
+        if let (Some(_player), Some(ppos), Some(ped)) = (
+            player,
+            ppos,
+            unsafe { player_interaction_target_ped_locked() },
+        ) {
+            if let (Some(tpos), Some(handle)) = (entity_world_pos(ped), entity_handle(ped)) {
+                let valid = !is_ped_dead_or_dying(ped)
+                    && ped_current_vehicle(ped).is_none()
+                    && is_ped_female_human(ped)
+                    && !is_lucia_ped(ped)
+                    && !is_mandy_ped(ped)
+                    && ppos.dist(tpos) <= FLIRT_MAX_DIST_M
+                    && (ppos.z - tpos.z).abs() <= FLIRT_MAX_DZ_M
+                    && !st.cooldowns.is_cooled_down(handle, now)
+                    && !crate::bootycall::is_dismissing_ped(ped, handle);
+                if valid {
+                    candidate = Some((ped, handle, detect_club_context(ppos)));
                 }
-                let Some(handle) = entity_handle(ped) else {
-                    return;
-                };
-                if st.cooldowns.is_cooled_down(handle, now)
-                    || crate::bootycall::is_dismissing_ped(ped, handle)
-                    || unsafe { entity_to_ref16_locked(ped) } != Some(target_ref)
-                {
-                    return;
-                }
-                candidate = Some((ped, handle, detect_club_context(ppos)));
-            });
+            }
         }
         let (new_ped, new_handle, new_club) = candidate.map_or((0, 0, None), |v| v);
         if new_ped != st.candidate_ped
