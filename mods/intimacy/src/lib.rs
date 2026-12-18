@@ -1324,6 +1324,33 @@ fn tick_frame() {
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
+    static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+    let rmb_held = keys.held(keybinds::VK_RBUTTON);
+    let lt_held = pad.held(gamepad::BTN_LT);
+    if (rmb_held || lt_held)
+        && (keys.pressed(keybinds::VK_RBUTTON)
+            || pad.pressed(gamepad::BTN_LT)
+            || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 5_000)
+    {
+        LAST_LOCK_INPUT_DIAG_MS.store(now, Ordering::Relaxed);
+        let player = local_player_ped().filter(|&ped| is_ped_live(ped));
+        let character = match player {
+            Some(ped) if rva::is_jason_ped(ped) => "Jason",
+            Some(ped) if rva::is_lucia_ped(ped) => "Lucia",
+            Some(_) => "other",
+            None => "unavailable",
+        };
+        let (setup, capture, takeover, packets, started) = mouse::diagnostic_snapshot();
+        let crib = bootycall::crib_prompts_visible();
+        tracing::info!(
+            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            is_kbm_input_active(),
+            binds.crib_used_pad_modifiers(),
+            binds.crib_used_kb_modifiers().as_slice(),
+            packets[4],
+        );
+    }
+
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
     if fappages_book_visible || pester_match_visible {

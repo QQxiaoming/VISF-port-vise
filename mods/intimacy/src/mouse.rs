@@ -129,23 +129,14 @@ static MOUSE_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RawInputSetup {
     ShareHost,
-    OwnListener,
-    TakeoverHostDuringCapture,
+    ListenerDuringCapture,
 }
 
-fn raw_input_setup(
-    host_owns_raw_mouse: bool,
-    vise_managed: bool,
-    host_iat_tapped: bool,
-) -> RawInputSetup {
-    if !host_owns_raw_mouse {
-        RawInputSetup::OwnListener
-    } else if host_iat_tapped {
+fn raw_input_setup(host_iat_tapped: bool) -> RawInputSetup {
+    if host_iat_tapped {
         RawInputSetup::ShareHost
-    } else if vise_managed {
-        RawInputSetup::TakeoverHostDuringCapture
     } else {
-        RawInputSetup::OwnListener
+        RawInputSetup::ListenerDuringCapture
     }
 }
 static ORIG_GET_RAW_INPUT_DATA: AtomicUsize = AtomicUsize::new(0);
@@ -198,16 +189,18 @@ fn record_mouse_packet(pkt: &RawInputMousePacket, orbit_capture: bool) {
     }
 }
 
-/// Returns the host's raw-input mouse registration, if one exists. Redirecting it would take
-/// ownership away from the host's aiming thread, so VISE does that only while scene capture is on.
-fn registered_raw_mouse() -> Option<RawInputRegistration> {
+/// Returns the process's current raw-input mouse registration, if one exists.
+fn registered_raw_mouse() -> Result<Option<RawInputRegistration>, &'static str> {
     let mut count: u32 = 0;
     let sz = std::mem::size_of::<RawInputDevice>() as u32;
     if unsafe { GetRegisteredRawInputDevices(std::ptr::null_mut(), &mut count, sz) } == u32::MAX {
-        return None;
+        return Err("could not query raw input registration count");
     }
-    if count == 0 || count > 64 {
-        return None;
+    if count == 0 {
+        return Ok(None);
+    }
+    if count > 64 {
+        return Err("raw input registration count exceeds safety limit");
     }
     let mut devs = vec![
         RawInputDevice {
@@ -220,19 +213,15 @@ fn registered_raw_mouse() -> Option<RawInputRegistration> {
     ];
     let got = unsafe { GetRegisteredRawInputDevices(devs.as_mut_ptr(), &mut count, sz) };
     if got == u32::MAX {
-        return None;
+        return Err("could not query raw input registrations");
     }
-    devs[..(got as usize).min(devs.len())]
+    Ok(devs[..(got as usize).min(devs.len())]
         .iter()
         .find(|d| d.us_usage_page == 0x01 && d.us_usage == 0x02)
         .map(|device| RawInputRegistration {
             flags: device.dw_flags,
             hwnd_target: device.hwnd_target as usize,
-        })
-}
-
-fn host_owns_raw_mouse() -> bool {
-    registered_raw_mouse().is_some()
+        }))
 }
 
 fn register_raw_mouse_target(hwnd_target: HWND, flags: u32) -> bool {
@@ -262,11 +251,15 @@ fn remove_raw_mouse_registration() -> bool {
 fn remove_host_takeover_registration() -> bool {
     let listener = LISTENER_HWND.load(Ordering::Acquire);
     if listener == 0
-        || !registered_raw_mouse().is_some_and(|registration| registration.hwnd_target == listener)
+        || !matches!(registered_raw_mouse(), Ok(Some(registration)) if registration.hwnd_target == listener)
     {
         return false;
     }
     remove_raw_mouse_registration()
+}
+
+fn listener_owns_registration(listener: usize, registration: Option<RawInputRegistration>) -> bool {
+    listener != 0 && registration.is_some_and(|registration| registration.hwnd_target == listener)
 }
 
 fn take_over_host_raw_mouse() -> bool {
@@ -283,13 +276,18 @@ fn take_over_host_raw_mouse() -> bool {
     if HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
         return true;
     }
-    let Some(registration) = registered_raw_mouse() else {
-        return false;
+    let registration = match registered_raw_mouse() {
+        Ok(registration) => registration,
+        Err(error) => {
+            tracing::warn!("intimacy: {error}");
+            return false;
+        }
     };
-    if !register_raw_mouse_target(listener as HWND, registration.flags | RIDEV_INPUTSINK) {
+    let flags = registration.map_or(0, |registration| registration.flags) | RIDEV_INPUTSINK;
+    if !register_raw_mouse_target(listener as HWND, flags) {
         return false;
     }
-    *original = Some(registration);
+    *original = registration;
     HOST_TAKEOVER_ACTIVE.store(true, Ordering::Release);
     HOST_TAKEOVER_WARNED.store(false, Ordering::Release);
     tracing::info!("intimacy: temporarily routing host raw mouse input to the scene camera");
@@ -300,11 +298,28 @@ fn restore_host_raw_mouse() -> bool {
     let mut original = HOST_REGISTRATION
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let Some(registration) = *original else {
-        HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+    if !HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
         return true;
+    }
+    let current = match registered_raw_mouse() {
+        Ok(current) => current,
+        Err(error) => {
+            tracing::error!("intimacy: {error}; cannot restore raw mouse registration");
+            return false;
+        }
     };
-    if !register_raw_mouse_target(registration.hwnd_target as HWND, registration.flags) {
+    let listener = LISTENER_HWND.load(Ordering::Acquire);
+    if !listener_owns_registration(listener, current) {
+        *original = None;
+        HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+        tracing::info!("intimacy: raw mouse registration changed during capture; leaving it untouched");
+        return true;
+    }
+    let restored = match *original {
+        Some(registration) => register_raw_mouse_target(registration.hwnd_target as HWND, registration.flags),
+        None => remove_raw_mouse_registration(),
+    };
+    if !restored {
         tracing::error!("intimacy: could not restore the host raw mouse registration");
         return false;
     }
@@ -466,8 +481,7 @@ pub fn take_deltas() -> (i32, i32, i32) {
 fn raw_input_setup_name(id: u8) -> &'static str {
     match id {
         1 => "share-host-IAT",
-        2 => "own-listener",
-        3 => "takeover-host-during-capture",
+        3 => "listener-during-capture",
         _ => "not-started",
     }
 }
@@ -527,12 +541,8 @@ unsafe extern "system" fn wnd_proc(
 }
 
 /// Starts raw mouse delta capture for scene orbit camera:
-/// - If the host launcher (e.g. VODKA) already owns Windows raw mouse input, taps its
-///   `GetRawInputData` IAT slot reversibly, forwarding the original call without stealing raw mouse
-///   ownership from host aiming.
-/// - Under VISE, temporarily redirects the host's raw-input target during orbit capture if no
-///   usable IAT slot is available, then restores the host registration when capture ends.
-/// - Otherwise spawns the standalone `HWND_MESSAGE` raw-input listener thread.
+/// Taps the host's `GetRawInputData` import where possible. Otherwise the listener registers only
+/// during capture, preserving any host registration and restoring it afterwards.
 pub fn start() {
     let mut listener = LISTENER_THREAD
         .lock()
@@ -540,35 +550,30 @@ pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let host_owns_mouse = host_owns_raw_mouse();
-    let host_iat_tapped = host_owns_mouse && unsafe { patch_host_iat_get_raw_input_data() };
-    let setup = raw_input_setup(
-        host_owns_mouse,
-        bbc_mods::host::vise_managed_hooks(),
-        host_iat_tapped,
-    );
+    let host_iat_tapped = unsafe { patch_host_iat_get_raw_input_data() };
+    let setup = raw_input_setup(host_iat_tapped);
     SETUP.store(
         match setup {
             RawInputSetup::ShareHost => 1,
-            RawInputSetup::OwnListener => 2,
-            RawInputSetup::TakeoverHostDuringCapture => 3,
+            RawInputSetup::ListenerDuringCapture => 3,
         },
         Ordering::Release,
     );
-    let register_on_start = match setup {
+    match setup {
         RawInputSetup::ShareHost => {
             tracing::info!("intimacy: sharing host raw mouse input via GetRawInputData IAT tap");
             return;
         }
-        RawInputSetup::OwnListener => true,
-        RawInputSetup::TakeoverHostDuringCapture => {
+        RawInputSetup::ListenerDuringCapture => {
             tracing::info!(
-                "intimacy: VISE owns raw mouse input; will temporarily route it to VISF during orbit capture"
+                "intimacy: raw mouse listener will register only during orbit capture"
+            );
+            tracing::warn!(
+                "intimacy: host raw mouse tap unavailable; mouse wheel binds outside capture are unavailable"
             );
             HOST_TAKEOVER_ENABLED.store(true, Ordering::Release);
-            false
         }
-    };
+    }
     HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
     HOST_TAKEOVER_WARNED.store(false, Ordering::Release);
     match std::thread::Builder::new()
@@ -611,29 +616,12 @@ pub fn start() {
                 return;
             }
             LISTENER_HWND.store(hwnd as usize, Ordering::Release);
-            if register_on_start && !register_raw_mouse_target(hwnd, RIDEV_INPUTSINK) {
-                tracing::warn!("intimacy: RegisterRawInputDevices(mouse) failed");
-                LISTENER_HWND.store(0, Ordering::Release);
-                DestroyWindow(hwnd);
-                UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
-                THREAD_ID.store(0, Ordering::Release);
-                return;
-            }
-            if register_on_start {
-                tracing::info!("intimacy: raw mouse orbit & scroll-wheel listener active");
-            } else {
-                tracing::info!("intimacy: raw mouse listener ready for temporary VISE capture");
-            }
+            tracing::info!("intimacy: raw mouse listener ready for temporary capture");
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
-            }
-            if register_on_start {
-                if !remove_raw_mouse_registration() {
-                    tracing::warn!("intimacy: could not remove raw mouse listener registration");
-                }
             }
             LISTENER_HWND.store(0, Ordering::Release);
             DestroyWindow(hwnd);
@@ -711,20 +699,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raw_input_setup_selects_a_host_safe_capture_strategy() {
-        assert_eq!(raw_input_setup(true, true, true), RawInputSetup::ShareHost);
-        assert_eq!(
-            raw_input_setup(true, true, false),
-            RawInputSetup::TakeoverHostDuringCapture
-        );
-        assert_eq!(
-            raw_input_setup(true, false, false),
-            RawInputSetup::OwnListener
-        );
-        assert_eq!(
-            raw_input_setup(false, true, false),
-            RawInputSetup::OwnListener
-        );
+    fn restore_only_when_listener_still_owns_registration() {
+        let registration = |hwnd_target| Some(RawInputRegistration { flags: 0, hwnd_target });
+        assert!(listener_owns_registration(42, registration(42)));
+        assert!(!listener_owns_registration(42, registration(99)));
+        assert!(!listener_owns_registration(42, None));
+        assert!(!listener_owns_registration(0, registration(0)));
     }
 
     #[test]
