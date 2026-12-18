@@ -170,6 +170,7 @@ static FLIRT_ENABLED: AtomicBool = AtomicBool::new(true);
 static FLIRT_DIFFICULTY: AtomicU8 = AtomicU8::new(FlirtDifficulty::Normal as u8);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static LAST_PUMP_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_TARGET_DIAG_MS: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_enabled() -> bool {
     FLIRT_ENABLED.load(Ordering::Relaxed)
@@ -585,28 +586,58 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             unsafe { player_interaction_target_ped_locked() },
         ) {
             if let (Some(tpos), Some(handle)) = (entity_world_pos(ped), entity_handle(ped)) {
+                let dist = ppos.dist(tpos);
+                let dz = (ppos.z - tpos.z).abs();
+                let in_vehicle = ped_current_vehicle(ped).is_some();
+                let female = is_ped_female_human(ped);
+                let dying = is_ped_dead_or_dying(ped);
+                let excluded = is_lucia_ped(ped) || is_mandy_ped(ped);
+                let cooled = st.cooldowns.is_cooled_down(handle, now);
+                let dismissing = crate::bootycall::is_dismissing_ped(ped, handle);
                 let valid = !is_ped_dead_or_dying(ped)
-                    && ped_current_vehicle(ped).is_none()
-                    && is_ped_female_human(ped)
-                    && !is_lucia_ped(ped)
-                    && !is_mandy_ped(ped)
-                    && ppos.dist(tpos) <= FLIRT_MAX_DIST_M
-                    && (ppos.z - tpos.z).abs() <= FLIRT_MAX_DZ_M
-                    && !st.cooldowns.is_cooled_down(handle, now)
-                    && !crate::bootycall::is_dismissing_ped(ped, handle);
+                    && !in_vehicle
+                    && female
+                    && !excluded
+                    && dist <= FLIRT_MAX_DIST_M
+                    && dz <= FLIRT_MAX_DZ_M
+                    && !cooled
+                    && !dismissing;
                 if valid {
                     candidate = Some((ped, handle, detect_club_context(ppos)));
+                } else if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed))
+                    >= 1_000
+                {
+                    LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
+                    tracing::info!(
+                        "intimacy[flirt-diag]: native target rejected ped={ped:#x} handle={handle:#x} dist={dist:.2}m dz={dz:.2}m vehicle={in_vehicle} female={female} dying={dying} excluded={excluded} cooldown={cooled} dismissing={dismissing}"
+                    );
                 }
+            } else if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 1_000 {
+                LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
+                tracing::info!(
+                    "intimacy[flirt-diag]: native target resolved ped={ped:#x}, but position/handle is unavailable"
+                );
             }
+        } else if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 5_000 {
+            LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
+            tracing::info!(
+                "intimacy[flirt-diag]: no native interaction target (player_live={} player_pos={})",
+                player.is_some(),
+                ppos.is_some(),
+            );
         }
         let (new_ped, new_handle, new_club) = candidate.map_or((0, 0, None), |v| v);
         if new_ped != st.candidate_ped
             || new_handle != st.candidate_handle
             || new_club != st.candidate_club
         {
+            let old_ped = st.candidate_ped;
             st.candidate_ped = new_ped;
             st.candidate_handle = new_handle;
             st.candidate_club = new_club;
+            tracing::info!(
+                "intimacy[flirt-diag]: candidate changed old={old_ped:#x} new={new_ped:#x} handle={new_handle:#x} club={new_club:?}"
+            );
         }
     }
 
@@ -754,6 +785,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             "intimacy/flirt: roll={roll} vs chance={chance}% ({diff:?}, is_club={is_club}, approach={approach:?}) -> accepted={accepted} (ped={target:#x})"
         );
         st.phase = FlirtPhase::Reacting { accepted, started_ms: now_ms };
+        tracing::info!(
+            "intimacy[flirt-diag]: reaction started ped={target:#x} accepted={accepted} duration={:.1}s",
+            if accepted {
+                REACTION_ACCEPT_DURATION_MS as f32 / 1000.0
+            } else {
+                REACTION_REJECT_DURATION_MS as f32 / 1000.0
+            },
+        );
         return;
     }
 

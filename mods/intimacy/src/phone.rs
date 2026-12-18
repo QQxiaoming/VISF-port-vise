@@ -3717,7 +3717,8 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         }
         PhoneEventAction::RequestPhoto => {
             let escort_idx = ACTIVE_ESCORT_IDX.load(Ordering::Acquire);
-            if active_partner_photo_count(escort_idx) == 0 {
+            let available = active_partner_photo_count(escort_idx);
+            if available == 0 {
                 tracing::warn!("intimacy/phone: requested photo from contact without a photo resource");
                 return;
             }
@@ -3730,7 +3731,10 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             TYPING_DONE_AT_MS.store(now.saturating_add(1200), Ordering::Release);
             CHAT_STATE.store(ChatState::PhotoTyping as u8, Ordering::Release);
             PENDING_CHAT_REFRESH.store(true, Ordering::Release);
-            tracing::info!("intimacy/phone: requested a photo -> contact is typing");
+            tracing::info!(
+                "intimacy[photo-diag]: requested photo slot={escort_idx} name={:?} available_resources={available}",
+                active_partner_info(escort_idx).map(|p| p.display_name),
+            );
         }
         PhoneEventAction::OpenPhotoModal => {
             if ChatState::from_u8(CHAT_STATE.load(Ordering::Acquire))
@@ -3755,7 +3759,8 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             MEDIA_MODAL_OPEN.store(true, Ordering::Release);
             let ok = request_cellphone_transition(TRANS_TO_TEXT_MESSENGER_MEDIA_MODAL);
             tracing::info!(
-                "intimacy/phone: opened photo modal (tex={texture_id:#018x}, transition_ok={ok})"
+                "intimacy[photo-diag]: opened modal slot={} txd={texture_id:#018x} txn={texture_name_hash:#010x} transition_ok={ok}",
+                ACTIVE_ESCORT_IDX.load(Ordering::Acquire),
             );
         }
     }
@@ -4018,6 +4023,10 @@ pub fn tick() {
                 let root = &mut *ROOT_DATA.get();
                 if let Some((txd, txn)) = active_partner_photo_binding(escort_idx, photo_tex_id) {
                     set_chat_photo_binding(&mut root.image0, txd, txn);
+                    tracing::info!(
+                        "intimacy[photo-diag]: bound image slot={escort_idx} name={:?} tiled={photo_tex_id:#018x} txd={txd:#018x} txn={txn:#010x}",
+                        active_partner_info(escort_idx).map(|p| p.display_name),
+                    );
                 } else {
                     tracing::warn!(
                         "intimacy/phone: photo texture has no card binding (tex={photo_tex_id:#018x})"

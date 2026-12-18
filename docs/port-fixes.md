@@ -216,6 +216,35 @@
 - `MISC::_GET_TEXT_MESSAGE_DATA` 与 `VISE::_ADD_TEXT_MESSAGE` 不能动态附加图片，因此未采用存档消息重放方式。
 - `VISE::phone.message_send` 和 `phone.picture_set` 仍返回 `VISE_ERR_NOT_SUPPORTED`。
 
+### 新增实机诊断日志
+
+以下日志只在状态变化或每 1–5 秒输出，便于区分“没有输入”“任务未启动”和“任务已启动但被游戏覆盖”：
+
+- `intimacy[flirt-diag]`
+  - 原生 interaction target 是否存在；
+  - 被拒绝候选的距离、Z 差、车内状态、性别、冷却、dismiss 状态；
+  - 候选变化、接受动画时长与中止原因。
+- `intimacy[follow-diag]`
+  - 直接导航、原生群组或回退模式；
+  - 玩家/目标距离、移动任务、`0x30` 入车任务、`0x35` 离车任务；
+  - 双方车辆、手机/modal、场景和安全屋状态。
+- `intimacy[escort-diag]`
+  - 顾客阶段、人物/车辆距离、当前车辆；
+  - 入车/离车/移动任务状态、阶段耗时、5 分钟 hold deadline、最近任务命令时间。
+- `intimacy[camera-diag]`
+  - Raw Input 来源（host IAT / listener / VISE takeover）；
+  - capture 是否启用、host registration 是否被接管；
+  - 原始鼠标包数、有效 orbit 包数、2 秒位移和滚轮累计。
+- `intimacy[pole-diag]`
+  - `X/G` 按下时附近钢管、车辆、solicit、club prompt 所有权和 companion 状态；
+  - 钢管入口是否被接受及具体实体/模型 key。
+- `intimacy[photo-diag]`
+  - 当前联系人 slot、可用资源数；
+  - 实际 tiled texture、`_primaryTxd` 字典 key、`_primaryTxn` 纹理 hash；
+  - modal 转场结果。
+
+采集这些类别时可在 `visf.log` 搜索 `-diag]`，无需保留全部逐帧诊断。
+
 ### 2026-12-18 日志调查补充
 
 - 08:50:25 搭讪崩溃的直接原因已确认：接受后将街头 live NPC 加入原生 `CPedGroup`，42ms 后 follower-intelligence 更新读取无效指针 `0x64156488`。该类 NPC 已改为 VISF 独立导航/车辆任务。

@@ -1851,8 +1851,10 @@ fn tick_frame() {
         let diag_dy = MOUSE_CAPTURE_DIAG_DY.swap(0, Ordering::Relaxed);
         let diag_wheel = MOUSE_CAPTURE_DIAG_WHEEL.swap(0, Ordering::Relaxed);
         let active_frames = MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.swap(0, Ordering::Relaxed);
+        let (mouse_setup, capture_active, takeover_active, packets, orbit_packets, listener_started) =
+            mouse::diagnostic_snapshot();
         tracing::info!(
-            "intimacy[camera]: orbit raw mouse 2s totals dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames}"
+            "intimacy[camera-diag]: orbit 2s dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames} setup={mouse_setup} capture={capture_active} takeover={takeover_active} packets={packets} orbit_packets={orbit_packets} started={listener_started}"
         );
     } else if !orbit_mouse_capture && MOUSE_CAPTURE_DIAG_ACTIVE.swap(false, Ordering::Relaxed)
     {

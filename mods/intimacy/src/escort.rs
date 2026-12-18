@@ -579,6 +579,7 @@ struct EscortState {
     pending_player_board_car: bool,
     client_entered_phase_ms: u64,
     client_on_foot_hold_until_ms: u64,
+    last_client_diag_ms: u64,
     last_traffic_scan_ms: u64,
     last_scan_log_ms: u64,
     last_drive_cmd_ms: u64,
@@ -680,6 +681,7 @@ impl EscortState {
             pending_player_board_car: false,
             client_entered_phase_ms: 0,
             client_on_foot_hold_until_ms: 0,
+            last_client_diag_ms: 0,
             last_traffic_scan_ms: 0,
             last_scan_log_ms: 0,
             last_drive_cmd_ms: 0,
@@ -2069,6 +2071,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.player_enter_task_active = false;
     st.pending_player_board_car = false;
     st.client_on_foot_hold_until_ms = 0;
+    st.last_client_diag_ms = 0;
     st.deal_cancelled = false;
     st.cancel_attacks = false;
     st.cancel_attack_started = false;
@@ -2554,6 +2557,16 @@ pub fn tick_frame(
 
     // 3) Handle Starting Pole Dance (`[X / G] Dance on Pole` avoids apartment interaction conflicts).
     let mut just_started_pole = false;
+    if p_secondary && st.dance_mode == DanceMode::None {
+        tracing::info!(
+            "intimacy[pole-diag]: secondary/XG pressed nearby_pole={} in_vehicle={} solicit={:?} club_owns_prompts={} companion_active={}",
+            st.nearby_pole.is_some(),
+            in_veh.is_some(),
+            st.solicit,
+            club_owns_prompts,
+            companion_active,
+        );
+    }
     if st.dance_mode == DanceMode::None
         && st.solicit == SolicitPhase::Idle
         && in_veh.is_none()
@@ -2582,6 +2595,11 @@ pub fn tick_frame(
                 st.pending_clear_player_tasks = true;
                 st.pending_clear_force_idle = false;
                 queue_move_anim(&mut st, now);
+                tracing::info!(
+                    "intimacy[pole-diag]: X/G pole start accepted pole_ent={:#x} key={:#018x}",
+                    pole.entity,
+                    pole.key64,
+                );
                 just_started_pole = true;
                 undress::request_toast(
                     "STRIPPER POLE",
@@ -2771,6 +2789,7 @@ pub fn tick_frame(
                     st.client_exited_car_cmd_sent = false;
                     st.pending_player_board_car = false;
                     st.client_on_foot_hold_until_ms = 0;
+                    st.last_client_diag_ms = 0;
                     st.pullup_pos = pullup;
                     st.solicit = SolicitPhase::ClientApproaching;
                     st.client_entered_phase_ms = now;
@@ -3928,6 +3947,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             st.pullup_pos = compute_curb_pullup(ppos, vpos);
                             st.solicit = SolicitPhase::ClientApproaching;
                             st.client_entered_phase_ms = now_ms;
+                            st.last_client_diag_ms = 0;
                             st.last_drive_cmd_ms = 0;
                             st.last_car_pos = vpos;
                             st.last_car_check_ms = now_ms;
@@ -4401,6 +4421,26 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let c_ped = st.client_ped;
     let c_veh = st.client_veh;
     if c_ped != 0 && c_veh != 0 && is_ped_live(c_ped) && is_vehicle_live(c_veh) {
+        if now_ms.saturating_sub(st.last_client_diag_ms) >= 1_000 {
+            st.last_client_diag_ms = now_ms;
+            let current_veh = ped_current_vehicle(c_ped);
+            let enter_status =
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) };
+            let leave_status =
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) };
+            let move_active = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
+            let cdist = entity_world_pos(c_ped)
+                .and_then(|cp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(cp)));
+            let vdist = entity_world_pos(c_veh)
+                .and_then(|vp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(vp)));
+            tracing::info!(
+                "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
+                st.solicit,
+                now_ms.saturating_sub(st.client_entered_phase_ms),
+                st.client_on_foot_hold_until_ms,
+                st.last_drive_cmd_ms,
+            );
+        }
         if !st.client_configured {
             st.client_configured = true;
             let (rb, ra, blk) = unsafe {

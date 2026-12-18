@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -111,6 +111,9 @@ static HOST_TAKEOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOST_REGISTRATION: Mutex<Option<RawInputRegistration>> = Mutex::new(None);
 static HOST_TAKEOVER_WARNED: AtomicBool = AtomicBool::new(false);
 static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SETUP: AtomicU8 = AtomicU8::new(0);
+static RAW_MOUSE_PACKETS: AtomicU64 = AtomicU64::new(0);
+static RAW_MOUSE_ORBIT_PACKETS: AtomicU64 = AtomicU64::new(0);
 static ACCUM_DX: AtomicI32 = AtomicI32::new(0);
 static ACCUM_DY: AtomicI32 = AtomicI32::new(0);
 static ACCUM_WHEEL: AtomicI32 = AtomicI32::new(0);
@@ -148,6 +151,7 @@ fn record_mouse_packet(pkt: &RawInputMousePacket, orbit_capture: bool) {
     if pkt.header.dw_type != RIM_TYPEMOUSE {
         return;
     }
+    RAW_MOUSE_PACKETS.fetch_add(1, Ordering::Relaxed);
     let m = &pkt.mouse;
     let wheel = if (m.us_button_flags & RI_MOUSE_WHEEL) != 0 && m.us_button_data != 0 {
         i32::from(m.us_button_data)
@@ -162,6 +166,9 @@ fn record_mouse_packet(pkt: &RawInputMousePacket, orbit_capture: bool) {
     }
     if !orbit_capture {
         return;
+    }
+    if m.l_last_x != 0 || m.l_last_y != 0 || wheel != 0 {
+        RAW_MOUSE_ORBIT_PACKETS.fetch_add(1, Ordering::Relaxed);
     }
     if (m.us_flags & MOUSE_MOVE_ABSOLUTE) == 0 {
         if m.l_last_x != 0 {
@@ -398,6 +405,21 @@ unsafe extern "system" fn hook_get_raw_input_data(
 /// Enables or disables accumulating raw mouse deltas (clears any queued deltas when turned off).
 pub fn set_capture(on: bool) {
     let prev = CAPTURE_ACTIVE.swap(on, Ordering::Relaxed);
+    if prev != on {
+        tracing::info!(
+            "intimacy[camera-diag]: raw capture {} (setup={}, started={}, listener_hwnd={:#x}, takeover_enabled={}, takeover_active={}, host_iat_slots={})",
+            if on { "enabled" } else { "disabled" },
+            raw_input_setup_name(SETUP.load(Ordering::Relaxed)),
+            STARTED.load(Ordering::Acquire),
+            LISTENER_HWND.load(Ordering::Acquire),
+            HOST_TAKEOVER_ENABLED.load(Ordering::Acquire),
+            HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire),
+            HOST_IAT_SLOTS
+                .lock()
+                .map(|slots| slots.len())
+                .unwrap_or(0),
+        );
+    }
     if on && HOST_TAKEOVER_ENABLED.load(Ordering::Acquire) {
         if !HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) && !take_over_host_raw_mouse() {
             if LISTENER_HWND.load(Ordering::Acquire) != 0
@@ -424,6 +446,26 @@ pub fn take_deltas() -> (i32, i32, i32) {
     let dy = ACCUM_DY.swap(0, Ordering::Relaxed);
     let wh = ACCUM_WHEEL.swap(0, Ordering::Relaxed);
     (dx, dy, wh)
+}
+
+fn raw_input_setup_name(id: u8) -> &'static str {
+    match id {
+        1 => "share-host-IAT",
+        2 => "own-listener",
+        3 => "takeover-host-during-capture",
+        _ => "not-started",
+    }
+}
+
+pub fn diagnostic_snapshot() -> (&'static str, bool, bool, u64, u64, bool) {
+    (
+        raw_input_setup_name(SETUP.load(Ordering::Relaxed)),
+        CAPTURE_ACTIVE.load(Ordering::Acquire),
+        HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire),
+        RAW_MOUSE_PACKETS.load(Ordering::Relaxed),
+        RAW_MOUSE_ORBIT_PACKETS.load(Ordering::Relaxed),
+        STARTED.load(Ordering::Acquire),
+    )
 }
 
 /// Drains raw scroll-wheel detents for `WheelUp` / `WheelDown` keybinds (call once per frame).
@@ -483,6 +525,14 @@ pub fn start() {
         host_owns_mouse,
         bbc_mods::host::vise_managed_hooks(),
         host_iat_tapped,
+    );
+    SETUP.store(
+        match setup {
+            RawInputSetup::ShareHost => 1,
+            RawInputSetup::OwnListener => 2,
+            RawInputSetup::TakeoverHostDuringCapture => 3,
+        },
+        Ordering::Release,
     );
     let register_on_start = match setup {
         RawInputSetup::ShareHost => {

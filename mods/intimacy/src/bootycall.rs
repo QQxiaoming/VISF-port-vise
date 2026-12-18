@@ -2742,8 +2742,20 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
                     in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
                 }
+                let follow_mode = if st.adopted_world_ped {
+                    "direct-nav"
+                } else if in_group {
+                    "native-group"
+                } else {
+                    "group-fallback"
+                };
+                let movement_active = is_ped_task_active(mandy, TASK_ID_CONTROL_MOVEMENT);
+                let enter_status =
+                    unsafe { crate::rva::get_script_task_status_locked(mandy, TASK_ID_ENTER_VEHICLE) };
+                let leave_status =
+                    unsafe { crate::rva::get_script_task_status_locked(mandy, TASK_ID_LEAVE_VEHICLE) };
                 tracing::info!(
-                    "intimacy/bootycall: Following '{}' pos=({:.1},{:.1},{:.1}) player=({:.1},{:.1},{:.1}) dist={:.1}m in_safe={at_safehouse} in_group={in_group} jveh={} mveh={} phone_open={phone_open} modal_open={modal_open}",
+                    "intimacy[follow-diag]: '{}' pos=({:.1},{:.1},{:.1}) player=({:.1},{:.1},{:.1}) dist={:.1}m mode={follow_mode} adopted={} in_group={in_group} movement={movement_active} enter_task={enter_status} leave_task={leave_status} in_safe={at_safehouse} jveh={:?} mveh={:?} phone_open={phone_open} modal_open={modal_open} scene={scene_active}",
                     spec.display_name,
                     mpos.x,
                     mpos.y,
@@ -2752,8 +2764,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     ppos.y,
                     ppos.z,
                     dist,
-                    jason_veh.is_some(),
-                    mandy_veh.is_some(),
+                    st.adopted_world_ped,
+                    jason_veh,
+                    mandy_veh,
                 );
             }
 
