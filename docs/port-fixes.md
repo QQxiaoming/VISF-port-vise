@@ -134,7 +134,7 @@
 - [x] 已启用照片的联系人显示“请求照片”回复。
 - [x] 不具备正式照片资源的联系人不显示该回复。
 - [x] 请求照片后，对方发送一张 `Card_Image_Large` 图片消息。
-- [x] Imani 照片实际绑定到 mod TXD/TXN。
+- [?] Imani 代码绑定到 mod TXD/TXN；视觉内容仍需确认 VFS/runner 实际读取 patched `ttdb_ui.ttpf`。
 - [x] 点击图片可打开原生 media modal。
 - [x] 点击后或按返回键退出 modal 只返回聊天会话。
 - [x] 请求照片不触发约会、召唤、`BOOTYCALL_INVITE_PENDING` 或邀请状态。
@@ -182,7 +182,8 @@
 - 搭讪第一次 direct-nav：距离约 1.6–8.3m 连续移动，进入车辆后 `enter_task=1`，落座后恢复；随后可启动墙面场景并干净退出。
 - 搭讪第二次同样完成 direct-nav、车辆、下车、墙面场景和送回家；没有再次出现 `CPedGroup` 崩溃。
 - 公寓钢管 `X/G` 命中 `0x3224d25286500794`，下一动作、脱衣与停止控制全部触发正确。
-- Pester Imani 图片日志确认 `tiled=txd=0xE420B45DECA66029`、`txn=0xCDBA1E30`。
+- Pester Imani 图片日志确认代码绑定为 `tiled=txd=0xE420B45DECA66029`、`txn=0xCDBA1E30`；这只证明请求的 key 正确，不证明运行器加载了 patched texture payload。
+- 本地 `game-data/ttdb_ui.ttpf` 经 patcher `--status` 检查仍为 Stock（52-Slot SHA `2f2f83...`），而最新 `play.log/visf.log` 没有任何 `vise-vfs` / `ttdb_ui` redirect 命中。因此当前实机“错误图片”首先应判定为资源安装/加载链问题，而不是 TXD/TXN hash 错误。
 - 场景相机使用 `share-host-IAT`；IAT hook 收到 Raw Input 包，但 `orbit_packets=0`。下一版日志进一步拆分 relative、absolute、button、wheel 包类型。
 - `play.log.err` 包含 2842 次 `live_*.dll+0x2d1b3d` first-chance exception，栈一致经过 `modmee.asi -> vise_core.dll`，运行期间被处理；另有一次 fatal `vise-menu.asi+0xc664e`（读取 `0x18`），需要 VISE `vise-menu.asi` 对应 PDB/源码版本进一步符号化。
 - NVIDIA shader heap 已确认实际为 2048MiB，本次无 `0x887A0005`。
