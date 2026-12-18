@@ -27,7 +27,7 @@ use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
 use crate::rva::{
     DEFAULT_NAVMESH_FINAL_HEADING, clear_ped_tasks_real_locked, does_anim_dict_exist_locked,
-    entity_handle, entity_world_pos,
+    entity_handle, entity_world_pos, entity_yaw, for_each_live_ped,
     get_anim_clip_locked, get_interior_at_coords, has_anim_dict_loaded_locked, interior_proxy_info,
     is_cellphone_active, is_jason_ped, is_lucia_ped, is_mandy_ped, is_on_mission,
     is_ped_dead_or_dying, is_ped_female_human, is_ped_live, local_player_ped, ped_current_vehicle,
@@ -123,6 +123,8 @@ const BOLD_REJECT_TOASTS: &[&str] = &[
 
 const FLIRT_MAX_DIST_M: f32 = 3.2;
 const FLIRT_MAX_DZ_M: f32 = 1.8;
+const FLIRT_MIN_FACING_DOT: f32 = 0.35;
+const FLIRT_COLD_START_GRACE_MS: u64 = 5_000;
 const FLIRT_ABORT_DIST_M: f32 = 6.5;
 const REJECT_COOLDOWN_MS: u64 = 180_000; // 3 minutes per rejected ped handle
 const REACTION_ACCEPT_DURATION_MS: u64 = 1_800;
@@ -342,6 +344,8 @@ struct FlirtState {
     pending_approach: Option<FlirtApproach>,
     pending_abort: bool,
     last_scan_ms: u64,
+    native_target_missing_since_ms: u64,
+    target_lock_held: bool,
     roll_counter: u64,
     jason_anim: Option<PendingAnim>,
     target_anim: Option<PendingAnim>,
@@ -363,6 +367,8 @@ impl FlirtState {
             pending_approach: None,
             pending_abort: false,
             last_scan_ms: 0,
+            native_target_missing_since_ms: 0,
+            target_lock_held: false,
             roll_counter: 0,
             jason_anim: None,
             target_anim: None,
@@ -389,7 +395,12 @@ pub fn request_abort(reason: &str) {
 /// Frame-tick entry (called from `lib.rs::tick_frame` on every camera frame).
 /// Arms script-thread resolution of the native interaction target, polls the native `CUiPrompt`,
 /// and consumes the player's choice from the game's native `ModalDialogFeed`.
-pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
+pub fn tick_frame(
+    foreground: bool,
+    game_paused: bool,
+    scene_active: bool,
+    target_lock_held: bool,
+) {
     if !crate::is_enabled() || !is_enabled() {
         if HAS_SCRIPT_WORK.load(Ordering::Acquire) {
             request_abort("mod or flirt disabled");
@@ -398,6 +409,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
     }
 
     let Ok(mut st) = STATE.try_lock() else { return };
+    st.target_lock_held = target_lock_held;
 
     // Always consume any pending native flirt modal choice first so it never lingers.
     if matches!(st.phase, FlirtPhase::Choosing { .. }) {
@@ -406,6 +418,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
             tracing::info!("intimacy/flirt: player chose approach {approach:?}");
         }
+
     }
 
     if !foreground || game_paused || scene_active {
@@ -503,6 +516,30 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
+fn score_cold_start_candidate(
+    player_pos: Vec3,
+    player_yaw: f32,
+    target_pos: Vec3,
+) -> Option<f32> {
+    let dz = (target_pos.z - player_pos.z).abs();
+    if dz > FLIRT_MAX_DZ_M {
+        return None;
+    }
+    let dx = target_pos.x - player_pos.x;
+    let dy = target_pos.y - player_pos.y;
+    let dist_sq = dx * dx + dy * dy;
+    if dist_sq < 0.09 || dist_sq > FLIRT_MAX_DIST_M * FLIRT_MAX_DIST_M {
+        return None;
+    }
+    let dist = dist_sq.sqrt();
+    let (sy, cy) = player_yaw.sin_cos();
+    let dot = (dx * -sy + dy * cy) / dist;
+    if dot < FLIRT_MIN_FACING_DOT {
+        return None;
+    }
+    Some(dist - dot * 0.65)
+}
+
 unsafe fn pump_anim_req_locked(req_opt: &mut Option<PendingAnim>) {
     let Some(req) = req_opt.as_mut() else { return };
     if req.dispatched {
@@ -580,7 +617,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let player = local_player_ped().filter(|&p| is_ped_live(p));
         let ppos = player.and_then(entity_world_pos);
         let mut candidate = None;
-        if let (Some(_player), Some(ppos), Some(ped)) = (
+        let native_target = if let (Some(_player), Some(ppos), Some(ped)) = (
             player,
             ppos,
             unsafe { player_interaction_target_ped_locked() },
@@ -618,12 +655,67 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     "intimacy[flirt-diag]: native target resolved ped={ped:#x}, but position/handle is unavailable"
                 );
             }
-        } else if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 5_000 {
+            st.native_target_missing_since_ms = 0;
+            true
+        } else {
+            if st.native_target_missing_since_ms == 0 {
+                st.native_target_missing_since_ms = now_ms.max(1);
+            }
+            false
+        };
+        if !native_target
+            && st.target_lock_held
+            && now_ms.saturating_sub(st.native_target_missing_since_ms)
+                >= FLIRT_COLD_START_GRACE_MS
+        {
+            if let (Some(player), Some(ppos)) = (player, ppos) {
+                let pyaw = entity_yaw(player);
+                let mut best: Option<(f32, usize, u32)> = None;
+                for_each_live_ped(player, |ped, tpos, _| {
+                    if is_ped_dead_or_dying(ped)
+                        || ped_current_vehicle(ped).is_some()
+                        || !is_ped_female_human(ped)
+                        || is_lucia_ped(ped)
+                        || is_mandy_ped(ped)
+                    {
+                        return;
+                    }
+                    let Some(handle) = entity_handle(ped) else { return };
+                    if st.cooldowns.is_cooled_down(handle, now)
+                        || crate::bootycall::is_dismissing_ped(ped, handle)
+                    {
+                        return;
+                    }
+                    let Some(score) = score_cold_start_candidate(ppos, pyaw, tpos) else {
+                        return;
+                    };
+                    if best.is_none_or(|(best_score, _, _)| score < best_score) {
+                        best = Some((score, ped, handle));
+                    }
+                });
+                if let Some((score, ped, handle)) = best {
+                    candidate = Some((ped, handle, detect_club_context(ppos)));
+                    if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed))
+                        >= 1_000
+                    {
+                        LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
+                        tracing::warn!(
+                            "intimacy[flirt-diag]: cold-start fallback candidate ped={ped:#x} score={score:.2}; native interaction target absent for {}ms",
+                            now_ms.saturating_sub(st.native_target_missing_since_ms),
+                        );
+                    }
+                }
+            }
+        } else if !native_target
+            && now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 5_000
+        {
             LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
             tracing::info!(
-                "intimacy[flirt-diag]: no native interaction target (player_live={} player_pos={})",
+                "intimacy[flirt-diag]: no native interaction target (player_live={} player_pos={} lock_held={} missing_ms={})",
                 player.is_some(),
                 ppos.is_some(),
+                st.target_lock_held,
+                now_ms.saturating_sub(st.native_target_missing_since_ms),
             );
         }
         let (new_ped, new_handle, new_club) = candidate.map_or((0, 0, None), |v| v);
@@ -891,6 +983,29 @@ mod tests {
         }
         assert_eq!(acceptance_chance_pct(FlirtDifficulty::AlwaysYes, false, FlirtApproach::Bold), 100);
         assert_eq!(acceptance_chance_pct(FlirtDifficulty::AlwaysYes, true, FlirtApproach::WalkAway), 0);
+    }
+
+    #[test]
+    fn cold_start_target_fallback_requires_forward_cone_and_range() {
+        let player = Vec3::new(0.0, 0.0, 0.0);
+        assert!(score_cold_start_candidate(
+            player,
+            0.0,
+            Vec3::new(0.0, 2.0, 0.2)
+        )
+        .is_some());
+        assert!(score_cold_start_candidate(
+            player,
+            0.0,
+            Vec3::new(0.0, -2.0, 0.2)
+        )
+        .is_none());
+        assert!(score_cold_start_candidate(
+            player,
+            0.0,
+            Vec3::new(0.0, 4.0, 0.2)
+        )
+        .is_none());
     }
 
     #[test]

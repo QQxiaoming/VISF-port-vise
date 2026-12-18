@@ -114,6 +114,10 @@ static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SETUP: AtomicU8 = AtomicU8::new(0);
 static RAW_MOUSE_PACKETS: AtomicU64 = AtomicU64::new(0);
 static RAW_MOUSE_ORBIT_PACKETS: AtomicU64 = AtomicU64::new(0);
+static RAW_MOUSE_RELATIVE_PACKETS: AtomicU64 = AtomicU64::new(0);
+static RAW_MOUSE_ABSOLUTE_PACKETS: AtomicU64 = AtomicU64::new(0);
+static RAW_MOUSE_BUTTON_PACKETS: AtomicU64 = AtomicU64::new(0);
+static RAW_MOUSE_WHEEL_PACKETS: AtomicU64 = AtomicU64::new(0);
 static ACCUM_DX: AtomicI32 = AtomicI32::new(0);
 static ACCUM_DY: AtomicI32 = AtomicI32::new(0);
 static ACCUM_WHEEL: AtomicI32 = AtomicI32::new(0);
@@ -158,6 +162,17 @@ fn record_mouse_packet(pkt: &RawInputMousePacket, orbit_capture: bool) {
     } else {
         0
     };
+    if (m.us_flags & MOUSE_MOVE_ABSOLUTE) != 0 {
+        RAW_MOUSE_ABSOLUTE_PACKETS.fetch_add(1, Ordering::Relaxed);
+    } else if m.l_last_x != 0 || m.l_last_y != 0 {
+        RAW_MOUSE_RELATIVE_PACKETS.fetch_add(1, Ordering::Relaxed);
+    }
+    if m.us_button_flags != 0 {
+        RAW_MOUSE_BUTTON_PACKETS.fetch_add(1, Ordering::Relaxed);
+    }
+    if wheel != 0 {
+        RAW_MOUSE_WHEEL_PACKETS.fetch_add(1, Ordering::Relaxed);
+    }
     if m.l_last_x != 0 || m.l_last_y != 0 || m.us_button_flags != 0 || wheel != 0 {
         MOUSE_ACTIVE.store(true, Ordering::Relaxed);
     }
@@ -457,13 +472,19 @@ fn raw_input_setup_name(id: u8) -> &'static str {
     }
 }
 
-pub fn diagnostic_snapshot() -> (&'static str, bool, bool, u64, u64, bool) {
+pub fn diagnostic_snapshot() -> (&'static str, bool, bool, [u64; 6], bool) {
     (
         raw_input_setup_name(SETUP.load(Ordering::Relaxed)),
         CAPTURE_ACTIVE.load(Ordering::Acquire),
         HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire),
-        RAW_MOUSE_PACKETS.load(Ordering::Relaxed),
-        RAW_MOUSE_ORBIT_PACKETS.load(Ordering::Relaxed),
+        [
+            RAW_MOUSE_PACKETS.load(Ordering::Relaxed),
+            RAW_MOUSE_ORBIT_PACKETS.load(Ordering::Relaxed),
+            RAW_MOUSE_RELATIVE_PACKETS.load(Ordering::Relaxed),
+            RAW_MOUSE_ABSOLUTE_PACKETS.load(Ordering::Relaxed),
+            RAW_MOUSE_BUTTON_PACKETS.load(Ordering::Relaxed),
+            RAW_MOUSE_WHEEL_PACKETS.load(Ordering::Relaxed),
+        ],
         STARTED.load(Ordering::Acquire),
     )
 }

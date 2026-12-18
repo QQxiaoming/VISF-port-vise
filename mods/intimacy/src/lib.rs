@@ -1293,7 +1293,7 @@ fn tick_frame() {
         bootycall::tick_frame(false, false, false, false, false);
         strip_club::tick_frame(false, false, active);
         escort::tick_frame(false, false, active, false, false);
-        flirt::tick_frame(false, false, active);
+        flirt::tick_frame(false, false, active, false);
         return;
     }
 
@@ -1459,7 +1459,7 @@ fn tick_frame() {
         kb_twerk_toggle || pad_twerk_toggle,
         twerk_aim_held,
     );
-    flirt::tick_frame(true, game_paused, active);
+    flirt::tick_frame(true, game_paused, active, twerk_aim_held);
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
@@ -1851,10 +1851,16 @@ fn tick_frame() {
         let diag_dy = MOUSE_CAPTURE_DIAG_DY.swap(0, Ordering::Relaxed);
         let diag_wheel = MOUSE_CAPTURE_DIAG_WHEEL.swap(0, Ordering::Relaxed);
         let active_frames = MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.swap(0, Ordering::Relaxed);
-        let (mouse_setup, capture_active, takeover_active, packets, orbit_packets, listener_started) =
+        let (mouse_setup, capture_active, takeover_active, mouse_counts, listener_started) =
             mouse::diagnostic_snapshot();
         tracing::info!(
-            "intimacy[camera-diag]: orbit 2s dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames} setup={mouse_setup} capture={capture_active} takeover={takeover_active} packets={packets} orbit_packets={orbit_packets} started={listener_started}"
+            "intimacy[camera-diag]: orbit 2s dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames} setup={mouse_setup} capture={capture_active} takeover={takeover_active} packets={} orbit_packets={} relative={} absolute={} buttons={} wheel_packets={} started={listener_started}",
+            mouse_counts[0],
+            mouse_counts[1],
+            mouse_counts[2],
+            mouse_counts[3],
+            mouse_counts[4],
+            mouse_counts[5],
         );
     } else if !orbit_mouse_capture && MOUSE_CAPTURE_DIAG_ACTIVE.swap(false, Ordering::Relaxed)
     {
