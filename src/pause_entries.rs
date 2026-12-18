@@ -924,6 +924,7 @@ pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
 /// Serves `text` for the game text key `hash` (None stops serving it, the game's own text returns).
 /// Needs the pause entries installed (they place the text-lookup hook).
 pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
+    let text = text.map(crate::i18n::translate_cstr);
     let mut l = LABELS.lock().unwrap_or_else(|e| e.into_inner());
     l.retain(|(h, _)| *h != hash);
     if let Some(t) = text {
@@ -952,6 +953,26 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     type Orig = unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_TEXT_LOOKUP.load(Ordering::Acquire)) };
     unsafe { orig(ctx, hash, flag) }
+}
+
+/// Installs only the managed text-lookup hook needed by VISF's in-game UI.
+/// The legacy pause-menu entry and settings-screen hooks are not used by VISE.
+pub fn install_vise_text_lookup(base: usize) -> Result<(), String> {
+    let actual = unsafe {
+        std::slice::from_raw_parts(
+            (base + RVA_TEXT_LOOKUP) as *const u8,
+            PROLOGUE_TEXT_LOOKUP.len(),
+        )
+    };
+    if actual != PROLOGUE_TEXT_LOOKUP {
+        return Err("text lookup entry bytes differ from supported build".to_owned());
+    }
+    crate::host::detour(
+        base + RVA_TEXT_LOOKUP,
+        PROLOGUE_TEXT_LOOKUP,
+        hook_text_lookup as *const () as usize,
+        &ORIG_TEXT_LOOKUP,
+    )
 }
 
 /// `page host enter slot` (ticks every frame while a page is up).

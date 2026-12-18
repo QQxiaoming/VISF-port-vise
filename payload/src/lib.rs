@@ -59,7 +59,22 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         );
         bbc_mods::host::set_detour(detour_bridge);
         bbc_mods::host::set_title_tls_index(tls_index);
-        intimacy::install(base);
+        let report = intimacy::install(base);
+        if !report.failures.is_empty() {
+            if report.total == 0 {
+                tracing::warn!(
+                    "VISF payload: hook preflight failed: {}",
+                    report.failures.join("; ")
+                );
+            } else {
+                tracing::warn!(
+                    "VISF payload: partial hook installation ({}/{} hooks placed; {} failure(s))",
+                    report.placed,
+                    report.total,
+                    report.failures.len()
+                );
+            }
+        }
         bbc_mods::pause_entries::install(base);
         tracing::info!("VISF: initialized cleanly");
     });

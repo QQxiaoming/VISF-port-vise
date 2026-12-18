@@ -39,10 +39,31 @@ use crate::rva::{
     set_native_gps_blip_locked, set_ped_as_group_member_locked,
     set_ped_never_leaves_group_locked,
     set_ped_prompt_name_hash_locked, spawn_world_ped_stock_locked,
-    task_follow_nav_mesh_to_coord_locked, task_leave_vehicle_locked, task_wander_standard_locked,
+    task_enter_vehicle_locked, task_follow_nav_mesh_to_coord_locked, task_leave_vehicle_locked,
+    task_wander_standard_locked,
     unconfigure_companion_ped_locked,
 };
 use crate::undress::{FemaleNudeProfile, MaleNudeProfile};
+
+fn companion_prompt(template: &str, name: &str) -> String {
+    bbc_mods::i18n::translate_owned(&template.replace("{name}", name))
+}
+
+fn companion_title(name: &str) -> String {
+    bbc_mods::i18n::translate_owned(name).to_uppercase()
+}
+
+fn furniture_prompt(noun: &str, name: &str) -> String {
+    bbc_mods::i18n::translate_owned(&format!("Use {noun} with {name}"))
+}
+
+fn pickup_toast(spec: &CompanionSpec) -> String {
+    let pronoun = if spec.is_male() { "him" } else { "her" };
+    bbc_mods::i18n::translate_owned(&format!(
+        "{} is waiting outside {} — go pick {pronoun} up.",
+        spec.display_name, spec.pickup_area_name
+    ))
+}
 
 /// Describes any companion summoned through VISF (Mandy, Story Males, Fappages strippers, or Pester dates).
 #[derive(Clone, Copy, Debug)]
@@ -670,6 +691,7 @@ struct BootycallState {
     flee_sample_ppos: Vec3,
     flee_sample_mpos: Vec3,
     flee_sample_dist: f32,
+    last_follow_recover_ms: u64,
     last_flee_recover_ms: u64,
     /// Original `CRelationshipGroup` hash of each recruited companion `(ped, handle, orig_rel_hash)`
     /// so dismissal and "Dismiss All Followers" cleanly restore ambient relationship & flags.
@@ -699,6 +721,7 @@ impl BootycallState {
             flee_sample_ppos: Vec3::ZERO,
             flee_sample_mpos: Vec3::ZERO,
             flee_sample_dist: 0.0,
+            last_follow_recover_ms: 0,
             last_flee_recover_ms: 0,
             recruited_history: Vec::new(),
         }
@@ -1183,6 +1206,11 @@ fn lookup_recruited_orig_rel(history: &[(usize, u32, u32)], ped: usize, handle: 
 /// on-foot navmesh following and vehicle boarding without ambient flee/panic/911-phone reactions.
 /// Returns `(group, rel_before)`.
 unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> (Option<GroupId16>, u32) {
+    unsafe {
+        let _ = remove_ped_from_group_locked(mandy);
+        let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+        let _ = clear_ped_tasks_real_locked(mandy);
+    }
     let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
     let Some(group) = (unsafe { get_ped_group_index_locked(player) }) else {
         tracing::warn!(
@@ -1196,7 +1224,15 @@ unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -
         let _ = set_ped_as_group_member_locked(mandy, &group);
         let _ = set_ped_never_leaves_group_locked(mandy, &group, true);
     }
-    let in_group = unsafe { is_ped_in_group_of_locked(mandy, &group, false) };
+    let mut in_group = unsafe { is_ped_in_group_of_locked(mandy, &group, false) };
+    if !in_group {
+        unsafe {
+            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+            let _ = set_ped_as_group_member_locked(mandy, &group);
+            let _ = set_ped_never_leaves_group_locked(mandy, &group, true);
+        }
+        in_group = unsafe { is_ped_in_group_of_locked(mandy, &group, false) };
+    }
     if in_group {
         tracing::info!(
             "intimacy/bootycall: {context}: companion joined native CPedGroup gid=({:#018x},{:#018x}) in_group=true rel=0x{rel_before:08X}->0x{rel_after:08X} block_ev={block_ok}",
@@ -1379,6 +1415,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
     st.floor_mismatch_since_ms = 0;
     st.flee_sample_ms = 0;
     st.flee_sample_dist = 0.0;
+    st.last_follow_recover_ms = 0;
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
@@ -1418,6 +1455,7 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     st.floor_mismatch_since_ms = 0;
     st.flee_sample_ms = 0;
     st.flee_sample_dist = 0.0;
+    st.last_follow_recover_ms = 0;
     st.last_flee_recover_ms = 0;
     st.phase = Phase::Idle;
     st.pending_start = false;
@@ -1607,12 +1645,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.floor_mismatch_since_ms = 0;
         st.flee_sample_ms = 0;
         st.flee_sample_dist = 0.0;
+        st.last_follow_recover_ms = 0;
         st.last_flee_recover_ms = 0;
         ACTIVE_MODEL_KEY.store(model_key, Ordering::Release);
         ACTIVE_MANDY_PED.store(ped, Ordering::Release);
         ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
 
         unsafe {
+            let _ = clear_ped_tasks_immediately_real_locked(ped, false);
             crate::rva::clear_ped_tasks_real_locked(ped);
         }
         let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "flirt_adopt") };
@@ -1708,6 +1748,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 st.floor_mismatch_since_ms = 0;
                 st.flee_sample_ms = 0;
                 st.flee_sample_dist = 0.0;
+                st.last_follow_recover_ms = 0;
                 st.last_flee_recover_ms = 0;
                 if let Some(mp) = next_spec.male_nude_profile {
                     crate::undress::register_ped_male_nude_profile(ped, mp);
@@ -1764,18 +1805,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.floor_mismatch_since_ms = 0;
             st.flee_sample_ms = 0;
             st.flee_sample_dist = 0.0;
+            st.last_follow_recover_ms = 0;
             st.last_flee_recover_ms = 0;
             if should_defer_pickup_spawn_for(mode, ppos, next_spec.pickup_pos) {
                 let blip_id = unsafe {
                     create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name)
                 };
-                let pron = if next_spec.is_male() { "him" } else { "her" };
                 crate::undress::request_toast(
-                    &next_spec.display_name.to_uppercase(),
-                    &format!(
-                        "{} is waiting outside {} — go pick {pron} up.",
-                        next_spec.display_name, next_spec.pickup_area_name
-                    ),
+                    &companion_title(next_spec.display_name),
+                    &pickup_toast(&next_spec),
                     5.0,
                 );
                 st.phase = Phase::ApproachingPickup {
@@ -1864,8 +1902,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                             FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                            let p_lbl = format!("Use {} with {partner_name}", prim.kind.prompt_noun());
-                            let s_lbl = sec.map(|t| format!("Use {} with {partner_name}", t.kind.prompt_noun()));
+                            let p_lbl = furniture_prompt(prim.kind.prompt_noun(), partner_name);
+                            let s_lbl = sec.map(|t| furniture_prompt(t.kind.prompt_noun(), partner_name));
                             crate::prompt::set_furniture_prompts(
                                 Some(&p_lbl),
                                 s_lbl.as_deref(),
@@ -1883,7 +1921,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             } else {
                                 kb.get_pad(crate::keybinds::PadAction::SpendTime)
                             };
-                            let p_lbl = format!("Spend Time With {partner_name}");
+                            let p_lbl = companion_prompt("Spend Time With {name}", partner_name);
                             crate::prompt::set_prompts_with_binds(
                                 Some(&p_lbl),
                                 primary_bind,
@@ -2101,8 +2139,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if now_ms.saturating_sub(started_ms) > MODEL_STREAM_TIMEOUT_MS {
                 tracing::warn!("intimacy/bootycall: '{}' streaming timed out after 15s", spec.display_name);
                 crate::undress::request_toast(
-                    &spec.display_name.to_uppercase(),
-                    &format!("{} couldn't make it right now — try again.", spec.display_name),
+                    &companion_title(spec.display_name),
+                    &companion_prompt("{name} couldn't make it right now — try again.", spec.display_name),
                     4.5,
                 );
                 unsafe { cleanup_all_locked(&mut st, false, "model stream timeout") };
@@ -2150,8 +2188,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         spec.display_name
                     );
                     crate::undress::request_toast(
-                        &spec.display_name.to_uppercase(),
-                        &format!("{} couldn't make it right now — try another listing.", spec.display_name),
+                        &companion_title(spec.display_name),
+                        &companion_prompt("{name} couldn't make it right now — try another listing.", spec.display_name),
                         4.5,
                     );
                     unsafe { cleanup_all_locked(&mut st, false, "no valid look descriptor") };
@@ -2247,13 +2285,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             match mode {
                 SpawnMode::PickupAtMandyHouse => {
                     if existing_blip_id == 0 {
-                        let obj_pron = if spec.is_male() { "him" } else { "her" };
                         crate::undress::request_toast(
-                            &spec.display_name.to_uppercase(),
-                            &format!(
-                                "{} is waiting outside {} — go pick {obj_pron} up.",
-                                spec.display_name, spec.pickup_area_name
-                            ),
+                            &companion_title(spec.display_name),
+                            &pickup_toast(&spec),
                             5.0,
                         );
                     }
@@ -2278,11 +2312,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     );
                     let subj_pron = if spec.is_male() { "he's" } else { "she's" };
                     let arrival_msg = if st.apt_exit_door.is_some() {
-                        format!("{} just got to your place — {subj_pron} heading in.", spec.display_name)
+                        bbc_mods::i18n::translate_owned(&format!(
+                            "{} just got to your place — {subj_pron} heading in.", spec.display_name
+                        ))
                     } else {
-                        format!("{} just pulled up outside your place — {subj_pron} heading over.", spec.display_name)
+                        bbc_mods::i18n::translate_owned(&format!(
+                            "{} just pulled up outside your place — {subj_pron} heading over.", spec.display_name
+                        ))
                     };
-                    crate::undress::request_toast(&spec.display_name.to_uppercase(), &arrival_msg, 5.0);
+                    crate::undress::request_toast(&companion_title(spec.display_name), &arrival_msg, 5.0);
                     st.phase = Phase::Following {
                         mandy,
                         mandy_handle,
@@ -2335,8 +2373,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
                 let obj_pron = if spec.is_male() { "him" } else { "her" };
                 crate::undress::request_toast(
-                    &spec.display_name.to_uppercase(),
-                    &format!("{} is coming with you — take {obj_pron} back to your place.", spec.display_name),
+                    &companion_title(spec.display_name),
+                    &bbc_mods::i18n::translate_owned(&format!(
+                        "{} is coming with you — take {obj_pron} back to your place.", spec.display_name
+                    )),
                     5.0,
                 );
                 tracing::info!("intimacy/bootycall: Jason arrived for '{}' pickup (dist={dist:.1}m) -> Following", spec.display_name);
@@ -2375,8 +2415,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let mut dist = ppos.dist(mpos);
             if dist > ABANDON_FOLLOW_DIST_M {
                 crate::undress::request_toast(
-                    &spec.display_name.to_uppercase(),
-                    &format!("You left {} behind.", spec.display_name),
+                    &companion_title(spec.display_name),
+                    &companion_prompt("You left {name} behind.", spec.display_name),
                     4.0,
                 );
                 unsafe { cleanup_all_locked(&mut st, true, "left companion > 450m behind") };
@@ -2389,6 +2429,91 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let modal_open = crate::native_ui::is_modal_open();
             let scene_active = crate::is_scene_active();
             let at_safehouse = is_in_any_safehouse_live(ppos);
+            let mut in_group = group
+                .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
+            if !in_group
+                && !scene_active
+                && jason_veh.is_none()
+                && mandy_veh.is_none()
+                && now_ms.saturating_sub(st.last_follow_recover_ms) >= 750
+            {
+                st.last_follow_recover_ms = now_ms;
+                unsafe {
+                    let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                }
+                let (new_group, rel_before) =
+                    unsafe { join_player_group_locked(player, mandy, "rejoin_follow_immediate") };
+                group = new_group;
+                record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                in_group = group
+                    .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
+                if in_group {
+                    tracing::info!(
+                        "intimacy/bootycall: live-adopted companion '{}' recovered into CPedGroup after scripted-task drift",
+                        spec.display_name
+                    );
+                } else {
+                    let _ = unsafe {
+                        task_follow_nav_mesh_to_coord_locked(
+                            mandy,
+                            ppos,
+                            1.55,
+                            -1,
+                            1.5,
+                            DEFAULT_NAVMESH_FINAL_HEADING,
+                        )
+                    };
+                    tracing::warn!(
+                        "intimacy/bootycall: CPedGroup join unavailable for '{}'; issuing direct nav fallback toward Jason",
+                        spec.display_name
+                    );
+                }
+            } else if !in_group
+                && !scene_active
+                && now_ms.saturating_sub(st.last_follow_recover_ms) >= 750
+            {
+                st.last_follow_recover_ms = now_ms;
+                match (jason_veh, mandy_veh) {
+                    (Some(player_veh), None) => {
+                        unsafe {
+                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                            let _ = task_enter_vehicle_locked(
+                                mandy,
+                                player_veh,
+                                20_000,
+                                0,
+                                2.0,
+                                0x0010,
+                            );
+                        }
+                        tracing::warn!(
+                            "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-entry task",
+                            spec.display_name
+                        );
+                    }
+                    (None, Some(companion_veh)) => {
+                        unsafe {
+                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                            let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
+                        }
+                        tracing::warn!(
+                            "intimacy/bootycall: CPedGroup unavailable for '{}'; issuing fallback vehicle-exit task",
+                            spec.display_name
+                        );
+                    }
+                    (Some(player_veh), Some(companion_veh)) if player_veh != companion_veh => {
+                        unsafe {
+                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                            let _ = task_leave_vehicle_locked(mandy, companion_veh, 0x10);
+                        }
+                        tracing::warn!(
+                            "intimacy/bootycall: '{}' followed an unrelated vehicle; forcing exit to rejoin Jason",
+                            spec.display_name
+                        );
+                    }
+                    _ => {}
+                }
+            }
 
             // Multi-floor & high-rise elevator catch-up: when the player enters a multi-floor
             // apartment/hotel/penthouse interior on foot and the companion is stranded downstairs
@@ -2492,7 +2617,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
             if now_ms.saturating_sub(last_log_ms) >= 5000 {
                 last_log_ms = now_ms;
-                let mut in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
                 // Self-heal if the Xbox title ever dropped group membership after a vehicle/physics event.
                 if !in_group && !scene_active {
                     let (new_group, rel_before) =
@@ -2561,7 +2685,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         kb.get_pad(crate::keybinds::PadAction::SendHome),
                     )
                 };
-                let s_dismiss_lbl = format!("Send {} Home", spec.display_name);
+                let s_dismiss_lbl = companion_prompt("Send {name} Home", spec.display_name);
                 let on_foot_near = jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
                 if let Some((prim, sec)) = crate::furniture::scan_context_targets(
@@ -2579,15 +2703,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = format!("Use {} with {}", prim.kind.prompt_noun(), spec.display_name);
-                    let s_lbl = sec.map(|t| format!("Use {} with {}", t.kind.prompt_noun(), spec.display_name));
+                    let p_lbl = furniture_prompt(prim.kind.prompt_noun(), spec.display_name);
+                    let s_lbl = sec.map(|t| furniture_prompt(t.kind.prompt_noun(), spec.display_name));
                     let dismiss_arg = show_dismiss.then_some((s_dismiss_lbl.as_str(), secondary_bind));
                     crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car(), dismiss_arg);
                 } else if show_base_crib_prompts {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = format!("Spend Time With {}", spec.display_name);
+                    let p_lbl = companion_prompt("Spend Time With {name}", spec.display_name);
                     crate::prompt::set_prompts_with_binds(
                         Some(&p_lbl),
                         primary_bind,
@@ -2850,14 +2974,15 @@ fn start_dismissal_locked(
     let subj_pron = if spec.is_male() { "he's" } else { "she's" };
     let obj_pron = if spec.is_male() { "him" } else { "her" };
     let toast_body = if paid_usd > 0 {
-        format!(
-            "Paid {} ${} — {subj_pron} heading home. Hit {obj_pron} up again anytime.",
-            spec.display_name, paid_usd
-        )
+        bbc_mods::i18n::translate_owned(&format!(
+            "Paid {} ${paid_usd} — {subj_pron} heading home. Hit {obj_pron} up again anytime.", spec.display_name
+        ))
     } else {
-        format!("{} is heading home. Hit {obj_pron} up again anytime.", spec.display_name)
+        bbc_mods::i18n::translate_owned(&format!(
+            "{} is heading home. Hit {obj_pron} up again anytime.", spec.display_name
+        ))
     };
-    crate::undress::request_toast(&spec.display_name.to_uppercase(), &toast_body, 4.0);
+    crate::undress::request_toast(&companion_title(spec.display_name), &toast_body, 4.0);
     st.phase = Phase::Dismissing {
         mandy,
         mandy_handle,

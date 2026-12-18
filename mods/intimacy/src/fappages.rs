@@ -95,6 +95,19 @@ const STAGE_SKIN_VICKI: u32 = 0xCE4D_EE0E;
 
 pub const AD_COUNT: usize = 10;
 
+pub const PORTRAIT_TEXTURE_NAME_HASHES: [u32; AD_COUNT] = [
+    0x9401_2B48,
+    0x5718_158D,
+    0x75AE_AE10,
+    0xF97A_2B0F,
+    0x8AE3_DDD5,
+    0xF363_71BC,
+    0x8C90_FFB4,
+    0x069D_2D1B,
+    0xC595_68C3,
+    0xE28D_877E,
+];
+
 /// One verified Fappages Backpage classified ad backed by a real the Xbox title `fr1` stripper ped.
 #[derive(Clone, Copy)]
 pub struct FappagesAd {
@@ -1488,7 +1501,9 @@ pub fn active_ad_book_prompt_label() -> Option<String> {
     }
     let idx = ACTIVE_AD_IDX.load(Ordering::Acquire).clamp(0, (AD_COUNT - 1) as i32) as usize;
     let ad = &active_ads()[idx];
-    Some(format!("Text {} to Book (${})", ad.display_name, ad.rate_usd))
+    Some(bbc_mods::i18n::translate_owned(&format!(
+        "Text {} to Book (${})", ad.display_name, ad.rate_usd
+    )))
 }
 
 fn sync_roster_for_protagonist(is_lucia: bool) {
@@ -1512,8 +1527,14 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
 
 /// Registers all static Fappages Backpage classifieds text labels via `bbc_mods::pause_entries`.
 pub fn register_labels() {
-    bbc_mods::pause_entries::set_label(TXT_FAPPAGES_APP_NAME, Some(c"Fappages"));
-    bbc_mods::pause_entries::set_label(TXT_FAPPAGES_BACK, Some(c"Back"));
+    bbc_mods::pause_entries::set_label(
+        TXT_FAPPAGES_APP_NAME,
+        Some(bbc_mods::i18n::translate_cstr(c"Fappages")),
+    );
+    bbc_mods::pause_entries::set_label(
+        TXT_FAPPAGES_BACK,
+        Some(bbc_mods::i18n::translate_cstr(c"Back")),
+    );
     sync_roster_for_protagonist(is_lucia_mode());
 }
 
@@ -2295,6 +2316,41 @@ pub fn tick() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chinese_ads_and_messages_are_translated() {
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "Fappages"),
+            "约啪"
+        );
+        for ad in FAPPAGES_ADS.iter().chain(FAPPAGES_MALE_ADS.iter()) {
+            assert_ne!(
+                bbc_mods::i18n::translate_for("zh-CN", ad.display_name),
+                ad.display_name,
+                "untranslated display name for {}",
+                ad.display_name
+            );
+            for text in [
+                ad.headline_cstr, ad.subtitle_cstr, ad.body_cstr, ad.chat_opening_cstr,
+                ad.chat_resp_cstr, ad.chat_reply_crib_cstr, ad.chat_reply_club_cstr,
+            ] {
+                let english = text.to_str().unwrap();
+                assert_ne!(bbc_mods::i18n::translate_for("zh-CN", english), english, "{}", ad.display_name);
+            }
+        }
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "SPONSORED  |  TOP AD  |  FAPPAGES VICE CITY"),
+            "赞助广告  |  头条广告  |  约啪 罪恶城"
+        );
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "Fappages > Vice City > Escorts"),
+            "约啪 > 罪恶城 > 陪伴"
+        );
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "Fappages > Vice City > Men"),
+            "约啪 > 罪恶城 > 男士"
+        );
+    }
 
     fn joaat_cs(s: &str) -> u32 {
         let mut h = 0u32;

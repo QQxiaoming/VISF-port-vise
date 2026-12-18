@@ -1384,6 +1384,8 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
 
 /// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
+    let title = bbc_mods::i18n::translate_owned(title);
+    let body = bbc_mods::i18n::translate_owned(body);
     let Ok(t) = CString::new(title.replace('\0', "")) else { return };
     let Ok(b) = CString::new(body.replace('\0', "")) else { return };
     let Ok(mut st) = STATE.lock() else { return };

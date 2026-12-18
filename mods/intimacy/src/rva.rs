@@ -560,6 +560,13 @@ pub const ENTRY_LOAD_LOOK: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0
 pub const RVA_ENTITY_TO_REF16: usize = 0x002A_6520;
 pub const ENTRY_ENTITY_TO_REF16: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38];
 
+/// `PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY` inner (`0x1420F4C30`):
+/// `(player_index, out_ref16, include_blocked, include_item_target) -> bool`.
+pub const RVA_GET_PLAYER_INTERACTION_TARGET_ENTITY: usize = 0x020F_4C30;
+pub const ENTRY_GET_PLAYER_INTERACTION_TARGET_ENTITY: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+];
+
 /// `FREEZE_ENTITY_POSITION` inner (`0x143C32630`, called under `RVA_NATIVES_LOCK`).
 pub const RVA_FREEZE_ENTITY: usize = 0x03C3_2630;
 pub const ENTRY_FREEZE_ENTITY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30];
@@ -938,6 +945,10 @@ pub const ENTRY_GET_SCRIPT_TASK_STATUS: &[u8] =
 pub const RVA_TASK_TURN_PED_TO_FACE_ENTITY: usize = 0x044E_C280;
 pub const ENTRY_TASK_TURN_PED_TO_FACE_ENTITY: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00];
+/// `TASK::TASK_COMBAT_PED` inner (`0x1444EA980`), called with 16-byte script refs.
+pub const RVA_TASK_COMBAT_PED: usize = 0x044E_A980;
+pub const ENTRY_TASK_COMBAT_PED: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00];
 
 /// Native PTFX streaming & non-looped coordinate playback RVAs (1.0.2.1).
 /// Disassembly verified: `0x03C2_22E0` -> `0x03C2_20E0` (`START_PARTICLE_FX_NON_LOOPED_AT_COORD`),
@@ -1547,6 +1558,11 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("fwuiDynamicList::SetElement", RVA_DYNAMIC_LIST_SET_ELEMENT, ENTRY_DYNAMIC_LIST_SET_ELEMENT),
         ("fwuiDynamicList::GetSlotIndex", RVA_DYNAMIC_LIST_GET_SLOT, ENTRY_DYNAMIC_LIST_GET_SLOT),
         ("EntityToRef16", RVA_ENTITY_TO_REF16, ENTRY_ENTITY_TO_REF16),
+        (
+            "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY",
+            RVA_GET_PLAYER_INTERACTION_TARGET_ENTITY,
+            ENTRY_GET_PLAYER_INTERACTION_TARGET_ENTITY,
+        ),
         ("FreezeEntity", RVA_FREEZE_ENTITY, ENTRY_FREEZE_ENTITY),
         ("SetEntityCollision", RVA_SET_ENTITY_COLLISION, ENTRY_SET_ENTITY_COLLISION),
         ("WorldProbe::Ctor", RVA_WORLD_PROBE_CTOR, ENTRY_WORLD_PROBE_CTOR),
@@ -1654,6 +1670,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("FindTaskActiveByType", RVA_FIND_TASK_ACTIVE_BY_TYPE, ENTRY_FIND_TASK_ACTIVE_BY_TYPE),
         ("TASK::GET_SCRIPT_TASK_STATUS", RVA_GET_SCRIPT_TASK_STATUS, ENTRY_GET_SCRIPT_TASK_STATUS),
         ("TASK::TASK_TURN_PED_TO_FACE_ENTITY", RVA_TASK_TURN_PED_TO_FACE_ENTITY, ENTRY_TASK_TURN_PED_TO_FACE_ENTITY),
+        ("TASK::TASK_COMBAT_PED", RVA_TASK_COMBAT_PED, ENTRY_TASK_COMBAT_PED),
         ("TASK_GO_STRAIGHT_TO_COORD", RVA_TASK_GO_STRAIGHT_TO_COORD, ENTRY_TASK_GO_STRAIGHT_TO_COORD),
         ("TASK_ENTER_VEHICLE", RVA_TASK_ENTER_VEHICLE, ENTRY_TASK_ENTER_VEHICLE),
         ("TASK_LEAVE_VEHICLE", RVA_TASK_LEAVE_VEHICLE, ENTRY_TASK_LEAVE_VEHICLE),
@@ -2554,7 +2571,7 @@ pub fn entity_bone_world_pos(ent: usize, tag: u32) -> Option<Vec3> {
 }
 
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct EntityRef16(pub [u64; 2]);
 
 /// Converts a live `CPed*` into its 16-byte script `EntityRef16` (`0x1402A6520`, mode = 2).
@@ -2569,6 +2586,20 @@ pub unsafe fn entity_to_ref16_locked(ped: usize) -> Option<EntityRef16> {
         unsafe { std::mem::transmute(b + RVA_ENTITY_TO_REF16) };
     unsafe { f(ped, &mut r, 2) };
     (r.0[0] != 0 || r.0[1] != 0).then_some(r)
+}
+
+/// Returns the entity currently selected by the title's native player-interaction system.
+/// Caller must run on the script thread while holding `RVA_NATIVES_LOCK`.
+pub unsafe fn player_interaction_target_ref_locked() -> Option<EntityRef16> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let mut target = EntityRef16::default();
+    let f: unsafe extern "win64" fn(u8, *mut EntityRef16, u8, u8) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_GET_PLAYER_INTERACTION_TARGET_ENTITY) };
+    let found = unsafe { f(0, &mut target, 0, 0) } != 0;
+    (found && target != EntityRef16::default()).then_some(target)
 }
 
 /// Immediately flushes primary, secondary, and locomotion tasks on `ped` (`CLEAR_PED_TASKS_IMMEDIATELY` `0x144AA4B50`).
@@ -4371,6 +4402,8 @@ pub unsafe fn set_ped_passenger_opt_locked(ped: usize, bit: u32, enabled: bool, 
 
 /// Tasks `ped` to exit `veh` (`flags = 0` normal exit) via verified native `TASK_LEAVE_VEHICLE`
 /// (`0x1444E1EA0` -> `0x1444E1F00`, `tid=0x35`, called by `0x1444C74A0` & `TASK_EVERYONE_LEAVE_VEHICLE` `0x1444E9827`).
+/// The implementation expands bits 0..31 into the task's native option bitset at `0x145803C00`;
+/// bit `0x10` is the force/warp exit path used by VISF only after ordinary exit retries fail.
 pub unsafe fn task_leave_vehicle_locked(ped: usize, veh: usize, flags: u32) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) || !is_vehicle_live(veh) {
@@ -5638,6 +5671,46 @@ pub unsafe fn task_turn_ped_to_face_entity_locked(
     let f: unsafe extern "win64" fn(*const EntityRef16, usize, i32) =
         unsafe { std::mem::transmute(b + RVA_TASK_TURN_PED_TO_FACE_ENTITY) };
     unsafe { f(&ped_ref, target_ent, safe_ms) };
+    true
+}
+
+/// Orders `ped` to fight `target` using the verified native `TASK_COMBAT_PED`.
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn task_combat_ped_locked(
+    ped: usize,
+    target: usize,
+    combat_flags: u32,
+    threat_flags: i32,
+    duration_ms: i32,
+) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) || !is_ped_live(target) {
+        return false;
+    }
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(target_ref) = (unsafe { entity_to_ref16_locked(target) }) else {
+        return false;
+    };
+    let f: unsafe extern "win64" fn(
+        *const EntityRef16,
+        *const EntityRef16,
+        u32,
+        i32,
+        i32,
+        i32,
+    ) = unsafe { std::mem::transmute(b + RVA_TASK_COMBAT_PED) };
+    unsafe {
+        f(
+            &ped_ref,
+            &target_ref,
+            combat_flags,
+            threat_flags,
+            duration_ms.clamp(1_000, 120_000),
+            0,
+        )
+    };
     true
 }
 

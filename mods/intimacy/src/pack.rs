@@ -449,20 +449,33 @@ fn push_pack_candidates_for_dir(out: &mut Vec<PathBuf>, base_dir: &Path) {
 /// Ordered candidate directories where drop-in `.panim` packs may live across standard (`bin\larp.exe`),
 /// flat (`larp.exe` in LARP root), and DLL-relative installs.
 pub fn packs_dir_candidates() -> Vec<PathBuf> {
+    let explicit = std::env::var("BBC_INTIMACY_PACKS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| PathBuf::from(value.trim()));
+    let exe_dir = std::env::current_exe().ok().and_then(|path| path.parent().map(PathBuf::from));
+    pack_candidates(explicit, bbc_mods::data_dir(), exe_dir.as_deref(), self_module_dir().as_deref())
+}
+
+fn pack_candidates(
+    explicit: Option<PathBuf>,
+    data_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    dll_dir: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Ok(v) = std::env::var("BBC_INTIMACY_PACKS") {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            out.push(PathBuf::from(trimmed));
-        }
+    if let Some(path) = explicit {
+        out.push(path);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            push_pack_candidates_for_dir(&mut out, exe_dir);
-        }
+    if let Some(dir) = data_dir {
+        out.push(dir.join("packs"));
+        return out;
     }
-    if let Some(dll_dir) = self_module_dir() {
-        push_pack_candidates_for_dir(&mut out, &dll_dir);
+    if let Some(exe_dir) = exe_dir {
+        push_pack_candidates_for_dir(&mut out, exe_dir);
+    }
+    if let Some(dll_dir) = dll_dir {
+        push_pack_candidates_for_dir(&mut out, dll_dir);
     }
     out
 }
@@ -471,8 +484,7 @@ fn first_populated_packs_dir(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.is_dir() && has_any_pack(p)).cloned()
 }
 
-/// Resolves the active packs directory (checking `BBC_INTIMACY_PACKS`, standard `..\mods\intimacy\packs`,
-/// flat `mods\intimacy\packs`, DLL-relative paths, and `packs\`) — requiring at least one valid `pack.json`.
+/// Resolves the active packs directory, requiring at least one valid `pack.json`.
 #[allow(dead_code)]
 pub fn packs_dir() -> Option<PathBuf> {
     let cands = packs_dir_candidates();
@@ -910,6 +922,22 @@ mod tests {
     }
 
     #[test]
+    fn portable_packs_take_priority_without_falling_back_to_legacy() {
+        let explicit = PathBuf::from("custom");
+        let data = Path::new("plugins/visf");
+        let exe = Path::new("runner");
+        assert_eq!(
+            pack_candidates(Some(explicit.clone()), Some(data), Some(exe), None),
+            vec![explicit, data.join("packs")]
+        );
+        assert_eq!(
+            pack_candidates(None, Some(data), Some(exe), None),
+            vec![data.join("packs")]
+        );
+        assert!(pack_candidates(None, None, Some(exe), None).contains(&exe.join("mods/intimacy/packs")));
+    }
+
+    #[test]
     fn bundled_packs_parse_with_exact_oral_roles() {
         let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
         if !packs_root.is_dir() {
@@ -923,7 +951,9 @@ mod tests {
             if p.is_dir() && p.join("pack.json").is_file() {
                 let pack = load_pack_dir(&p).unwrap_or_else(|e| panic!("failed to load {}: {e}", p.display()));
                 assert!(!pack.stages.is_empty(), "empty pack {}", pack.id);
+                assert_ne!(bbc_mods::i18n::translate_for("zh-CN", &pack.name), pack.name, "untranslated pack {}", pack.id);
                 for st in &pack.stages {
+                    assert_ne!(bbc_mods::i18n::translate_for("zh-CN", &st.label), st.label, "untranslated stage {}/{}", pack.id, st.id);
                     assert_eq!(st.clip.actors.len(), 2, "stage {}/{} must have 2 actors", pack.id, st.id);
                     if st.oral_role == OralRole::MaleToFemale {
                         assert!(st.oral_mouth_open > 0.5, "m2f stage {}/{} missing oral_mouth_open", pack.id, st.id);

@@ -1,6 +1,6 @@
 //! Customizable keyboard & controller bindings for VISF (`mods/intimacy`).
 //!
-//! Persists to `<launcher_root>\intimacy-keys.ini` (parent of `bin\` on LARP, or beside `vodka.exe`
+//! Persists to the configured host data directory or `<launcher_root>\intimacy-keys.ini` (parent of `bin\` on LARP, or beside `vodka.exe`
 //! on flat VODKA layouts; override with `BBC_INTIMACY_KEYS_INI`). Supports:
 //! - 4 built-in keyboard presets (`Default`, `TKL / 60% (No Numpad)`, `VODKA-Safe (No F7/F10)`,
 //!   and `VODKA + TKL`), plus per-action live rebinding from Pause Menu > Mod Settings > Intimacy
@@ -517,13 +517,13 @@ impl Bindings {
         keys[Action::CycleCamera.idx()] = KeyPair::single(0x75); // F6
         keys[Action::CycleOutfit.idx()] = KeyPair::single(0x78); // F9
 
-        // Orbit camera (I/J/K/L + O/P)
+        // Orbit camera (I/J/K/L + O/U)
         keys[Action::CamYawLeft.idx()] = KeyPair::single(b'J' as i32);
         keys[Action::CamYawRight.idx()] = KeyPair::single(b'L' as i32);
         keys[Action::CamPitchUp.idx()] = KeyPair::single(b'I' as i32);
         keys[Action::CamPitchDown.idx()] = KeyPair::single(b'K' as i32);
         keys[Action::CamZoomIn.idx()] = KeyPair::single(b'O' as i32);
-        keys[Action::CamZoomOut.idx()] = KeyPair::single(b'P' as i32);
+        keys[Action::CamZoomOut.idx()] = KeyPair::single(b'U' as i32);
 
         // Positioning & erection (Full KB Numpad)
         keys[Action::ErectDown.idx()] = KeyPair::single(0x61); // Numpad1
@@ -1112,6 +1112,9 @@ fn state() -> &'static Mutex<State> {
 pub fn ini_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("BBC_INTIMACY_KEYS_INI").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
+    }
+    if let Some(dir) = bbc_mods::data_dir() {
+        return Some(dir.join("intimacy-keys.ini"));
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -1924,6 +1927,11 @@ mod tests {
             assert!(kp.0.key != 0x76 && kp.1.key != 0x76, "VODKA-Safe bound F7 on {a:?}");
             assert!(kp.0.key != 0x79 && kp.1.key != 0x79, "VODKA-Safe bound F10 on {a:?}");
         }
+
+        assert_eq!(
+            Bindings::for_preset(Preset::Default).get(Action::CamZoomOut),
+            KeyPair::single(b'U' as i32)
+        );
 
         // Custom override switches detected preset to Custom (including KB+M combos & mouse buttons).
         let mut custom = Bindings::for_preset(Preset::Default);

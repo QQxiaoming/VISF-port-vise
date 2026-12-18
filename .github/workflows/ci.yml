@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   check:
@@ -16,9 +16,46 @@ jobs:
         run: cargo build --manifest-path loader/Cargo.toml
       - name: Test VISF core (intimacy)
         run: cargo test --lib --manifest-path mods/intimacy/Cargo.toml
+      - name: Test localization
+        run: cargo test --lib --manifest-path Cargo.toml i18n::tests
       - name: Build standalone VISF payload
         run: cargo build --manifest-path payload/Cargo.toml
+      - name: Build VISE plugin
+        run: cargo build --manifest-path vise-plugin/Cargo.toml
+      - name: Test VISE plugin
+        run: cargo test --lib --manifest-path vise-plugin/Cargo.toml
       - name: Test Mandy Areola Patcher
         run: cargo test --manifest-path tools/mandy-areola-patcher/Cargo.toml
       - name: Test Pester UI Art Patcher
         run: cargo test --manifest-path tools/pester-ui-patcher/Cargo.toml
+      - name: Test VISE texture generator
+        run: cargo test --manifest-path tools/vise-texture-installer/Cargo.toml
+      - name: Build VISE texture generator
+        run: cargo build --release --manifest-path tools/vise-texture-installer/Cargo.toml
+      - name: Build VISE plugin for distribution
+        run: cargo build --release --manifest-path vise-plugin/Cargo.toml
+      - name: Assemble portable VISF VISE bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'dist/VISF-VISE-Portable'
+          New-Item -ItemType Directory -Force "$bundle/plugins/visf" | Out-Null
+          Copy-Item 'vise-plugin/target/release/visf_vise.dll' "$bundle/plugins/visf-vise.asi"
+          Copy-Item 'packs' "$bundle/plugins/visf/packs" -Recurse
+          Copy-Item 'tools/vise-texture-installer/target/release/vise-texture-installer.exe' "$bundle/Generate-VISF-Textures.exe"
+          Copy-Item 'LICENSE' "$bundle/LICENSE.txt"
+          Copy-Item 'README.md' "$bundle/README.md"
+          Copy-Item 'vise-plugin/TESTING-VFS.md' "$bundle/TESTING-VFS.md"
+          $packCount = @(Get-ChildItem "$bundle/plugins/visf/packs" -Directory).Count
+          if ($packCount -ne 14) { throw "Expected 14 animation packs; found $packCount" }
+          Get-ChildItem "$bundle/plugins/visf/packs" -Directory | ForEach-Object {
+            if (!(Test-Path (Join-Path $_.FullName 'pack.json'))) {
+              throw "Missing pack.json in $($_.FullName)"
+            }
+          }
+      - name: Upload portable VISF VISE bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISF-VISE-Portable
+          path: dist/VISF-VISE-Portable/
+          if-no-files-found: error
