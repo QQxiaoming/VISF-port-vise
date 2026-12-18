@@ -195,6 +195,8 @@
 - 场景相机使用 `share-host-IAT`；IAT hook 收到 Raw Input 包，但 `orbit_packets=0`。下一版日志进一步拆分 relative、absolute、button、wheel 包类型。
 - 人物名称出现但原生互动按钮有时消失，Jason 和 Lucia 均会遇到；原因尚未确认。Flirt 和 Lucia 的 `Start Street Twerk` 均可能在锁定时显示使用 `INPUT_CONTEXT_Y` 的 `CUiPrompt`，存在提示控制桶竞争的可能，但现有日志不能证明故障发生时的提示状态或因果关系，需实机对照验证。
 - 诊断版记录 `intimacy[prompt-diag]` 的 VISF 提示显示、文本变化和隐藏，以及 `intimacy[lock-diag]` 中的 `visf_prompt_slots` 快照（`None` 表示当时互斥锁忙，并非没有提示）。复现时分别记录 Jason/Lucia 的人物、时间、原生按钮和 VISF 提示是否可见，并对照正常与异常情况；日志只反映 VISF 自身状态，不能直接证明原生提示是否显示或受其影响。
+- 理发师等原生 F 操作与模组入口可能同时触发，即使模组提示未显示。诊断版在锁定时和按 F/Y 时额外记录街头热舞与搭讪槽位的 `entry_arbitration`（依次为槽位 6、9）：`requested` 仅代表模组请求显示；`rejection` 是游戏提示仲裁的原始拒绝码，`runtime_flags` 是原始运行标志。静态反汇编显示控制桶冲突可写入拒绝码 3，但这些字段与实际 HUD 显示和原生操作是否可用的关系仍需实机对照，不能单独作为原生 F 优先的判据。
+- 2026-12-19 对照日志：露西亚正常启动时热舞提示拒绝码为 0；复现冲突时连续为 3，按 F 仍启动了热舞。现仅在入口提示已申请显示、标签正确且拒绝码为 0 时允许街头热舞或搭讪触发；非 0 或状态不可读时不触发。此修复待实机验证，不能证明原生提示在被模组抢占时也一定优先；杰森与手柄尚缺对照日志。
 - `play.log.err` 包含 2842 次 `live_*.dll+0x2d1b3d` first-chance exception，栈一致经过 `modmee.asi -> vise_core.dll`，运行期间被处理；另有一次 fatal `vise-menu.asi+0xc664e`（读取 `0x18`），需要 VISE `vise-menu.asi` 对应 PDB/源码版本进一步符号化。
 - NVIDIA shader heap 已确认实际为 2048MiB，本次无 `0x887A0005`。
 

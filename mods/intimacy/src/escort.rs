@@ -2520,6 +2520,8 @@ pub fn tick_frame(
     let mut just_started_twerk = false;
     if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
         && can_start_street_twerk(&st)
+        && !club_owns_prompts
+        && crate::prompt::street_twerk_entry_accepted()
     {
         st.dance_mode = DanceMode::StreetTwerk;
         just_started_twerk = true;

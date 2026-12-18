@@ -23,6 +23,8 @@ The current VISE build targets VISE ABI 1.6+ and game build `1.0.2.1`. A user re
 
 Pending port fixes are tracked in [docs/port-fixes.md](docs/port-fixes.md).
 
+The VISE build only accepts Street Twerk and Flirt input after their own prompt has been accepted by the game's prompt system. This prevents a rejected prompt from responding, but native-interaction priority in every competing-prompt case still needs in-game verification.
+
 ---
 
 ## Current Features (v0.1.19-wip)

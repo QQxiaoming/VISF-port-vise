@@ -1340,12 +1340,16 @@ fn tick_frame() {
     static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
     let rmb_held = keys.held(keybinds::VK_RBUTTON);
     let lt_held = pad.held(gamepad::BTN_LT);
+    let entry_kb_pressed = rmb_held && keys.pressed(VK_F as i32);
+    let entry_pad_pressed = lt_held && pad.pressed(gamepad::BTN_Y);
     let followup_blocked = !active && followup_lock_input_blocked(&keys, &pad);
     FOLLOWUP_LOCK_BLOCKED.store(followup_blocked, Ordering::Release);
     if (rmb_held || lt_held)
         && (keys.pressed(keybinds::VK_RBUTTON)
             || pad.pressed(gamepad::BTN_LT)
-            || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 5_000)
+            || entry_kb_pressed
+            || entry_pad_pressed
+            || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 1_000)
     {
         LAST_LOCK_INPUT_DIAG_MS.store(now, Ordering::Relaxed);
         let player = local_player_ped().filter(|&ped| is_ped_live(ped));
@@ -1358,8 +1362,9 @@ fn tick_frame() {
         let (setup, capture, takeover, packets, started) = mouse::diagnostic_snapshot();
         let crib = bootycall::crib_prompts_visible();
         let visible_slots = prompt::diagnostic_visible_slots();
+        let entry_arbitration = prompt::diagnostic_entry_arbitration();
         tracing::info!(
-            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} f_pressed={entry_kb_pressed} y_pressed={entry_pad_pressed} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
             is_kbm_input_active(),
             binds.crib_used_pad_modifiers(),
             binds.crib_used_kb_modifiers().as_slice(),
@@ -1490,10 +1495,8 @@ fn tick_frame() {
     let twerk_aim_held = !active
         && !game_paused
         && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
-    let kb_twerk_toggle =
-        twerk_aim_held && keys.held(keybinds::VK_RBUTTON) && keys.pressed(VK_F as i32);
-    let pad_twerk_toggle =
-        twerk_aim_held && pad.held(gamepad::BTN_LT) && pad.pressed(gamepad::BTN_Y);
+    let kb_twerk_toggle = twerk_aim_held && entry_kb_pressed;
+    let pad_twerk_toggle = twerk_aim_held && entry_pad_pressed;
     strip_club::tick_frame(true, game_paused, active);
     escort::tick_frame(
         true,

@@ -106,6 +106,8 @@ const UIPROMPT_CONTROLS_OFF: usize = 0x30;
 const UIPROMPT_CONTROL_COUNT_OFF: usize = 0x40;
 const UIPROMPT_TEXT_OFF: usize = 0xB50;
 const UIPROMPT_DIRTY_OFF: usize = 0x124;
+/// Candidate rejection code written by `CPromptSystem` during control-bucket resolution.
+const UIPROMPT_REJECTION_OFF: usize = 0xBD8;
 /// `CUiPrompt::m_sortOrder` (`i32`), cached by `FillHudData` (`0x14047E55C`); set to `0x7FFF_FFFF` to force recompute.
 const UIPROMPT_SORT_ORDER_CACHE_OFF: usize = 0xBF8;
 /// `CUiPrompt::m_explicitSortOrder` (`i32`), read by `FillHudData` (`0x14047E651`) when `[prompt + 0xC04] == 1`.
@@ -617,6 +619,56 @@ pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
     )
 }
 
+pub struct ArbitrationDiagnostic {
+    requested: bool,
+    rejection: Option<u32>,
+    runtime_flags: Option<u8>,
+}
+
+impl std::fmt::Debug for ArbitrationDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArbitrationDiagnostic")
+            .field("requested", &self.requested)
+            .field("rejection", &self.rejection)
+            .field("runtime_flags", &self.runtime_flags)
+            .finish()
+    }
+}
+
+pub fn diagnostic_entry_arbitration() -> Option<[Option<ArbitrationDiagnostic>; 2]> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    Some([6, 9].map(|index| {
+        let slot = &mgr.slots[index];
+        is_valid_ptr(slot.ptr).then(|| ArbitrationDiagnostic {
+            requested: slot.visible,
+            rejection: unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) },
+            runtime_flags: unsafe { rd::<u8>(slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF + 1) },
+        })
+    }))
+}
+
+fn entry_prompt_accepted(visible: bool, label_matches: bool, rejection: Option<u32>) -> bool {
+    visible && label_matches && rejection == Some(0)
+}
+
+fn entry_slot_accepted(slot: &PromptSlot, label_matches: bool) -> bool {
+    let rejection = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
+        .flatten();
+    entry_prompt_accepted(slot.visible, label_matches, rejection)
+}
+
+pub fn street_twerk_entry_accepted() -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    let slot = &mgr.slots[6];
+    entry_slot_accepted(slot, slot.last_text == "Start Street Twerk")
+}
+
 #[inline]
 fn step_slot_latch(prev_pressed: &mut bool, armed_release: &mut bool, down: bool) -> bool {
     if !*armed_release {
@@ -819,8 +871,9 @@ fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> b
     let triggered = step_slot_latch(&mut slot.prev_pressed, &mut slot.armed_release, down);
     if triggered {
         let log_lbl = if slot.last_text.is_empty() { label } else { slot.last_text.as_str() };
+        let rejection = unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) };
         tracing::info!(
-            "intimacy::prompt: native CUiPrompt '{log_lbl}' triggered (slot={:#x}, mode={mode:#x}, bits={bits:#x}, progress={progress:.2}, kb_active={kb_active})",
+            "intimacy::prompt: native CUiPrompt '{log_lbl}' triggered (slot={:#x}, mode={mode:#x}, bits={bits:#x}, progress={progress:.2}, kb_active={kb_active}, rejection={rejection:?})",
             slot.ptr
         );
     }
@@ -1128,7 +1181,13 @@ pub fn poll_flirt_triggered() -> bool {
     let Ok(mut mgr) = PROMPTS.try_lock() else {
         return false;
     };
-    poll_slot_triggered(&mut mgr.slots[9], "Flirt", false)
+    let slot = &mut mgr.slots[9];
+    if !entry_slot_accepted(slot, !slot.last_text.is_empty()) {
+        slot.prev_pressed = false;
+        slot.armed_release = false;
+        return false;
+    }
+    poll_slot_triggered(slot, "Flirt", false)
 }
 
 /// Clears trigger latch on Jason's Flirt prompt (`slot[9]`).
@@ -1145,6 +1204,16 @@ pub fn reset_flirt_latch() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_prompt_requires_current_accepted_candidate() {
+        assert!(entry_prompt_accepted(true, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, true, Some(3)));
+        assert!(!entry_prompt_accepted(true, true, Some(11)));
+        assert!(!entry_prompt_accepted(true, true, None));
+        assert!(!entry_prompt_accepted(false, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, false, Some(0)));
+    }
 
     #[test]
     fn prompt_params_is_16_byte_aligned() {
