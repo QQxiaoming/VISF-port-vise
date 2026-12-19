@@ -2611,6 +2611,17 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
             });
             if entered {
+                let native_interaction_target =
+                    if bootycall_work
+                        || escort_work
+                        || flirt_work
+                        || crate::prompt::native_interaction_target_active()
+                    {
+                        unsafe { crate::rva::player_interaction_target_ped_locked() }.is_some()
+                    } else {
+                        false
+                    };
+                crate::prompt::set_native_interaction_target_active(native_interaction_target);
                 if undress_work {
                     pump_one_locked(crate::now_ms(), false);
                 }

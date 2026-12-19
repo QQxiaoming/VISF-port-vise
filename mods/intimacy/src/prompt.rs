@@ -321,6 +321,7 @@ impl PromptManager {
 
 static PROMPTS: Mutex<PromptManager> = Mutex::new(PromptManager::new());
 static READY: AtomicBool = AtomicBool::new(false);
+static NATIVE_INTERACTION_TARGET_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn verify_prompt_prologues(base: usize) -> bool {
     let checks: &[(&str, usize, &[u8])] = &[
@@ -570,7 +571,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
 }
 
 fn scene_safe_slot_text<'a>(scene_active: bool, text: Option<&'a str>) -> Option<&'a str> {
-    if scene_active { None } else { text }
+    if scene_active || NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire) { None } else { text }
 }
 
 fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
@@ -612,6 +613,14 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
             }
         }
     }
+}
+
+pub(crate) fn set_native_interaction_target_active(active: bool) {
+    NATIVE_INTERACTION_TARGET_ACTIVE.store(active, Ordering::Release);
+}
+
+pub(crate) fn native_interaction_target_active() -> bool {
+    NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire)
 }
 
 pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
@@ -859,7 +868,11 @@ fn eval_slot_down(ctrl_count: u8, bits: u8, progress: f32, kb_active: bool) -> b
 }
 
 fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> bool {
-    if crate::is_scene_active() || !slot.visible || !is_valid_ptr(slot.ptr) {
+    if crate::is_scene_active()
+        || NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire)
+        || !slot.visible
+        || !is_valid_ptr(slot.ptr)
+    {
         slot.prev_pressed = false;
         slot.armed_release = false;
         return false;
@@ -1215,6 +1228,15 @@ mod tests {
         assert_eq!(scene_safe_slot_text(true, Some("Use Bed")), None);
         assert_eq!(scene_safe_slot_text(false, Some("Use Bed")), Some("Use Bed"));
         assert_eq!(scene_safe_slot_text(true, None), None);
+    }
+
+    #[test]
+    fn native_interaction_target_suppresses_competing_visf_prompts() {
+        NATIVE_INTERACTION_TARGET_ACTIVE.store(false, Ordering::Release);
+        assert_eq!(scene_safe_slot_text(false, Some("Spend Time")), Some("Spend Time"));
+        NATIVE_INTERACTION_TARGET_ACTIVE.store(true, Ordering::Release);
+        assert_eq!(scene_safe_slot_text(false, Some("Spend Time")), None);
+        NATIVE_INTERACTION_TARGET_ACTIVE.store(false, Ordering::Release);
     }
 
     #[test]
