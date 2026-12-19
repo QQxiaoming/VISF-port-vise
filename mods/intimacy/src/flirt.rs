@@ -458,6 +458,7 @@ pub fn tick_frame(
 
     // Jason-only free-roam on-foot feature when no companion is already active.
     let companion_busy = crate::bootycall::active_companion_ped().is_some();
+    let club_targeted_invite = crate::strip_club::owns_targeted_private_dance_prompt();
     let eligible_now = is_jason_ped(player)
         && !is_on_mission()
         && !is_ped_dead_or_dying(player)
@@ -479,7 +480,9 @@ pub fn tick_frame(
                 companion_busy,
             );
         }
-        crate::prompt::TARGETED_PERSON_PROMPT.reset();
+        if !club_targeted_invite {
+            crate::prompt::TARGETED_PERSON_PROMPT.reset();
+        }
         return;
     }
 

@@ -1312,7 +1312,7 @@ fn tick_frame() {
             keys.clear();
         }
         bootycall::tick_frame(false, false, false, false, false);
-        strip_club::tick_frame(false, false, active);
+        strip_club::tick_frame(false, false, active, false, false);
         escort::tick_frame(false, false, active, false, false);
         flirt::tick_frame(false, false, active, false, false);
         return;
@@ -1505,7 +1505,13 @@ fn tick_frame() {
         && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
     let kb_twerk_toggle = twerk_aim_held && entry_kb_pressed;
     let pad_twerk_toggle = twerk_aim_held && entry_pad_pressed;
-    strip_club::tick_frame(true, game_paused, active);
+    strip_club::tick_frame(
+        true,
+        game_paused,
+        active,
+        twerk_aim_held,
+        entry_kb_pressed || entry_pad_pressed,
+    );
     escort::tick_frame(
         true,
         game_paused,
