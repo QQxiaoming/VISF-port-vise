@@ -569,10 +569,15 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
     ok
 }
 
+fn scene_safe_slot_text<'a>(scene_active: bool, text: Option<&'a str>) -> Option<&'a str> {
+    if scene_active { None } else { text }
+}
+
 fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     if slot.ptr == 0 {
         return;
     }
+    let text = scene_safe_slot_text(crate::is_scene_active(), text);
     match text {
         Some(lbl) if !lbl.is_empty() => {
             if slot.last_text != lbl {
@@ -854,7 +859,7 @@ fn eval_slot_down(ctrl_count: u8, bits: u8, progress: f32, kb_active: bool) -> b
 }
 
 fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> bool {
-    if !slot.visible || !is_valid_ptr(slot.ptr) {
+    if crate::is_scene_active() || !slot.visible || !is_valid_ptr(slot.ptr) {
         slot.prev_pressed = false;
         slot.armed_release = false;
         return false;
@@ -1204,6 +1209,13 @@ pub fn reset_flirt_latch() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_scene_suppresses_every_prompt_display_request() {
+        assert_eq!(scene_safe_slot_text(true, Some("Use Bed")), None);
+        assert_eq!(scene_safe_slot_text(false, Some("Use Bed")), Some("Use Bed"));
+        assert_eq!(scene_safe_slot_text(true, None), None);
+    }
 
     #[test]
     fn entry_prompt_requires_current_accepted_candidate() {
