@@ -772,6 +772,7 @@ static ACTIVE_MANDY_PED: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MANDY_HANDLE: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_MODEL_KEY: AtomicU64 = AtomicU64::new(MANDY_MODEL_KEY);
 static IN_BOOTYCALL_SCENE: AtomicBool = AtomicBool::new(false);
+static IN_LIVE_PARTNER_SCENE: AtomicBool = AtomicBool::new(false);
 static DISMISS_ALL_PENDING: AtomicBool = AtomicBool::new(false);
 static LAST_PUMP_MS: AtomicU64 = AtomicU64::new(0);
 /// Direct in-person live partner protagonist (`Lucia` when playing Jason, `Jason` when playing Lucia)
@@ -940,6 +941,11 @@ pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_c
 /// Called from `lib.rs::start_scene` when launching a crib hangout scene with the active companion.
 pub fn on_scene_started() {
     IN_BOOTYCALL_SCENE.store(true, Ordering::Release);
+    IN_LIVE_PARTNER_SCENE.store(
+        ACTIVE_MANDY_PED.load(Ordering::Acquire) == 0
+            && LIVE_PARTNER_PED.load(Ordering::Acquire) != 0,
+        Ordering::Release,
+    );
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
     DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
@@ -955,6 +961,7 @@ pub fn on_scene_stopped(completed_normally: bool) {
     if !IN_BOOTYCALL_SCENE.swap(false, Ordering::AcqRel) {
         return;
     }
+    let live_partner_scene = IN_LIVE_PARTNER_SCENE.swap(false, Ordering::AcqRel);
     let is_mandy = if let Ok(mut st) = STATE.lock() {
         st.pending_exit_scene = true;
         st.active_spec.is_mandy_bootycall
@@ -962,7 +969,7 @@ pub fn on_scene_stopped(completed_normally: bool) {
         true
     };
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
-    if completed_normally {
+    if completed_normally && !live_partner_scene {
         if is_mandy {
             crate::phone::on_hangout_completed();
         } else {
@@ -979,6 +986,7 @@ pub fn request_abort() {
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
     IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
+    IN_LIVE_PARTNER_SCENE.store(false, Ordering::Release);
     if let Ok(mut st) = STATE.lock() {
         if !matches!(st.phase, Phase::Idle) || st.pending_start {
             st.pending_start = false;
@@ -1319,6 +1327,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
     IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
+    IN_LIVE_PARTNER_SCENE.store(false, Ordering::Release);
     ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
 
     unsafe {
@@ -1449,6 +1458,7 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     crate::furniture::clear_active_target();
     crate::furniture::clear_pending_scene();
     IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
+    IN_LIVE_PARTNER_SCENE.store(false, Ordering::Release);
     ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
     if let Some(ref mut req) = st.model_req {
         unsafe { req.release_locked() };

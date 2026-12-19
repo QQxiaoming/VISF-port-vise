@@ -177,6 +177,10 @@ pub(crate) fn is_scene_active() -> bool {
     SCENE_ACTIVE.load(Ordering::Acquire)
 }
 
+fn scene_has_bootycall_partner(partner: Option<usize>, actor0: usize, actor1: usize) -> bool {
+    partner.is_some_and(|ped| ped == actor0 || ped == actor1)
+}
+
 pub(crate) fn is_kbm_input_active() -> bool {
     ACTIVE_INPUT_KBM.load(Ordering::Relaxed)
 }
@@ -770,7 +774,11 @@ fn start_scene(
     if from_mandy_sink {
         mandy_sink::set_mission_paused(true);
         mandy_sink::set_suppress_reject(true);
-    } else if bootycall::active_companion_ped().is_some_and(|p| p == actor0 || p == actor1) {
+    } else if scene_has_bootycall_partner(
+        bootycall::active_scene_partner_ped(),
+        actor0,
+        actor1,
+    ) {
         bootycall::on_scene_started();
     }
 
@@ -3166,10 +3174,21 @@ mod device_view_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{followup_lock_input_blocked, is_kb_prompt_active, should_allow_native_crib_slot, KeyLatch};
+    use super::{
+        followup_lock_input_blocked, is_kb_prompt_active, scene_has_bootycall_partner,
+        should_allow_native_crib_slot, KeyLatch,
+    };
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
+
+    #[test]
+    fn live_partner_scene_claims_bootycall_entry_lifecycle() {
+        assert!(scene_has_bootycall_partner(Some(0x1234), 0xABCD, 0x1234));
+        assert!(scene_has_bootycall_partner(Some(0xABCD), 0xABCD, 0x1234));
+        assert!(!scene_has_bootycall_partner(Some(0x9999), 0xABCD, 0x1234));
+        assert!(!scene_has_bootycall_partner(None, 0xABCD, 0x1234));
+    }
 
     #[test]
     fn followup_controls_wait_until_lock_release_frame_passes() {
