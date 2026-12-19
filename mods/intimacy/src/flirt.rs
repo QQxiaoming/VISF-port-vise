@@ -148,6 +148,16 @@ pub enum FlirtDifficulty {
     AlwaysYes = 3,
 }
 
+fn should_retain_visible_candidate(
+    native_target: bool,
+    target_lock_held: bool,
+    prompt_visible: bool,
+    candidate_live: bool,
+    candidate_dying: bool,
+) -> bool {
+    !native_target && target_lock_held && prompt_visible && candidate_live && !candidate_dying
+}
+
 impl FlirtDifficulty {
     pub fn from_idx(idx: usize) -> Self {
         match idx {
@@ -663,6 +673,20 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             false
         };
+        let retain_visible_candidate = should_retain_visible_candidate(
+            native_target,
+            st.target_lock_held,
+            st.prompt_visible,
+            is_ped_live(st.candidate_ped),
+            is_ped_dead_or_dying(st.candidate_ped),
+        );
+        if retain_visible_candidate {
+            candidate = Some((
+                st.candidate_ped,
+                st.candidate_handle,
+                st.candidate_club,
+            ));
+        }
         if !native_target
             && st.target_lock_held
             && now_ms.saturating_sub(st.native_target_missing_since_ms)
@@ -955,6 +979,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displayed_flirt_survives_temporary_native_target_loss_while_locked() {
+        assert!(should_retain_visible_candidate(false, true, true, true, false));
+        assert!(!should_retain_visible_candidate(true, true, true, true, false));
+        assert!(!should_retain_visible_candidate(false, false, true, true, false));
+        assert!(!should_retain_visible_candidate(false, true, false, true, false));
+        assert!(!should_retain_visible_candidate(false, true, true, false, false));
+        assert!(!should_retain_visible_candidate(false, true, true, true, true));
+    }
 
     #[test]
     fn club_arch_keys_match_verified_interiors() {
