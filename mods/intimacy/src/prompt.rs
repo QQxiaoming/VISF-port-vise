@@ -65,6 +65,15 @@ const PRIMARY_Y_HASHES: &[(&str, u32)] = &[
     ("INPUT_FRONTEND_Y", 0x7C01_62C0),
 ];
 
+/// Same physical F/Y binding as `INPUT_CONTEXT_Y`, but a distinct native input identity.
+/// This lets Flirt coexist in the HUD without replacing the target's native context prompt.
+const FLIRT_Y_HASHES: &[(&str, u32)] = &[
+    ("INPUT_PICKUP", 0xE636_0A8E),
+    ("INPUT_ENTER", 0xCEFD_9220),
+    ("INPUT_FRONTEND_Y", 0x7C01_62C0),
+    ("INPUT_CONTEXT_Y", 0xD51B_784F),
+];
+
 const SECONDARY_X_HASHES: &[(&str, u32)] = &[
     ("INPUT_CONTEXT_X", 0xE3BF_959B),
     ("INPUT_JUMP", 0xD9D0_E1C0),
@@ -570,14 +579,53 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             base,
             sys,
             PROMPT_ID_FLIRT,
-            PRIMARY_Y_HASHES,
+            FLIRT_Y_HASHES,
             "Flirt",
             None,
         );
+        sync_flirt_keycap_controls(base, &mut mgr.slots[9]);
         mgr.slots[0].native_context = true;
         mgr.slots[3].native_context = true;
         mgr.slots[6].native_context = true;
-        mgr.slots[9].native_context = true;
+        mgr.slots[9].native_context = false;
+    }
+
+    unsafe fn sync_flirt_keycap_controls(base: usize, slot: &mut PromptSlot) {
+        if slot.ptr == 0 {
+            return;
+        }
+        let Some((name, input_id, input_flag)) =
+            (unsafe { resolve_control_input(base, PRIMARY_Y_HASHES) })
+        else {
+            return;
+        };
+        unsafe {
+            let entry = (slot.ptr + UIPROMPT_CONTROLS_OFF) as *mut u8;
+            std::ptr::write_bytes(entry, 0, 16);
+            std::ptr::write_unaligned(entry as *mut u16, input_id);
+            *entry.add(2) = input_flag;
+            *entry.add(3) = 0;
+            std::ptr::write_volatile(
+                (slot.ptr + UIPROMPT_CONTROL_COUNT_OFF) as *mut i32,
+                1,
+            );
+            std::ptr::write_volatile(
+                (slot.ptr + UIPROMPT_SORT_ORDER_CACHE_OFF) as *mut i32,
+                SORT_ORDER_UNSET,
+            );
+            let rt_flags = (slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF) as *mut u8;
+            let prev_rt = std::ptr::read_volatile(rt_flags);
+            std::ptr::write_volatile(
+                rt_flags,
+                prev_rt | UIPROMPT_RUNTIME_FLAG_DIRTY_BUCKETS,
+            );
+            let dirty = (slot.ptr + UIPROMPT_DIRTY_OFF) as *mut u8;
+            *dirty |= 2;
+        }
+        slot.ctrl_count = 1;
+        tracing::info!(
+            "intimacy::prompt: flirt HUD keycap -> {name} (id={input_id:#x}, flag={input_flag:#x})"
+        );
     }
 
     let ok = mgr.slots[0].ptr != 0;
@@ -695,7 +743,17 @@ pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_nat
                 && bbc_mods::i18n::translate_owned(&slot.last_text) == active_text
         })
     });
-    set_native_context_prompt_occupied(!active_text.is_empty() && !owned);
+    let occupied = !active_text.is_empty() && !owned;
+    if occupied != NATIVE_CONTEXT_PROMPT_OCCUPIED.swap(occupied, Ordering::AcqRel) {
+        tracing::info!(
+            "intimacy[flirt-input]: native active prompt changed occupied={} owned={} text={:?} count={} enabled={}",
+            occupied,
+            owned,
+            active_text,
+            count,
+            enabled,
+        );
+    }
 }
 
 pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
@@ -712,6 +770,68 @@ pub struct ArbitrationDiagnostic {
     requested: bool,
     rejection: Option<u32>,
     runtime_flags: Option<u8>,
+}
+
+pub struct FlirtInputDiagnostic {
+    ready: bool,
+    visible: bool,
+    text: String,
+    rejection: Option<u32>,
+    mode: Option<usize>,
+    bits: Option<u8>,
+    progress: Option<f32>,
+    prev_pressed: bool,
+    armed_release: bool,
+    native_context_occupied: bool,
+    accepted: bool,
+}
+
+impl std::fmt::Debug for FlirtInputDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FlirtInputDiagnostic")
+            .field("ready", &self.ready)
+            .field("visible", &self.visible)
+            .field("text", &self.text)
+            .field("rejection", &self.rejection)
+            .field("mode", &self.mode)
+            .field("bits", &self.bits)
+            .field("progress", &self.progress)
+            .field("prev_pressed", &self.prev_pressed)
+            .field("armed_release", &self.armed_release)
+            .field("native_context_occupied", &self.native_context_occupied)
+            .field("accepted", &self.accepted)
+            .finish()
+    }
+}
+
+pub fn diagnostic_flirt_input() -> Option<FlirtInputDiagnostic> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    let slot = &mgr.slots[9];
+    let mode = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<usize>(slot.ptr + UIPROMPT_MODE_OFF) })
+        .flatten()
+        .filter(|&mode| is_valid_ptr(mode));
+    let rejection = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
+        .flatten();
+    let bits = mode
+        .and_then(|mode| unsafe { rd::<u8>(mode + STD_MODE_PRESSED_BITS_OFF) });
+    let progress =
+        mode.and_then(|mode| unsafe { rd::<f32>(mode + STD_MODE_PROGRESS_OFF) });
+    let accepted = entry_slot_accepted(slot, !slot.last_text.is_empty());
+    Some(FlirtInputDiagnostic {
+        ready: READY.load(Ordering::Acquire),
+        visible: slot.visible,
+        text: slot.last_text.clone(),
+        rejection,
+        mode,
+        bits,
+        progress,
+        prev_pressed: slot.prev_pressed,
+        armed_release: slot.armed_release,
+        native_context_occupied: NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        accepted,
+    })
 }
 
 impl std::fmt::Debug for ArbitrationDiagnostic {
@@ -747,6 +867,10 @@ fn entry_slot_accepted(slot: &PromptSlot, label_matches: bool) -> bool {
     entry_prompt_accepted(slot.visible, label_matches, rejection)
 }
 
+fn flirt_trigger_allowed(native_context_occupied: bool, slot_accepted: bool) -> bool {
+    !native_context_occupied && slot_accepted
+}
+
 pub fn street_twerk_entry_accepted() -> bool {
     if !READY.load(Ordering::Acquire) {
         return false;
@@ -756,6 +880,29 @@ pub fn street_twerk_entry_accepted() -> bool {
     };
     let slot = &mgr.slots[6];
     entry_slot_accepted(slot, slot.last_text == "Start Street Twerk")
+}
+
+pub fn flirt_physical_entry_allowed() -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    let slot = &mgr.slots[9];
+    let rejection = unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) };
+    let accepted_by_bucket = slot.visible
+        && !slot.last_text.is_empty()
+        && rejection == Some(0);
+    tracing::info!(
+        "intimacy[flirt-input]: physical gate ready=true visible={} label={} native_context={} rejection={:?} allowed={}",
+        slot.visible,
+        !slot.last_text.is_empty(),
+        NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        rejection,
+        accepted_by_bucket,
+    );
+    accepted_by_bucket
 }
 
 #[inline]
@@ -1275,7 +1422,10 @@ pub fn poll_flirt_triggered() -> bool {
         return false;
     };
     let slot = &mut mgr.slots[9];
-    if !entry_slot_accepted(slot, !slot.last_text.is_empty()) {
+    if !flirt_trigger_allowed(
+        NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        entry_slot_accepted(slot, !slot.last_text.is_empty()),
+    ) {
         slot.prev_pressed = false;
         slot.armed_release = false;
         return false;
@@ -1320,6 +1470,21 @@ mod tests {
         assert!(!entry_prompt_accepted(true, true, None));
         assert!(!entry_prompt_accepted(false, true, Some(0)));
         assert!(!entry_prompt_accepted(true, false, Some(0)));
+    }
+
+    #[test]
+    fn flirt_stays_visible_but_yields_input_to_native_context_prompt() {
+        assert!(flirt_trigger_allowed(false, true));
+        assert!(!flirt_trigger_allowed(true, true));
+        assert!(!flirt_trigger_allowed(false, false));
+        assert!(!flirt_trigger_allowed(true, false));
+    }
+
+    #[test]
+    fn physical_flirt_gate_does_not_require_exclusive_bucket_ownership() {
+        assert!(entry_prompt_accepted(true, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, true, Some(3)));
+        assert!(!entry_prompt_accepted(false, true, Some(0)));
     }
 
     #[test]

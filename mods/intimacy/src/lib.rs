@@ -1314,7 +1314,7 @@ fn tick_frame() {
         bootycall::tick_frame(false, false, false, false, false);
         strip_club::tick_frame(false, false, active);
         escort::tick_frame(false, false, active, false, false);
-        flirt::tick_frame(false, false, active, false);
+        flirt::tick_frame(false, false, active, false, false);
         return;
     }
 
@@ -1513,7 +1513,23 @@ fn tick_frame() {
         kb_twerk_toggle || pad_twerk_toggle,
         twerk_aim_held,
     );
-    flirt::tick_frame(true, game_paused, active, twerk_aim_held);
+    flirt::tick_frame(
+        true,
+        game_paused,
+        active,
+        twerk_aim_held,
+        entry_kb_pressed || entry_pad_pressed,
+    );
+    if entry_kb_pressed || entry_pad_pressed {
+        tracing::info!(
+            "intimacy[flirt-input]: physical frame source kb={} pad={} rmb={} lt={} kbm={}",
+            entry_kb_pressed,
+            entry_pad_pressed,
+            rmb_held,
+            lt_held,
+            is_kbm_input_active(),
+        );
+    }
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);

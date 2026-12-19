@@ -149,13 +149,18 @@ pub enum FlirtDifficulty {
 }
 
 fn should_retain_visible_candidate(
-    native_target: bool,
     target_lock_held: bool,
     prompt_visible: bool,
     candidate_live: bool,
     candidate_dying: bool,
+    candidate_in_range: bool,
+    missing_ms: u64,
 ) -> bool {
-    !native_target && target_lock_held && prompt_visible && candidate_live && !candidate_dying
+    prompt_visible
+        && candidate_live
+        && !candidate_dying
+        && candidate_in_range
+        && (target_lock_held || missing_ms <= 750)
 }
 
 impl FlirtDifficulty {
@@ -410,6 +415,7 @@ pub fn tick_frame(
     game_paused: bool,
     scene_active: bool,
     target_lock_held: bool,
+    interaction_pressed: bool,
 ) {
     if !crate::is_enabled() || !is_enabled() {
         if HAS_SCRIPT_WORK.load(Ordering::Acquire) {
@@ -502,7 +508,25 @@ pub fn tick_frame(
     }
 
     // Idle: poll native `CUiPrompt` trigger if prompt is visible.
-    if st.prompt_visible && !crate::native_ui::is_modal_open() && crate::prompt::poll_flirt_triggered() {
+    let prompt_accepted =
+        interaction_pressed && crate::prompt::flirt_physical_entry_allowed();
+    let direct_triggered = prompt_accepted;
+    let polled_triggered = crate::prompt::poll_flirt_triggered();
+    let triggered = direct_triggered || polled_triggered;
+    if interaction_pressed {
+        tracing::info!(
+            "intimacy[flirt-input]: decision physical_edge=true prompt_accepted={} direct={} polled={} prompt_visible={} modal={} candidate={:#x} live={} diag={:?}",
+            prompt_accepted,
+            direct_triggered,
+            polled_triggered,
+            st.prompt_visible,
+            crate::native_ui::is_modal_open(),
+            st.candidate_ped,
+            is_ped_live(st.candidate_ped),
+            crate::prompt::diagnostic_flirt_input(),
+        );
+    }
+    if st.prompt_visible && !crate::native_ui::is_modal_open() && triggered {
         if st.candidate_ped != 0 && is_ped_live(st.candidate_ped) {
             st.target_ped = st.candidate_ped;
             st.target_handle = st.candidate_handle;
@@ -673,12 +697,19 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             false
         };
+        let candidate_in_range = ppos
+            .zip(entity_world_pos(st.candidate_ped))
+            .is_some_and(|(player_pos, target_pos)| {
+                player_pos.dist(target_pos) <= FLIRT_MAX_DIST_M
+                    && (player_pos.z - target_pos.z).abs() <= FLIRT_MAX_DZ_M
+            });
         let retain_visible_candidate = should_retain_visible_candidate(
-            native_target,
             st.target_lock_held,
             st.prompt_visible,
             is_ped_live(st.candidate_ped),
             is_ped_dead_or_dying(st.candidate_ped),
+            candidate_in_range,
+            now_ms.saturating_sub(st.native_target_missing_since_ms),
         );
         if retain_visible_candidate {
             candidate = Some((
@@ -982,12 +1013,14 @@ mod tests {
 
     #[test]
     fn displayed_flirt_survives_temporary_native_target_loss_while_locked() {
-        assert!(should_retain_visible_candidate(false, true, true, true, false));
-        assert!(!should_retain_visible_candidate(true, true, true, true, false));
-        assert!(!should_retain_visible_candidate(false, false, true, true, false));
-        assert!(!should_retain_visible_candidate(false, true, false, true, false));
-        assert!(!should_retain_visible_candidate(false, true, true, false, false));
-        assert!(!should_retain_visible_candidate(false, true, true, true, true));
+        assert!(should_retain_visible_candidate(true, true, true, false, true, 0));
+        assert!(should_retain_visible_candidate(true, true, true, false, true, 5_000));
+        assert!(should_retain_visible_candidate(false, true, true, false, true, 750));
+        assert!(!should_retain_visible_candidate(false, true, true, false, true, 751));
+        assert!(!should_retain_visible_candidate(true, false, true, false, true, 0));
+        assert!(!should_retain_visible_candidate(true, true, false, false, true, 0));
+        assert!(!should_retain_visible_candidate(true, true, true, true, true, 0));
+        assert!(!should_retain_visible_candidate(true, true, true, false, false, 0));
     }
 
     #[test]
