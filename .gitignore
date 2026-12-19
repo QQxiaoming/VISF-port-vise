@@ -4,3 +4,4 @@ Cargo.lock
 __pycache__/
 *.pyc
 dist
+local-build-deploy.ps1
