@@ -190,6 +190,7 @@ struct PromptSlot {
     ctrl_count: u8,
     /// True when `[ptr + 0x30]` enforces the player's full `PadBind`.
     pad_matched: bool,
+    native_context: bool,
 }
 
 struct PromptManager {
@@ -214,6 +215,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -225,6 +227,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -236,6 +239,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -247,6 +251,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -258,6 +263,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -269,6 +275,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -280,6 +287,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -291,6 +299,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -302,6 +311,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -313,6 +323,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
             ],
         }
@@ -321,7 +332,7 @@ impl PromptManager {
 
 static PROMPTS: Mutex<PromptManager> = Mutex::new(PromptManager::new());
 static READY: AtomicBool = AtomicBool::new(false);
-static NATIVE_INTERACTION_TARGET_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NATIVE_CONTEXT_PROMPT_OCCUPIED: AtomicBool = AtomicBool::new(false);
 
 fn verify_prompt_prologues(base: usize) -> bool {
     let checks: &[(&str, usize, &[u8])] = &[
@@ -563,6 +574,10 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             "Flirt",
             None,
         );
+        mgr.slots[0].native_context = true;
+        mgr.slots[3].native_context = true;
+        mgr.slots[6].native_context = true;
+        mgr.slots[9].native_context = true;
     }
 
     let ok = mgr.slots[0].ptr != 0;
@@ -570,15 +585,29 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
     ok
 }
 
-fn scene_safe_slot_text<'a>(scene_active: bool, text: Option<&'a str>) -> Option<&'a str> {
-    if scene_active || NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire) { None } else { text }
+fn scene_safe_slot_text<'a>(
+    scene_active: bool,
+    native_context_occupied: bool,
+    slot_uses_native_context: bool,
+    text: Option<&'a str>,
+) -> Option<&'a str> {
+    if scene_active || (native_context_occupied && slot_uses_native_context) {
+        None
+    } else {
+        text
+    }
 }
 
 fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     if slot.ptr == 0 {
         return;
     }
-    let text = scene_safe_slot_text(crate::is_scene_active(), text);
+    let text = scene_safe_slot_text(
+        crate::is_scene_active(),
+        NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        slot.native_context,
+        text,
+    );
     match text {
         Some(lbl) if !lbl.is_empty() => {
             if slot.last_text != lbl {
@@ -615,12 +644,58 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     }
 }
 
-pub(crate) fn set_native_interaction_target_active(active: bool) {
-    NATIVE_INTERACTION_TARGET_ACTIVE.store(active, Ordering::Release);
+pub(crate) fn set_native_context_prompt_occupied(occupied: bool) {
+    NATIVE_CONTEXT_PROMPT_OCCUPIED.store(occupied, Ordering::Release);
 }
 
-pub(crate) fn native_interaction_target_active() -> bool {
-    NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire)
+pub(crate) fn native_context_prompt_occupied() -> bool {
+    NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire)
+}
+
+pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_native_target: bool) {
+    if !has_native_target {
+        set_native_context_prompt_occupied(false);
+        return;
+    }
+    let Some(sys) = get_prompt_system(base) else {
+        set_native_context_prompt_occupied(false);
+        return;
+    };
+    let Some(count) = (unsafe { rd::<u32>(sys + 0x200) }) else {
+        set_native_context_prompt_occupied(false);
+        return;
+    };
+    let enabled = unsafe { rd::<u8>(sys + 0xF20) }.unwrap_or(0) != 0;
+    if count == 0 || !enabled {
+        set_native_context_prompt_occupied(false);
+        return;
+    }
+    let active = sys + 0xD70;
+    let inline = unsafe { rd::<u8>(active + 0x0F) }.unwrap_or(0) & 0x80 != 0;
+    let text_ptr = if inline {
+        active
+    } else {
+        unsafe { rd::<usize>(active) }.unwrap_or(0)
+    };
+    let mut bytes = [0u8; 256];
+    let mut len = 0;
+    while len < bytes.len() && text_ptr >= 0x1_0000 {
+        let Some(byte) = (unsafe { rd::<u8>(text_ptr + len) }) else { break };
+        if byte == 0 {
+            break;
+        }
+        bytes[len] = byte;
+        len += 1;
+    }
+    let active_text = String::from_utf8_lossy(&bytes[..len]);
+    let owned = PROMPTS.try_lock().ok().is_some_and(|mgr| {
+        mgr.slots.iter().any(|slot| {
+            slot.visible
+                && !slot.last_text.is_empty()
+                && bbc_mods::i18n::translate_owned(&slot.last_text) == active_text
+        })
+    });
+    set_native_context_prompt_occupied(!active_text.is_empty() && !owned);
 }
 
 pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
@@ -869,7 +944,7 @@ fn eval_slot_down(ctrl_count: u8, bits: u8, progress: f32, kb_active: bool) -> b
 
 fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> bool {
     if crate::is_scene_active()
-        || NATIVE_INTERACTION_TARGET_ACTIVE.load(Ordering::Acquire)
+        || (slot.native_context && NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire))
         || !slot.visible
         || !is_valid_ptr(slot.ptr)
     {
@@ -1225,18 +1300,16 @@ mod tests {
 
     #[test]
     fn active_scene_suppresses_every_prompt_display_request() {
-        assert_eq!(scene_safe_slot_text(true, Some("Use Bed")), None);
-        assert_eq!(scene_safe_slot_text(false, Some("Use Bed")), Some("Use Bed"));
-        assert_eq!(scene_safe_slot_text(true, None), None);
+        assert_eq!(scene_safe_slot_text(true, false, true, Some("Use Bed")), None);
+        assert_eq!(scene_safe_slot_text(false, false, true, Some("Use Bed")), Some("Use Bed"));
+        assert_eq!(scene_safe_slot_text(true, false, false, None), None);
     }
 
     #[test]
-    fn native_interaction_target_suppresses_competing_visf_prompts() {
-        NATIVE_INTERACTION_TARGET_ACTIVE.store(false, Ordering::Release);
-        assert_eq!(scene_safe_slot_text(false, Some("Spend Time")), Some("Spend Time"));
-        NATIVE_INTERACTION_TARGET_ACTIVE.store(true, Ordering::Release);
-        assert_eq!(scene_safe_slot_text(false, Some("Spend Time")), None);
-        NATIVE_INTERACTION_TARGET_ACTIVE.store(false, Ordering::Release);
+    fn native_context_prompt_only_suppresses_same_key_slots() {
+        assert_eq!(scene_safe_slot_text(false, true, true, Some("Flirt")), None);
+        assert_eq!(scene_safe_slot_text(false, true, false, Some("Strip Top")), Some("Strip Top"));
+        assert_eq!(scene_safe_slot_text(false, false, true, Some("Flirt")), Some("Flirt"));
     }
 
     #[test]

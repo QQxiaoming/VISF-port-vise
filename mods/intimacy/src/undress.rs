@@ -2611,17 +2611,22 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
             });
             if entered {
-                let native_interaction_target =
+                let has_native_interaction_target =
                     if bootycall_work
                         || escort_work
                         || flirt_work
-                        || crate::prompt::native_interaction_target_active()
+                        || crate::prompt::native_context_prompt_occupied()
                     {
                         unsafe { crate::rva::player_interaction_target_ped_locked() }.is_some()
                     } else {
                         false
                     };
-                crate::prompt::set_native_interaction_target_active(native_interaction_target);
+                unsafe {
+                    crate::prompt::refresh_native_context_prompt_occupied(
+                        b,
+                        has_native_interaction_target,
+                    );
+                }
                 if undress_work {
                     pump_one_locked(crate::now_ms(), false);
                 }
