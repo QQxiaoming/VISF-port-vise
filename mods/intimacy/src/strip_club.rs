@@ -61,7 +61,8 @@ use crate::rva::{
     probe_floor_stand_pos, probe_world_ray, rd, refresh_native_hud_cash_locked,
     remove_ped_from_group_locked, remove_scenario_blocking_area_native, request_anim_dict_locked,
     request_named_ptfx_asset_locked, set_entity_coords_locked, set_native_objective_text,
-    snapshot_player_cash_locked, spawn_ptfx_at_coord_locked, stop_anim_task_locked,
+    snapshot_player_cash_locked,
+    spawn_ptfx_at_coord_locked, stop_anim_task_locked,
     task_follow_nav_mesh_to_coord_locked, task_scripted_anim_locked,
     task_turn_ped_to_face_entity_locked, task_wander_standard_locked,
 };
@@ -104,6 +105,7 @@ impl ClubStageZone {
             && p.y >= self.min.y - pad
             && p.y <= self.max.y + pad
     }
+
 }
 
 /// Verified MLO private VIP booth banquette seat extracted from `levels.rpf` (`CScenarioPoint` +
@@ -514,6 +516,26 @@ enum BoothFadeStage {
     HoldingBlackBeforeFadeIn,
 }
 
+#[inline]
+fn nine1nine_phase_after_stage_recovery(
+    phase: ClubPhase,
+    teleport_completed: bool,
+) -> Option<ClubPhase> {
+    match phase {
+        ClubPhase::EnteringNine1NineStage => Some(if teleport_completed {
+            ClubPhase::OnNine1NineStage
+        } else {
+            ClubPhase::OnShiftFloor
+        }),
+        ClubPhase::LeavingNine1NineStage => Some(if teleport_completed {
+            ClubPhase::OnShiftFloor
+        } else {
+            ClubPhase::OnNine1NineStage
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LapStripStage {
     ShiftOutfit,
@@ -752,6 +774,8 @@ static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
 static PROMPT_CLEAR_PENDING: AtomicBool = AtomicBool::new(false);
 static ON_SHIFT_FLAG: AtomicBool = AtomicBool::new(false);
+static NINE1NINE_STAGE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NINE1NINE_STAGE_EXIT_PENDING: AtomicBool = AtomicBool::new(false);
 
 fn set_owns_prompts(want: bool) {
     let prev = OWNS_PROMPTS.swap(want, Ordering::AcqRel);
@@ -1045,7 +1069,10 @@ unsafe fn clear_stage_strippers_and_block_locked(
             let ok = dismiss_ambient_ped_native(ped);
             tracing::info!(
                 "intimacy[club]: cleared stage stripper ped={ped:#x} pos=({:.2},{:.2},{:.2}) dz={:+.2} cz={cz_hash:#x} ok={ok}",
-                pos.x, pos.y, pos.z, pos.z - st.club_floor_z
+                pos.x,
+                pos.y,
+                pos.z,
+                pos.z - st.club_floor_z
             );
         }
     } else if initial_clock_in {
@@ -1065,7 +1092,11 @@ unsafe fn clear_stage_strippers_and_block_locked(
             let cz = ped_cz_staff_roster_hash_native(ped).unwrap_or(0);
             tracing::info!(
                 "intimacy[club]: diag female in club ped={ped:#x} pos=({:.2},{:.2},{:.2}) dz={:+.2} dist={:.1}m cz={cz:#x}",
-                pos.x, pos.y, pos.z, pos.z - st.club_floor_z, pos.dist_2d(ppos)
+                pos.x,
+                pos.y,
+                pos.z,
+                pos.z - st.club_floor_z,
+                pos.dist_2d(ppos)
             );
         });
         tracing::info!(
@@ -1133,15 +1164,21 @@ pub fn is_on_shift() -> bool {
     ON_SHIFT_FLAG.load(Ordering::Acquire)
 }
 
+pub fn request_leave_nine1nine_stage() {
+    if NINE1NINE_STAGE_ACTIVE.load(Ordering::Acquire) {
+        NINE1NINE_STAGE_EXIT_PENDING.store(true, Ordering::Release);
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
+}
+
 /// Re-applies Lucia's chosen shift outfit (used when returning from Full Nude on a club pole
 /// or mid-dance tease): restores stripped underwear/heels first, then re-strips outerwear cleanly.
 pub fn reapply_shift_outfit(player: usize) {
-    let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
     match st.shift_outfit {
         ShiftOutfit::StageLingerie => {
-            undress::request_restore_ped(player);
-            st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
+            undress::request_strip(player, StripLevel::StageLingerie, true);
+            st.pending_reapply_shift_outfit_at_ms = 0;
         }
         ShiftOutfit::KeepCurrent => {
             undress::request_restore_ped(player);
@@ -1775,6 +1812,7 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
     st.shift_vip_count = 0;
     st.lap_strip = LapStripStage::ShiftOutfit;
     st.pre_booth_return = None;
+    st.pre_stage_return = None;
     st.booth_fade_stage = BoothFadeStage::Done;
     st.booth_fade_stage_ms = 0;
     if st.screen_faded_by_us {
@@ -1804,6 +1842,8 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
     set_desired_objective(st, None);
     set_desired_prompts(st, None, None, None);
     ON_SHIFT_FLAG.store(false, Ordering::Release);
+    NINE1NINE_STAGE_ACTIVE.store(false, Ordering::Release);
+    NINE1NINE_STAGE_EXIT_PENDING.store(false, Ordering::Release);
     set_owns_prompts(false);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
@@ -2251,7 +2291,10 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             st.pending_reapply_shift_outfit_at_ms = 0;
             if matches!(
                 st.phase,
-                ClubPhase::OnShiftFloor | ClubPhase::LapDancing | ClubPhase::InVipBoothIdle
+                ClubPhase::OnShiftFloor
+                    | ClubPhase::LapDancing
+                    | ClubPhase::InVipBoothIdle
+                    | ClubPhase::OnNine1NineStage
             ) && st.shift_outfit == ShiftOutfit::StageLingerie
             {
                 undress::request_strip(player, StripLevel::StageLingerie, true);
@@ -2268,6 +2311,17 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     let near_pole = crate::escort::is_near_pole();
 
     let Ok(mut st) = STATE.lock() else { return };
+
+    if st.phase == ClubPhase::OnNine1NineStage
+        && NINE1NINE_STAGE_EXIT_PENDING.swap(false, Ordering::AcqRel)
+    {
+        st.phase = ClubPhase::LeavingNine1NineStage;
+        st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
+        st.booth_fade_stage_ms = now;
+        NINE1NINE_STAGE_ACTIVE.store(false, Ordering::Release);
+        set_desired_prompts(&mut st, None, None, None);
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
 
     // 1) Detect whether Lucia is inside a supported strip club (every 300ms)
     if now.saturating_sub(st.last_venue_scan_ms) >= 300 {
@@ -2553,7 +2607,13 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         }
 
         ClubPhase::OnNine1NineStage => {
-            if p_cancel {
+            if !escort_active {
+                set_owns_prompts(false);
+                crate::prompt::reset_escort_latches();
+                drop(st);
+                crate::escort::request_start_nine1nine_stage_twerk(player);
+                return;
+            } else if p_cancel {
                 st.phase = ClubPhase::LeavingNine1NineStage;
                 st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
                 st.booth_fade_stage_ms = now;
@@ -2869,23 +2929,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             };
         }
 
-        // NINE1NINE stage entry recovery.
-        else if st.phase == ClubPhase::EnteringNine1NineStage {
-            if stage_teleport_completed {
-                st.phase = ClubPhase::OnNine1NineStage;
-            } else {
-                st.phase = ClubPhase::OffShift;
+        if let Some(recovery_phase) =
+            nine1nine_phase_after_stage_recovery(st.phase, stage_teleport_completed)
+        {
+            st.phase = recovery_phase;
+            NINE1NINE_STAGE_ACTIVE
+                .store(recovery_phase == ClubPhase::OnNine1NineStage, Ordering::Release);
+            if recovery_phase == ClubPhase::OnShiftFloor {
                 st.pre_stage_return = None;
-            }
-        }
-
-        // NINE1NINE stage exit recovery.
-        else if st.phase == ClubPhase::LeavingNine1NineStage {
-            if stage_teleport_completed {
-                st.phase = ClubPhase::OffShift;
-                st.pre_stage_return = None;
-            } else {
-                st.phase = ClubPhase::OnNine1NineStage;
             }
         }
     }
@@ -2980,18 +3031,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let entering = st.phase == ClubPhase::EnteringNine1NineStage;
         let elapsed = now_ms.saturating_sub(st.booth_fade_stage_ms);
 
-        //play twerk animation upon teleporting to sky stage in NINE1NINE
-        let stage_twerk_dict_hash =
-            joaat32("scripted@non_interactive_events@ped_twerk@showoff_twerk");
-        let stage_twerk_clip_hash = joaat32("1f_standing_loop_ped_00");
-
-        if entering
-            && unsafe { does_anim_dict_exist_locked(stage_twerk_dict_hash) }
-            && !unsafe { has_anim_dict_loaded_locked(stage_twerk_dict_hash) }
-        {
-            unsafe { request_anim_dict_locked(stage_twerk_dict_hash) };
-        }
-
         match st.booth_fade_stage {
             BoothFadeStage::NeedFadeOut => {
                 unsafe { cam_fade_out_locked(BOOTH_FADE_OUT_MS, true) };
@@ -3040,9 +3079,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
                         if entering {
                             st.pre_stage_return = None;
-                            st.phase = ClubPhase::OffShift;
+                            st.phase = ClubPhase::OnShiftFloor;
                         } else {
                             st.phase = ClubPhase::OnNine1NineStage;
+                        }
+                        if st.phase == ClubPhase::OnNine1NineStage {
+                            NINE1NINE_STAGE_ACTIVE.store(true, Ordering::Release);
+                        } else {
+                            NINE1NINE_STAGE_ACTIVE.store(false, Ordering::Release);
                         }
                     }
                 }
@@ -3050,27 +3094,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
             BoothFadeStage::HoldingBlackBeforeFadeIn => {
                 if elapsed >= BOOTH_HOLD_RETURN_MS {
-                    if entering {
-                        let player = local_player_ped().unwrap_or(0);
-
-                        if player != 0
-                            && is_lucia_ped(player)
-                            && unsafe { has_anim_dict_loaded_locked(stage_twerk_dict_hash) }
-                        {
-                            let _ = unsafe {
-                                task_scripted_anim_locked(
-                                    player,
-                                    stage_twerk_dict_hash,
-                                    stage_twerk_clip_hash,
-                                    -1,
-                                    1,
-                                    0,
-                                    0.28,
-                                    0.35,
-                                )
-                            };
-                        }
-                    }
                     unsafe { cam_fade_in_locked(BOOTH_FADE_IN_MS) };
 
                     st.screen_faded_by_us = false;
@@ -3078,11 +3101,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
                     if entering {
                         st.phase = ClubPhase::OnNine1NineStage;
+                        NINE1NINE_STAGE_ACTIVE.store(true, Ordering::Release);
                         tracing::info!(
                             "intimacy[club]: Lucia teleported onto NINE1NINE dance platform"
                         );
                     } else {
-                        st.phase = ClubPhase::OffShift;
+                        st.phase = ClubPhase::OnShiftFloor;
+                        NINE1NINE_STAGE_ACTIVE.store(false, Ordering::Release);
                         tracing::info!(
                             "intimacy[club]: Lucia returned from NINE1NINE dance platform"
                         );
@@ -4001,6 +4026,38 @@ mod tests {
         ));
         assert!(!should_begin_fade_in(false, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MAX_MS));
         assert!(should_begin_fade_in(false, BOOTH_HOLD_LAP_MAX_MS, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MAX_MS));
+    }
+
+    #[test]
+    fn nine1nine_stage_recovery_preserves_active_shift() {
+        assert_eq!(
+            nine1nine_phase_after_stage_recovery(
+                ClubPhase::EnteringNine1NineStage,
+                true,
+            ),
+            Some(ClubPhase::OnNine1NineStage)
+        );
+        assert_eq!(
+            nine1nine_phase_after_stage_recovery(
+                ClubPhase::EnteringNine1NineStage,
+                false,
+            ),
+            Some(ClubPhase::OnShiftFloor)
+        );
+        assert_eq!(
+            nine1nine_phase_after_stage_recovery(
+                ClubPhase::LeavingNine1NineStage,
+                true,
+            ),
+            Some(ClubPhase::OnShiftFloor)
+        );
+        assert_eq!(
+            nine1nine_phase_after_stage_recovery(
+                ClubPhase::LeavingNine1NineStage,
+                false,
+            ),
+            Some(ClubPhase::OnNine1NineStage)
+        );
     }
 
     #[test]
