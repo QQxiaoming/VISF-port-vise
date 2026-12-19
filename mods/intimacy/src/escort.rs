@@ -2368,6 +2368,7 @@ pub fn tick_frame(
         return;
     };
     let in_veh = ped_current_vehicle(player);
+    let indoors = get_interior_at_coords(ppos) != 0;
     let companion_active = crate::bootycall::active_companion_ped().is_some();
 
     // Handle native Street Escort negotiation modal result first (even while modal is closing).
@@ -2519,7 +2520,7 @@ pub fn tick_frame(
     // 2) Start Street Twerk (`RMB + F` on KB or `LT + Y` on Controller)
     let mut just_started_twerk = false;
     if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
-        && can_start_street_twerk(&st)
+        && can_start_street_twerk(&st, indoors)
         && !club_owns_prompts
         && crate::prompt::street_twerk_entry_accepted()
     {
@@ -2527,8 +2528,7 @@ pub fn tick_frame(
         just_started_twerk = true;
         st.move_idx = 0;
         queue_move_anim(&mut st, now);
-        let indoors = get_interior_at_coords(ppos) != 0;
-        if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
+        if SOLICIT_ENABLED.load(Ordering::Relaxed) {
             st.solicit = SolicitPhase::Soliciting;
             st.client_entered_phase_ms = now;
             st.last_traffic_scan_ms = 0;
@@ -3610,7 +3610,7 @@ pub fn tick_frame(
         let handed_back = st.was_club_owned;
         st.was_club_owned = false;
         let (want_p, want_s, want_c) =
-            compute_desired_prompts(&st, ppos, in_veh, companion_active, twerk_aim_held, crate::followup_lock_blocked());
+            compute_desired_prompts(&st, ppos, in_veh, companion_active, twerk_aim_held, crate::followup_lock_blocked(), indoors);
         set_desired_prompts(&mut st, want_p, want_s, want_c);
         if handed_back {
             st.prompts_dirty = true;
@@ -3643,8 +3643,8 @@ pub fn tick_frame(
     }
 }
 
-fn can_start_street_twerk(st: &EscortState) -> bool {
-    st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
+fn can_start_street_twerk(st: &EscortState, indoors: bool) -> bool {
+    !indoors && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
 }
 
 fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
@@ -3659,6 +3659,7 @@ fn compute_desired_prompts(
     companion_active: bool,
     twerk_aim_held: bool,
     lock_blocked: bool,
+    indoors: bool,
 ) -> (Option<&'static str>, Option<&'static str>, Option<&'static str>) {
     if companion_active || street_followup_blocked(st, lock_blocked) {
         return (None, None, None);
@@ -3769,7 +3770,7 @@ fn compute_desired_prompts(
         DanceMode::None => {
             if in_veh.is_none() && st.nearby_pole.is_some() {
                 (None, Some("Dance on Pole"), None)
-            } else if in_veh.is_none() && twerk_aim_held {
+            } else if in_veh.is_none() && twerk_aim_held && !indoors {
                 (Some("Start Street Twerk"), None, None)
             } else {
                 (None, None, None)
@@ -5271,13 +5272,13 @@ mod tests {
         let mut state = EscortState::new();
         state.solicit = SolicitPhase::FollowToCar;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
 
         state.deal_cancelled = true;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
             (None, None, None)
         );
     }
@@ -5285,32 +5286,37 @@ mod tests {
     #[test]
     fn street_followups_yield_to_target_lock_without_disabling_start() {
         let mut state = EscortState::new();
-        assert!(can_start_street_twerk(&state));
+        assert!(can_start_street_twerk(&state, false));
+        assert!(!can_start_street_twerk(&state, true));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
             (Some("Start Street Twerk"), None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, true),
+            (None, None, None)
         );
 
         state.dance_mode = DanceMode::StreetTwerk;
-        assert!(!can_start_street_twerk(&state));
+        assert!(!can_start_street_twerk(&state, false));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
             (None, None, None)
         );
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false).0,
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false).0,
             Some("Next Twerk Style")
         );
 
         state.dance_mode = DanceMode::None;
         state.solicit = SolicitPhase::FollowToCar;
-        assert!(!can_start_street_twerk(&state));
+        assert!(!can_start_street_twerk(&state, false));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
             (None, None, None)
         );
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
     }
