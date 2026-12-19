@@ -443,7 +443,7 @@ pub fn tick_frame(
             st.candidate_handle = 0;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
-        crate::prompt::reset_flirt_latch();
+        crate::prompt::TARGETED_PERSON_PROMPT.reset();
         return;
     }
 
@@ -479,7 +479,7 @@ pub fn tick_frame(
                 companion_busy,
             );
         }
-        crate::prompt::reset_flirt_latch();
+        crate::prompt::TARGETED_PERSON_PROMPT.reset();
         return;
     }
 
@@ -508,22 +508,21 @@ pub fn tick_frame(
     }
 
     // Idle: poll native `CUiPrompt` trigger if prompt is visible.
-    let prompt_accepted =
-        interaction_pressed && crate::prompt::flirt_physical_entry_allowed();
-    let direct_triggered = prompt_accepted;
-    let polled_triggered = crate::prompt::poll_flirt_triggered();
-    let triggered = direct_triggered || polled_triggered;
+    let prompt_trigger = crate::prompt::TARGETED_PERSON_PROMPT.consume(interaction_pressed);
+    let direct_triggered = prompt_trigger.physical;
+    let polled_triggered = prompt_trigger.polled;
+    let triggered = prompt_trigger.triggered();
     if interaction_pressed {
         tracing::info!(
             "intimacy[flirt-input]: decision physical_edge=true prompt_accepted={} direct={} polled={} prompt_visible={} modal={} candidate={:#x} live={} diag={:?}",
-            prompt_accepted,
+            direct_triggered,
             direct_triggered,
             polled_triggered,
             st.prompt_visible,
             crate::native_ui::is_modal_open(),
             st.candidate_ped,
             is_ped_live(st.candidate_ped),
-            crate::prompt::diagnostic_flirt_input(),
+            crate::prompt::TARGETED_PERSON_PROMPT.diagnostic(),
         );
     }
     if st.prompt_visible && !crate::native_ui::is_modal_open() && triggered {
@@ -622,7 +621,7 @@ unsafe fn pump_anim_req_locked(req_opt: &mut Option<PendingAnim>) {
 }
 
 fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
-    crate::prompt::set_flirt_prompt(None);
+    crate::prompt::TARGETED_PERSON_PROMPT.show(None);
     st.prompt_visible = false;
     if clear_protection {
         crate::undress::set_protected_companion_ped(0);
@@ -830,7 +829,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             HAS_SCRIPT_WORK.store(false, Ordering::Release);
             return;
         }
-        crate::prompt::set_flirt_prompt(None);
+        crate::prompt::TARGETED_PERSON_PROMPT.show(None);
         st.prompt_visible = false;
         crate::undress::set_protected_companion_ped(target);
         unsafe {
@@ -951,10 +950,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     Some(club) => bbc_mods::i18n::translate_owned(&format!("Flirt ({club})")),
                     None => bbc_mods::i18n::translate("Flirt").to_string(),
                 };
-                crate::prompt::set_flirt_prompt(Some(&lbl));
+                crate::prompt::TARGETED_PERSON_PROMPT.show(Some(&lbl));
                 st.prompt_visible = true;
             } else if st.prompt_visible {
-                crate::prompt::set_flirt_prompt(None);
+                crate::prompt::TARGETED_PERSON_PROMPT.show(None);
                 st.prompt_visible = false;
             }
             if !st.prompt_visible {
