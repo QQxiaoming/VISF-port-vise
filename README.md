@@ -29,11 +29,12 @@ The VISE build only accepts Street Twerk and Flirt input after their own prompt 
 
 ## Current Features (v0.1.19-wip)
 
-- **Native Jack of Hearts Strip Club Job (Lucia, Mandy & Vicki):**
+- **Native Strip Club Job (Lucia, Mandy & Vicki):**
   - **Clock-In & Outfit Choice:** Walk inside **Jack of Hearts** as Lucia (including Character-Swapped Mandy & Vicki) to clock in via a native 3-choice modal (**Put on Work Outfit** / **Keep Current Outfit** / **Not Now**), automatically clearing ambient stage pole dancers for your shift and restoring your original outfit cleanly on clock-out.
   - **Solid Standable & Jumpable Stage + Real Brass Pole Snapping:** Unlocks the main Jack of Hearts stage as a solid standable/jumpable surface (`ProcessPedBlockingVolumePushOut`, `IsJumpOrClimbBlocked`, `IsPosInRestrictedClimbZone`, and `VolumeLock` stage jump/climb bits), probes and caches the real physical brass pole cylinders (`<= 0.060 m` radius) and stage deck height, selects an open-deck approach yaw from any starting angle, and runs **9 grounded native flat-stage pole loops** (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top → Strip Naked → Restore, `[B]` Stop) with zero floating or floor clipping.
   - **Off-Stage Patrons & Native 3D Cash Tips:** Nearby male patrons gather around the stage perimeter (staying off the stage deck), cheer, toss native 3D `anm_paper` flying dollar bills, and credit real persisted cash tips straight into Lucia's wallet.
   - **Private Dances & VISF Happy Endings (2F VIP Booths):** Offer a **Private Dance** to any patron on shift for an immersive fade-to-black teleport to a real Jack of Hearts 2F VIP booth with seated patron, native lap-dance loop, optional **Happy Ending** upsell jumping straight into a full VISF paired scene, and a clean **`Leave Private Booth`** fade-back return to where you were last standing.
+  - **Additional Venues:** The same shift system detects **Delights Cabaret** and **NINE1NINE** by their live interior keys. Delights uses dynamic stage and VIP furniture detection; NINE1NINE adds an elevated stage entrance, standing-twerk loop, and return-to-floor transition.
 
 - **Car Sex Refinements (Front Seat, Backseat & Car Hood):**
   - Fixed **Car Hood** alignment so Lucia positions cleanly on top of the vehicle hood, and re-calibrated seated driver placement and per-vehicle roof/windshield/backseat clearance so heads and limbs stay cleanly inside smaller cabins and backseats.
