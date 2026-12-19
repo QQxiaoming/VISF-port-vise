@@ -2146,7 +2146,8 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     enforce_keep_stripped(now_ms);
 
     // 4) Drain atomic clothing batches (strip, keep_stripped, and post-exit restore — 1 atomic
-    //    `req_alloc -> req_submit` per ped, retrying cleanly on `Err(3)` flags_busy; ZERO raw `PutPiece`
+    //    `req_alloc -> req_submit` per ped, retrying cleanly while flags or request slots are busy;
+    //    ZERO raw `PutPiece`
     //    fallback so `APPLY_OUTFIT`'s 24-layer limit `[comp + 0x154] <= 23` is never overflowed).
     //    Distinct peds (Jason + Mandy) can submit in the same pump so both strip/restore immediately.
     if now_ms.saturating_sub(LAST_STEP_MS.load(Ordering::Relaxed)) >= 40 {
@@ -2178,7 +2179,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                             batch.retries
                         );
                     }
-                    Err(3) if batch.retries < 60 => {
+                    Err(3 | 7) if batch.retries < 60 => {
                         batch.retries = batch.retries.saturating_add(1);
                         if let Ok(mut st) = STATE.lock() {
                             st.atomic_batches.push_back(batch);
