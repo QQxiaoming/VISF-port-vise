@@ -51,25 +51,21 @@ impl CamMode {
 
     pub fn label(self) -> String {
         match self {
-            Self::Game => "Game Camera".to_string(),
-            Self::Orbit => "Scene Free Orbit".to_string(),
-            Self::Actor0Pov => {
-                POV_LABELS
-                    .lock()
-                    .ok()
-                    .filter(|l| !l.0.is_empty())
-                    .map(|l| l.0.clone())
-                    .unwrap_or_else(|| "Jason POV".to_string())
-            }
-            Self::Actor1Pov => {
-                POV_LABELS
-                    .lock()
-                    .ok()
-                    .filter(|l| !l.1.is_empty())
-                    .map(|l| l.1.clone())
-                    .unwrap_or_else(|| "Mandy POV".to_string())
-            }
-            Self::CinematicSide => "Cinematic Close-Up".to_string(),
+            Self::Game => bbc_mods::i18n::translate("Game Camera").to_string(),
+            Self::Orbit => bbc_mods::i18n::translate("Scene Free Orbit").to_string(),
+            Self::Actor0Pov => POV_LABELS
+                .lock()
+                .ok()
+                .filter(|l| !l.0.is_empty())
+                .map(|l| bbc_mods::i18n::translate_owned(&l.0))
+                .unwrap_or_else(|| bbc_mods::i18n::translate("Jason POV").to_string()),
+            Self::Actor1Pov => POV_LABELS
+                .lock()
+                .ok()
+                .filter(|l| !l.1.is_empty())
+                .map(|l| bbc_mods::i18n::translate_owned(&l.1))
+                .unwrap_or_else(|| bbc_mods::i18n::translate("Mandy POV").to_string()),
+            Self::CinematicSide => bbc_mods::i18n::translate("Cinematic Close-Up").to_string(),
         }
     }
 }

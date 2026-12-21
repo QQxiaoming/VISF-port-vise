@@ -1,0 +1,15 @@
+[package]
+name = "vise-texture-installer"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Creates safe VISE VFS texture overrides from the user's local game files"
+
+[dependencies]
+bbc-mods = { path = "../.." }
+mandy-areola-patcher = { path = "../mandy-areola-patcher" }
+pester-ui-patcher = { path = "../pester-ui-patcher" }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+rfd = "0.16"

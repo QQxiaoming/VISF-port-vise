@@ -225,13 +225,16 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
     if is_modal_open() {
         return;
     }
-    if let Ok(title) = std::ffi::CString::new(display_name.to_uppercase()) {
+    let title = bbc_mods::i18n::translate_owned(display_name).to_uppercase();
+    if let Ok(title) = std::ffi::CString::new(title) {
         bbc_mods::pause_entries::set_label(TXT_ESCORT_TITLE, Some(Box::leak(title.into_boxed_c_str())));
     }
     let pronoun = if is_male_partner { "him" } else { "her" };
-    if let Ok(body) = std::ffi::CString::new(format!(
+    let body = format!(
         "{display_name} leans in close at your place. How do you want to spend time with {pronoun}?"
-    )) {
+    );
+    let body = bbc_mods::i18n::translate_owned(&body);
+    if let Ok(body) = std::ffi::CString::new(body) {
         bbc_mods::pause_entries::set_label(TXT_ESCORT_BODY, Some(Box::leak(body.into_boxed_c_str())));
     }
     let accept_lbl = if is_male_partner { TXT_CHOICE_KEEP_OUTFITS_MALE } else { TXT_CHOICE_KEEP_OUTFIT };
@@ -256,10 +259,10 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
     if is_modal_open() {
         return;
     }
-    if let Ok(a) = std::ffi::CString::new(format!("Car Session (Keep Outfit) - ${keep_outfit_usd}")) {
+    if let Ok(a) = std::ffi::CString::new(bbc_mods::i18n::translate("Car Session (Keep Outfit) - ${amount}").replace("{amount}", &keep_outfit_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_STREET_KEEP_OUTFIT, Some(Box::leak(a.into_boxed_c_str())));
     }
-    if let Ok(o) = std::ffi::CString::new(format!("Car Session (Naked) - ${naked_usd}")) {
+    if let Ok(o) = std::ffi::CString::new(bbc_mods::i18n::translate("Car Session (Naked) - ${amount}").replace("{amount}", &naked_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(Box::leak(o.into_boxed_c_str())));
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -336,7 +339,8 @@ pub fn open_club_clockin_modal(club_name: &str) {
     if is_modal_open() {
         return;
     }
-    if let Ok(t) = std::ffi::CString::new(club_name.to_uppercase()) {
+    let title = bbc_mods::i18n::translate_owned(club_name).to_uppercase();
+    if let Ok(t) = std::ffi::CString::new(title) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(Box::leak(t.into_boxed_c_str())));
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -358,10 +362,10 @@ pub fn open_club_offer_modal(lap_usd: u32, vip_usd: u32) {
     if is_modal_open() {
         return;
     }
-    if let Ok(a) = std::ffi::CString::new(format!("Standard Lap Dance - ${lap_usd}")) {
+    if let Ok(a) = std::ffi::CString::new(bbc_mods::i18n::translate("Standard Lap Dance - ${amount}").replace("{amount}", &lap_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_LAP, Some(Box::leak(a.into_boxed_c_str())));
     }
-    if let Ok(o) = std::ffi::CString::new(format!("VIP Happy Ending - ${vip_usd}")) {
+    if let Ok(o) = std::ffi::CString::new(bbc_mods::i18n::translate("VIP Happy Ending - ${amount}").replace("{amount}", &vip_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_VIP, Some(Box::leak(o.into_boxed_c_str())));
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -383,7 +387,7 @@ pub fn open_club_upsell_modal(bonus_usd: u32, strip_label: &str) {
     if is_modal_open() {
         return;
     }
-    if let Ok(a) = std::ffi::CString::new(format!("Offer Happy Ending (+${bonus_usd})")) {
+    if let Ok(a) = std::ffi::CString::new(bbc_mods::i18n::translate("Offer Happy Ending (+${amount})").replace("{amount}", &bonus_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(Box::leak(a.into_boxed_c_str())));
     }
     if let Ok(o) = std::ffi::CString::new(strip_label) {

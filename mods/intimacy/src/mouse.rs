@@ -5,17 +5,22 @@
 //! and wheel zoom work smoothly whether the game locks/re-centers the cursor or leaves it free.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, RegisterClassW,
-    TranslateMessage, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE,
+    MSG, PeekMessageW, PostThreadMessageW, RegisterClassW, TranslateMessage, UnregisterClassW,
+    WNDCLASSW,
 };
 
 const WM_INPUT: u32 = 0x00FF;
 const RID_INPUT: u32 = 0x1000_0003;
 const RIDEV_INPUTSINK: u32 = 0x0000_0100;
+const RIDEV_REMOVE: u32 = 0x0000_0001;
+const WM_QUIT: u32 = 0x0012;
+const PM_NOREMOVE: u32 = 0x0000;
 const RIM_TYPEMOUSE: u32 = 0;
 const MOUSE_MOVE_ABSOLUTE: u16 = 0x0001;
 const RI_MOUSE_WHEEL: u16 = 0x0400;
@@ -28,6 +33,12 @@ struct RawInputDevice {
     us_usage: u16,
     dw_flags: u32,
     hwnd_target: HWND,
+}
+
+#[derive(Clone, Copy)]
+struct RawInputRegistration {
+    flags: u32,
+    hwnd_target: usize,
 }
 
 #[repr(C)]
@@ -59,7 +70,11 @@ struct RawInputMousePacket {
 
 #[link(name = "user32")]
 unsafe extern "system" {
-    fn RegisterRawInputDevices(devices: *const RawInputDevice, num_devices: u32, cb_size: u32) -> i32;
+    fn RegisterRawInputDevices(
+        devices: *const RawInputDevice,
+        num_devices: u32,
+        cb_size: u32,
+    ) -> i32;
     fn GetRegisteredRawInputDevices(
         devices: *mut RawInputDevice,
         num_devices: *mut u32,
@@ -77,10 +92,24 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
-    fn VirtualProtect(addr: *const c_void, size: usize, new_protect: u32, old_protect: *mut u32) -> i32;
+    fn VirtualProtect(
+        addr: *const c_void,
+        size: usize,
+        new_protect: u32,
+        old_protect: *mut u32,
+    ) -> i32;
+    fn GetCurrentThreadId() -> u32;
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+static THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static LISTENER_HWND: AtomicUsize = AtomicUsize::new(0);
+static LISTENER_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+static HOST_IAT_SLOTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static HOST_TAKEOVER_ENABLED: AtomicBool = AtomicBool::new(false);
+static HOST_TAKEOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HOST_REGISTRATION: Mutex<Option<RawInputRegistration>> = Mutex::new(None);
+static HOST_TAKEOVER_WARNED: AtomicBool = AtomicBool::new(false);
 static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACCUM_DX: AtomicI32 = AtomicI32::new(0);
 static ACCUM_DY: AtomicI32 = AtomicI32::new(0);
@@ -89,6 +118,29 @@ static ACCUM_WHEEL: AtomicI32 = AtomicI32::new(0);
 static ACCUM_BIND_WHEEL: AtomicI32 = AtomicI32::new(0);
 /// Always-on mouse movement/button activity latch for live KB+M vs Controller prompt icon switching.
 static MOUSE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RawInputSetup {
+    ShareHost,
+    OwnListener,
+    TakeoverHostDuringCapture,
+}
+
+fn raw_input_setup(
+    host_owns_raw_mouse: bool,
+    vise_managed: bool,
+    host_iat_tapped: bool,
+) -> RawInputSetup {
+    if !host_owns_raw_mouse {
+        RawInputSetup::OwnListener
+    } else if host_iat_tapped {
+        RawInputSetup::ShareHost
+    } else if vise_managed {
+        RawInputSetup::TakeoverHostDuringCapture
+    } else {
+        RawInputSetup::OwnListener
+    }
+}
 static ORIG_GET_RAW_INPUT_DATA: AtomicUsize = AtomicUsize::new(0);
 
 #[inline]
@@ -124,15 +176,16 @@ fn record_mouse_packet(pkt: &RawInputMousePacket, orbit_capture: bool) {
     }
 }
 
-/// Returns true if the host launcher (e.g. VODKA's `vodka-raw-mouse` thread) already registered a
-/// raw-input mouse device (`UsagePage=1, Usage=2`). Calling `RegisterRawInputDevices` on our own
-/// hidden window in that case would steal raw mouse ownership away from the host's aiming thread.
-fn host_owns_raw_mouse() -> bool {
+/// Returns the host's raw-input mouse registration, if one exists. Redirecting it would take
+/// ownership away from the host's aiming thread, so VISE does that only while scene capture is on.
+fn registered_raw_mouse() -> Option<RawInputRegistration> {
     let mut count: u32 = 0;
     let sz = std::mem::size_of::<RawInputDevice>() as u32;
-    let _ = unsafe { GetRegisteredRawInputDevices(std::ptr::null_mut(), &mut count, sz) };
+    if unsafe { GetRegisteredRawInputDevices(std::ptr::null_mut(), &mut count, sz) } == u32::MAX {
+        return None;
+    }
     if count == 0 || count > 64 {
-        return false;
+        return None;
     }
     let mut devs = vec![
         RawInputDevice {
@@ -145,11 +198,98 @@ fn host_owns_raw_mouse() -> bool {
     ];
     let got = unsafe { GetRegisteredRawInputDevices(devs.as_mut_ptr(), &mut count, sz) };
     if got == u32::MAX {
-        return false;
+        return None;
     }
     devs[..(got as usize).min(devs.len())]
         .iter()
-        .any(|d| d.us_usage_page == 0x01 && d.us_usage == 0x02)
+        .find(|d| d.us_usage_page == 0x01 && d.us_usage == 0x02)
+        .map(|device| RawInputRegistration {
+            flags: device.dw_flags,
+            hwnd_target: device.hwnd_target as usize,
+        })
+}
+
+fn host_owns_raw_mouse() -> bool {
+    registered_raw_mouse().is_some()
+}
+
+fn register_raw_mouse_target(hwnd_target: HWND, flags: u32) -> bool {
+    let device = RawInputDevice {
+        us_usage_page: 0x01,
+        us_usage: 0x02,
+        dw_flags: flags,
+        hwnd_target,
+    };
+    unsafe {
+        RegisterRawInputDevices(&device, 1, std::mem::size_of::<RawInputDevice>() as u32) != 0
+    }
+}
+
+fn remove_raw_mouse_registration() -> bool {
+    let device = RawInputDevice {
+        us_usage_page: 0x01,
+        us_usage: 0x02,
+        dw_flags: RIDEV_REMOVE,
+        hwnd_target: std::ptr::null_mut(),
+    };
+    unsafe {
+        RegisterRawInputDevices(&device, 1, std::mem::size_of::<RawInputDevice>() as u32) != 0
+    }
+}
+
+fn remove_host_takeover_registration() -> bool {
+    let listener = LISTENER_HWND.load(Ordering::Acquire);
+    if listener == 0
+        || !registered_raw_mouse().is_some_and(|registration| registration.hwnd_target == listener)
+    {
+        return false;
+    }
+    remove_raw_mouse_registration()
+}
+
+fn take_over_host_raw_mouse() -> bool {
+    if HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
+        return true;
+    }
+    let listener = LISTENER_HWND.load(Ordering::Acquire);
+    if listener == 0 {
+        return false;
+    }
+    let mut original = HOST_REGISTRATION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
+        return true;
+    }
+    let Some(registration) = registered_raw_mouse() else {
+        return false;
+    };
+    if !register_raw_mouse_target(listener as HWND, registration.flags | RIDEV_INPUTSINK) {
+        return false;
+    }
+    *original = Some(registration);
+    HOST_TAKEOVER_ACTIVE.store(true, Ordering::Release);
+    HOST_TAKEOVER_WARNED.store(false, Ordering::Release);
+    tracing::info!("intimacy: temporarily routing host raw mouse input to the scene camera");
+    true
+}
+
+fn restore_host_raw_mouse() -> bool {
+    let mut original = HOST_REGISTRATION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let Some(registration) = *original else {
+        HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+        return true;
+    };
+    if !register_raw_mouse_target(registration.hwnd_target as HWND, registration.flags) {
+        tracing::error!("intimacy: could not restore the host raw mouse registration");
+        return false;
+    }
+    *original = None;
+    HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+    tracing::info!("intimacy: restored host raw mouse registration");
+    true
 }
 
 unsafe fn cstr_eq(mut ptr: *const u8, expected: &[u8]) -> bool {
@@ -162,9 +302,9 @@ unsafe fn cstr_eq(mut ptr: *const u8, expected: &[u8]) -> bool {
     unsafe { *ptr == 0 }
 }
 
-/// Non-invasive read-only IAT tap on the host runner's `user32!GetRawInputData` slot.
-/// Lets VISF orbit camera read raw mouse deltas when `CAPTURE_ACTIVE` is true without ever calling
-/// `RegisterRawInputDevices` or disturbing VODKA's dedicated raw-input aiming thread.
+/// Reversible IAT tap on the host runner's `user32!GetRawInputData` slot.
+/// It forwards the original call and lets VISF read raw mouse deltas when `CAPTURE_ACTIVE` is true
+/// without calling `RegisterRawInputDevices` or disturbing the host's raw-input aiming thread.
 unsafe fn patch_host_iat_get_raw_input_data() -> bool {
     let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
     if base == 0 || unsafe { (base as *const u16).read_unaligned() } != 0x5A4D {
@@ -206,9 +346,17 @@ unsafe fn patch_host_iat_get_raw_input_data() -> bool {
                         let orig = unsafe { slot.read() };
                         if orig != 0 && orig != (hook_get_raw_input_data as *const () as usize) {
                             let mut old = 0u32;
-                            if unsafe { VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old) } != 0 {
+                            if unsafe { VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old) }
+                                != 0
+                            {
                                 ORIG_GET_RAW_INPUT_DATA.store(orig, Ordering::Release);
-                                unsafe { slot.write(hook_get_raw_input_data as *const () as usize) };
+                                unsafe {
+                                    slot.write(hook_get_raw_input_data as *const () as usize)
+                                };
+                                HOST_IAT_SLOTS
+                                    .lock()
+                                    .unwrap_or_else(|error| error.into_inner())
+                                    .push(slot as usize);
                                 let mut ign = 0u32;
                                 unsafe { VirtualProtect(slot.cast(), 8, old, &mut ign) };
                                 patched = true;
@@ -250,6 +398,19 @@ unsafe extern "system" fn hook_get_raw_input_data(
 /// Enables or disables accumulating raw mouse deltas (clears any queued deltas when turned off).
 pub fn set_capture(on: bool) {
     let prev = CAPTURE_ACTIVE.swap(on, Ordering::Relaxed);
+    if on && HOST_TAKEOVER_ENABLED.load(Ordering::Acquire) {
+        if !HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) && !take_over_host_raw_mouse() {
+            if LISTENER_HWND.load(Ordering::Acquire) != 0
+                && !HOST_TAKEOVER_WARNED.swap(true, Ordering::AcqRel)
+            {
+                tracing::warn!(
+                    "intimacy: could not route host raw mouse input to the scene camera"
+                );
+            }
+        }
+    } else if !on && HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
+        let _ = restore_host_raw_mouse();
+    }
     if !on || !prev {
         ACCUM_DX.store(0, Ordering::Relaxed);
         ACCUM_DY.store(0, Ordering::Relaxed);
@@ -275,7 +436,12 @@ pub fn take_mouse_activity() -> bool {
     MOUSE_ACTIVE.swap(false, Ordering::Relaxed)
 }
 
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     if msg == WM_INPUT {
         let mut pkt: RawInputMousePacket = unsafe { std::mem::zeroed() };
         let mut sz = std::mem::size_of::<RawInputMousePacket>() as u32;
@@ -299,65 +465,196 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
 /// Starts raw mouse delta capture for scene orbit camera:
 /// - If the host launcher (e.g. VODKA) already owns Windows raw mouse input, taps its
-///   `GetRawInputData` IAT slot read-only so we never steal raw mouse ownership from host aiming.
-/// - Otherwise spawns the standalone `HWND_MESSAGE` raw-input listener thread as before.
+///   `GetRawInputData` IAT slot reversibly, forwarding the original call without stealing raw mouse
+///   ownership from host aiming.
+/// - Under VISE, temporarily redirects the host's raw-input target during orbit capture if no
+///   usable IAT slot is available, then restores the host registration when capture ends.
+/// - Otherwise spawns the standalone `HWND_MESSAGE` raw-input listener thread.
 pub fn start() {
+    let mut listener = LISTENER_THREAD
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    if host_owns_raw_mouse() && unsafe { patch_host_iat_get_raw_input_data() } {
-        tracing::info!("intimacy: sharing host raw mouse input via GetRawInputData IAT tap");
-        return;
+    let host_owns_mouse = host_owns_raw_mouse();
+    let host_iat_tapped = host_owns_mouse && unsafe { patch_host_iat_get_raw_input_data() };
+    let setup = raw_input_setup(
+        host_owns_mouse,
+        bbc_mods::host::vise_managed_hooks(),
+        host_iat_tapped,
+    );
+    let register_on_start = match setup {
+        RawInputSetup::ShareHost => {
+            tracing::info!("intimacy: sharing host raw mouse input via GetRawInputData IAT tap");
+            return;
+        }
+        RawInputSetup::OwnListener => true,
+        RawInputSetup::TakeoverHostDuringCapture => {
+            tracing::info!(
+                "intimacy: VISE owns raw mouse input; will temporarily route it to VISF during orbit capture"
+            );
+            HOST_TAKEOVER_ENABLED.store(true, Ordering::Release);
+            false
+        }
+    };
+    HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+    HOST_TAKEOVER_WARNED.store(false, Ordering::Release);
+    match std::thread::Builder::new()
+        .name("intimacy-mouse".into())
+        .spawn(move || unsafe {
+            let class_name: Vec<u16> = "IntimacyRawMouseSink\0".encode_utf16().collect();
+            let mut queue_msg: MSG = std::mem::zeroed();
+            PeekMessageW(&mut queue_msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            THREAD_ID.store(GetCurrentThreadId(), Ordering::Release);
+
+            let mut wc: WNDCLASSW = std::mem::zeroed();
+            wc.lpfnWndProc = Some(wnd_proc);
+            wc.lpszClassName = class_name.as_ptr();
+            if RegisterClassW(&wc) == 0 {
+                tracing::warn!("intimacy: RegisterClassW failed for raw mouse input");
+                THREAD_ID.store(0, Ordering::Release);
+                return;
+            }
+
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                tracing::warn!(
+                    "intimacy: CreateWindowExW(HWND_MESSAGE) failed for raw mouse input"
+                );
+                UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
+                THREAD_ID.store(0, Ordering::Release);
+                return;
+            }
+            LISTENER_HWND.store(hwnd as usize, Ordering::Release);
+            if register_on_start && !register_raw_mouse_target(hwnd, RIDEV_INPUTSINK) {
+                tracing::warn!("intimacy: RegisterRawInputDevices(mouse) failed");
+                LISTENER_HWND.store(0, Ordering::Release);
+                DestroyWindow(hwnd);
+                UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
+                THREAD_ID.store(0, Ordering::Release);
+                return;
+            }
+            if register_on_start {
+                tracing::info!("intimacy: raw mouse orbit & scroll-wheel listener active");
+            } else {
+                tracing::info!("intimacy: raw mouse listener ready for temporary VISE capture");
+            }
+
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if register_on_start {
+                if !remove_raw_mouse_registration() {
+                    tracing::warn!("intimacy: could not remove raw mouse listener registration");
+                }
+            }
+            LISTENER_HWND.store(0, Ordering::Release);
+            DestroyWindow(hwnd);
+            UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
+            THREAD_ID.store(0, Ordering::Release);
+        }) {
+        Ok(handle) => *listener = Some(handle),
+        Err(error) => {
+            STARTED.store(false, Ordering::Release);
+            HOST_TAKEOVER_ENABLED.store(false, Ordering::Release);
+            tracing::warn!("intimacy: could not start raw mouse listener: {error}");
+        }
     }
-    let _ = std::thread::Builder::new().name("intimacy-mouse".into()).spawn(|| unsafe {
-        let class_name: Vec<u16> = "IntimacyRawMouseSink\0".encode_utf16().collect();
-        let mut wc: WNDCLASSW = std::mem::zeroed();
-        wc.lpfnWndProc = Some(wnd_proc);
-        wc.lpszClassName = class_name.as_ptr();
-        RegisterClassW(&wc);
+}
 
-        let hwnd = CreateWindowExW(
-            0,
-            class_name.as_ptr(),
-            std::ptr::null(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            HWND_MESSAGE,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        );
-        if hwnd.is_null() {
-            tracing::warn!("intimacy: CreateWindowExW(HWND_MESSAGE) failed for raw mouse input");
-            return;
+/// Stops the listener and removes any legacy host IAT tap before a VISE plugin unloads.
+pub fn shutdown() {
+    set_capture(false);
+    if HOST_TAKEOVER_ACTIVE.load(Ordering::Acquire) {
+        if remove_host_takeover_registration() {
+            *HOST_REGISTRATION
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = None;
+            HOST_TAKEOVER_ACTIVE.store(false, Ordering::Release);
+            tracing::error!(
+                "intimacy: removed temporary raw mouse registration because the host registration could not be restored"
+            );
+        } else {
+            tracing::error!(
+                "intimacy: temporary raw mouse registration may still target the unloading listener"
+            );
         }
-        let dev = RawInputDevice {
-            us_usage_page: 0x01, // HID_USAGE_PAGE_GENERIC
-            us_usage: 0x02,      // HID_USAGE_GENERIC_MOUSE
-            dw_flags: RIDEV_INPUTSINK,
-            hwnd_target: hwnd,
-        };
-        let ok = RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RawInputDevice>() as u32);
-        if ok == 0 {
-            tracing::warn!("intimacy: RegisterRawInputDevices(mouse) failed");
-            return;
+    }
+    HOST_TAKEOVER_ENABLED.store(false, Ordering::Release);
+    let mut listener = LISTENER_THREAD
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let thread_id = THREAD_ID.load(Ordering::Acquire);
+    if thread_id != 0 {
+        unsafe {
+            PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
         }
-        tracing::info!("intimacy: raw mouse orbit & scroll-wheel listener active");
-
-        let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    }
+    if let Some(handle) = listener.take()
+        && handle.join().is_err()
+    {
+        tracing::warn!("intimacy: raw mouse listener thread panicked during shutdown");
+    }
+    let slots = std::mem::take(
+        &mut *HOST_IAT_SLOTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    );
+    for slot in slots {
+        let slot = slot as *mut usize;
+        if unsafe { slot.read() } != hook_get_raw_input_data as *const () as usize {
+            continue;
         }
-    });
+        let mut old = 0u32;
+        if unsafe { VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old) } != 0 {
+            unsafe { slot.write(ORIG_GET_RAW_INPUT_DATA.load(Ordering::Acquire)) };
+            let mut ignored = 0u32;
+            unsafe { VirtualProtect(slot.cast(), 8, old, &mut ignored) };
+        } else {
+            tracing::warn!("intimacy: could not restore host GetRawInputData import");
+        }
+    }
+    ORIG_GET_RAW_INPUT_DATA.store(0, Ordering::Release);
+    CAPTURE_ACTIVE.store(false, Ordering::Release);
+    STARTED.store(false, Ordering::Release);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_input_setup_selects_a_host_safe_capture_strategy() {
+        assert_eq!(raw_input_setup(true, true, true), RawInputSetup::ShareHost);
+        assert_eq!(
+            raw_input_setup(true, true, false),
+            RawInputSetup::TakeoverHostDuringCapture
+        );
+        assert_eq!(
+            raw_input_setup(true, false, false),
+            RawInputSetup::OwnListener
+        );
+        assert_eq!(
+            raw_input_setup(false, true, false),
+            RawInputSetup::OwnListener
+        );
+    }
 
     #[test]
     fn raw_input_abi_sizes_match_win64() {

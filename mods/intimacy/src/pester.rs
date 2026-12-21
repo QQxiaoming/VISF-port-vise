@@ -20,7 +20,8 @@
 //!     skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`!
 
 use std::cell::UnsafeCell;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::bootycall::CompanionSpec;
@@ -144,6 +145,62 @@ const AREO_WARM: u32 = 0x7998_A2D4;
 // =================================================================================================
 
 pub const PROFILE_COUNT: usize = 50;
+
+/// CS-JOAAT texture names paired with `portrait_tex_id`. Native WhatUp! image cards resolve
+/// texture dictionaries through `_primaryTxd` + `_primaryTxn`, not through the profile card's
+/// tiled-texture-only binding.
+pub const PORTRAIT_TEXTURE_NAME_HASHES: [u32; PROFILE_COUNT] = [
+    0xB824_BF99,
+    0xCDBA_1E30,
+    0x5EC9_C5F0,
+    0x86FC_6016,
+    0x8468_16A0,
+    0x8D70_B726,
+    0xA3DA_9D22,
+    0x82BF_BFC3,
+    0x3D5D_EB85,
+    0x833A_09FE,
+    0x1DC3_8D24,
+    0x786A_19A2,
+    0x2EB2_F885,
+    0xE40F_90A6,
+    0xAA1D_F873,
+    0x2C97_3D0F,
+    0x8DF2_B1DB,
+    0x3A5B_BF23,
+    0x0130_809C,
+    0xD940_A5F8,
+    0x6FEA_4586,
+    0xAFB6_1423,
+    0x539E_E2F1,
+    0xF831_D76B,
+    0x6BD7_B543,
+    0xF604_BC60,
+    0x8692_671A,
+    0xC5EB_07E9,
+    0x6C36_27B5,
+    0xCB0F_632E,
+    0xCF2C_2399,
+    0xB4BB_9EA6,
+    0xD41A_68C0,
+    0x6700_BBC8,
+    0x51D4_AB85,
+    0x125F_EA53,
+    0x8026_42E9,
+    0xB353_E3A3,
+    0x88D7_3A70,
+    0x125B_57C1,
+    0x2B33_26C4,
+    0x73C0_E1A5,
+    0x84FE_5C54,
+    0x4581_B280,
+    0x69FE_E6F1,
+    0xB768_28FA,
+    0x0E2A_70FF,
+    0xCCA8_4D4F,
+    0x188D_E036,
+    0x2F62_FCD5,
+];
 
 #[derive(Clone, Copy)]
 pub struct PesterProfile {
@@ -1445,6 +1502,18 @@ pub fn standard_profiles() -> std::sync::Arc<[PesterProfile]> {
     }
 }
 
+fn localized_card_name(profile: &PesterProfile) -> CString {
+    let card_name = profile
+        .card_name_cstr
+        .to_str()
+        .expect("static card name is UTF-8");
+    let suffix = card_name
+        .strip_prefix(profile.display_name)
+        .expect("card name starts with its profile name");
+    let name = bbc_mods::i18n::translate_for("zh-CN", profile.display_name);
+    CString::new(format!("{name}{suffix}")).expect("static card name contains no NUL byte")
+}
+
 pub fn active_profile_to_companion_spec(idx: usize) -> CompanionSpec {
     let lucia = is_lucia_mode();
     let list = standard_profiles();
@@ -1552,8 +1621,8 @@ static LOGGED_REG_FAIL: AtomicBool = AtomicBool::new(false);
 static TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
 static VIEW_STATE: AtomicU8 = AtomicU8::new(PesterView::Closed as u8);
 static ACTIVE_PROFILE_IDX: AtomicI32 = AtomicI32::new(0);
-static PENDING_CARD_NOTIFY: AtomicBool = AtomicBool::new(false);
-static PENDING_MATCH_NOTIFY: AtomicBool = AtomicBool::new(false);
+static CARD_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
+static MATCH_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
 static PESTER_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 static MATCH_OPENED_AT_MS: AtomicU64 = AtomicU64::new(0);
 static SWIPE_RETURNED_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -2020,7 +2089,7 @@ pub fn active_match_prompt_label() -> Option<String> {
     let list = active_profiles();
     let idx = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
     let p = &list[idx];
-    Some(format!("Message {} on WhatUp!", p.display_name))
+    Some(bbc_mods::i18n::translate_owned(&format!("Message {} on WhatUp!", p.display_name)))
 }
 
 pub fn is_strangers_deck_open() -> bool {
@@ -2094,34 +2163,74 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
     LUCIA_MODE.store(is_lucia, Ordering::Release);
     STRANGERS_MODE.store(false, Ordering::Release);
     ACTIVE_PROFILE_IDX.store(0, Ordering::Release);
-    register_profile_labels(if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] });
+    register_profile_labels(if is_lucia {
+        &PESTER_MALE_PROFILES[..]
+    } else {
+        &PESTER_PROFILES[..]
+    });
     load_profile_into_card(0);
 }
 
 pub fn register_profile_labels(list: &[PesterProfile]) {
+    static MATCHED_FEMALE: OnceLock<Vec<CString>> = OnceLock::new();
+    static MATCHED_MALE: OnceLock<Vec<CString>> = OnceLock::new();
+    static CARD_NAMES_FEMALE: OnceLock<Vec<CString>> = OnceLock::new();
+    static CARD_NAMES_MALE: OnceLock<Vec<CString>> = OnceLock::new();
+    let lucia = is_lucia_mode();
+    let (matched, card_names) = if bbc_mods::i18n::is_chinese() {
+        let cache = if lucia { &MATCHED_MALE } else { &MATCHED_FEMALE };
+        let matched = cache.get_or_init(|| {
+            list.iter()
+                .map(|p| {
+                    let text = format!(
+                        "You and {} matched on Pester! Press A / Enter to message them on WhatUp!",
+                        p.display_name
+                    );
+                    CString::new(bbc_mods::i18n::translate_owned_for("zh-CN", &text))
+                        .expect("static profile name contains a NUL byte")
+                })
+                .collect()
+        });
+        let card_cache = if lucia { &CARD_NAMES_MALE } else { &CARD_NAMES_FEMALE };
+        let card_names = card_cache.get_or_init(|| list.iter().map(localized_card_name).collect());
+        (Some(matched), Some(card_names))
+    } else {
+        (None, None)
+    };
     for (i, p) in list.iter().enumerate() {
         let idx = p.label_row(i);
         bbc_mods::pause_entries::set_label(TXT_PESTER_NAME_BASE + idx, Some(p.display_name_cstr));
-        bbc_mods::pause_entries::set_label(TXT_PESTER_CARD_NAME_BASE + idx, Some(p.card_name_cstr));
+        let card_name = card_names.map_or(p.card_name_cstr, |names| names[i].as_c_str());
+        bbc_mods::pause_entries::set_label(TXT_PESTER_CARD_NAME_BASE + idx, Some(card_name));
         bbc_mods::pause_entries::set_label(TXT_PESTER_OCC_BASE + idx, Some(p.occupation_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_BIO_BASE + idx, Some(p.bio_cstr));
-        bbc_mods::pause_entries::set_label(TXT_PESTER_MATCHED_BASE + idx, Some(p.matched_cstr));
+        let matched_text = matched.map_or(p.matched_cstr, |texts| texts[i].as_c_str());
+        bbc_mods::pause_entries::set_label(TXT_PESTER_MATCHED_BASE + idx, Some(matched_text));
     }
 }
 
 /// Registers all static Pester profile labels via `bbc_mods::pause_entries`.
 pub fn register_labels() {
-    bbc_mods::pause_entries::set_label(TXT_PESTER_APP_NAME, Some(c"Pester"));
-    bbc_mods::pause_entries::set_label(TXT_STRANGERS_APP_NAME, Some(c"Strangers"));
-    bbc_mods::pause_entries::set_label(TXT_PESTER_BACK, Some(c"Back"));
+    bbc_mods::pause_entries::set_label(
+        TXT_PESTER_APP_NAME,
+        Some(bbc_mods::i18n::translate_cstr(c"Pester")),
+    );
+    bbc_mods::pause_entries::set_label(
+        TXT_STRANGERS_APP_NAME,
+        Some(bbc_mods::i18n::translate_cstr(c"Strangers")),
+    );
+    bbc_mods::pause_entries::set_label(
+        TXT_PESTER_BACK,
+        Some(bbc_mods::i18n::translate_cstr(c"Back")),
+    );
     sync_roster_for_protagonist(is_lucia_mode());
 }
 
 fn close_pester_state() {
     REMOVE_ARMED_MS.store(0, Ordering::Release);
     let was_open = VIEW_STATE.swap(PesterView::Closed as u8, Ordering::AcqRel) != PesterView::Closed as u8;
-    PENDING_CARD_NOTIFY.store(false, Ordering::Release);
-    PENDING_MATCH_NOTIFY.store(false, Ordering::Release);
+    CARD_NOTIFY_FRAMES.store(0, Ordering::Release);
+    MATCH_NOTIFY_FRAMES.store(0, Ordering::Release);
     MSG_INPUT_ARMED.store(false, Ordering::Release);
     if was_open {
         tracing::info!("intimacy/pester: closed Pester app cleanly");
@@ -2420,7 +2529,7 @@ fn load_profile_into_card(idx: usize) {
         root.dating.rear_profile_tiled_tex_id = rear_tex;
     }
     REMOVE_ARMED_MS.store(0, Ordering::Release);
-    PENDING_CARD_NOTIFY.store(true, Ordering::Release);
+    CARD_NOTIFY_FRAMES.store(3, Ordering::Release);
 }
 
 #[inline]
@@ -2564,7 +2673,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                     return true; // "nobody yet" card
                 }
                 load_profile_into_card(cur);
-                PENDING_MATCH_NOTIFY.store(true, Ordering::Release);
+                MATCH_NOTIFY_FRAMES.store(3, Ordering::Release);
                 MATCH_OPENED_AT_MS.store(now, Ordering::Release);
                 MSG_INPUT_ARMED.store(false, Ordering::Release);
                 VIEW_STATE.store(PesterView::Matched as u8, Ordering::Release);
@@ -2674,15 +2783,54 @@ pub fn tick() {
         }
     }
 
-    if PENDING_CARD_NOTIFY.swap(false, Ordering::AcqRel) && is_open() {
-        notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_PROFILE_TILED_TEX_ID]);
+    if is_open()
+        && CARD_NOTIFY_FRAMES
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
+                (frames != 0).then_some(frames - 1)
+            })
+            .is_ok()
+    {
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_PROFILE_TILED_TEX_ID,
+        ]);
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_FRONT_PROFILE_TILED_TEX_ID,
+        ]);
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_REAR_PROFILE_TILED_TEX_ID,
+        ]);
         notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_PROFILE_NAME_TEXT]);
         notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_OCCUPATION_TEXT]);
         notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_BIO_TEXT]);
     }
-    if PENDING_MATCH_NOTIFY.swap(false, Ordering::AcqRel) && is_open() {
-        notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_FRONT_PROFILE_TILED_TEX_ID]);
-        notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_REAR_PROFILE_TILED_TEX_ID]);
+    if is_open()
+        && MATCH_NOTIFY_FRAMES
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
+                (frames != 0).then_some(frames - 1)
+            })
+            .is_ok()
+    {
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_PROFILE_TILED_TEX_ID,
+        ]);
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_FRONT_PROFILE_TILED_TEX_ID,
+        ]);
+        notify_datamodel_property(&[
+            HASH_ROOT_PESTER,
+            HASH_FIELD_DATING,
+            HASH_REAR_PROFILE_TILED_TEX_ID,
+        ]);
         notify_datamodel_property(&[HASH_ROOT_PESTER, HASH_FIELD_DATING, HASH_MATCHED_TEXT]);
     }
 }
@@ -2690,6 +2838,46 @@ pub fn tick() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chinese_profiles_and_messages_are_translated() {
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "Pester"),
+            "撩我"
+        );
+        for profile in PESTER_PROFILES.iter().chain(PESTER_MALE_PROFILES.iter()) {
+            assert_ne!(
+                bbc_mods::i18n::translate_for("zh-CN", profile.display_name),
+                profile.display_name,
+                "untranslated profile name {}",
+                profile.display_name
+            );
+            let card_name = localized_card_name(profile);
+            assert!(
+                !card_name.to_string_lossy().starts_with(profile.display_name),
+                "untranslated card name {}",
+                profile.display_name
+            );
+            let matched = format!(
+                "You and {} matched on Pester! Press A / Enter to message them on WhatUp!",
+                profile.display_name
+            );
+            let matched = bbc_mods::i18n::translate_owned_for("zh-CN", &matched);
+            assert!(
+                !matched.contains(profile.display_name),
+                "untranslated match message {}",
+                profile.display_name
+            );
+            for text in [
+                profile.occupation_cstr, profile.bio_cstr, profile.chat_opening_cstr,
+                profile.chat_resp_cstr, profile.chat_reply_crib_cstr, profile.chat_reply_spot_cstr,
+            ] {
+                let english = text.to_str().unwrap();
+                assert_ne!(bbc_mods::i18n::translate_for("zh-CN", english), english, "{}", profile.display_name);
+                assert_eq!(bbc_mods::i18n::translate_for("en", english), english);
+            }
+        }
+    }
 
     fn joaat_cs(s: &str) -> u32 {
         let mut h = 0u32;

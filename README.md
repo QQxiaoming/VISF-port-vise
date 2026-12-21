@@ -1,13 +1,27 @@
 # VISF — VI Sex Framework (WIP)
 
-> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** with AI portraits for Jason / 12 men for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **Contacts & WhatUp!** (Mandy & Lucia for Jason / 6 story males for Lucia), and **142 paired animations across 15 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
+> **Work In Progress (WIP):** VISF is under active development. The current release supports **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**, the **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping with 9 grounded pole moves, off-stage tipping patrons, and fade-to-black 2F VIP booth private dances + VISF happy endings), **Club & Street Flirting ("Rizz")** with native rejection odds, **Real Crib Furniture** across **15 safehouses** (beds, couches, chairs, tables, and kitchen counters), **Public & Alley Walls** anywhere in Leonida, **Parked Car Sex & Open Pickup Truck Beds**, **Pester** (**50 women** with AI portraits for Jason / 12 men for Lucia), **Fappages** (10 female escorts for Jason / 10 male escorts for Lucia), **WhatUp! dates** (Mandy & Lucia for Jason) and **Contacts & WhatUp!** (6 story males for Lucia), and **135 paired animations across 14 drop-in `.panim` packs**. **More partners, story hooks, animation packs, and customization options will be added in future updates.**
 >
 > **Compatibility Warning:** While VISF is in WIP, running it alongside other mods may potentially cause bugs or conflicts. If you run into unexpected behavior, test VISF standalone or disable other mods in **Pause Menu → Mod Settings**.
 
 > [!IMPORTANT]
-> **No Support for Third-Party Mods or Other Frameworks:** We do **not** provide support or compatibility for other mods or other people's frameworks/loaders. Do **not** ask or open issues requesting support for external mods or frameworks — it will not happen.
+> **Third-Party Compatibility:** VISF's published release targets LARP and VODKA. An experimental VISE plugin build is available on the `feature/vise-port` branch; it targets VISE ABI 1.6+ and game build `1.0.2.1`. Installation and phone app entries have been observed in-game, and a user reports successful `mods/g/` redirection of both texture libraries; other functionality still requires verification.
 
-**VISF (VI Sex Framework)** is a native paired-animation and intimacy framework for an Xbox title running on **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)** — built with 100% native engine integration (zero savegame mutation, zero external overlays, full keyboard, mouse, and controller support).
+**VISF (VI Sex Framework)** is a native paired-animation and intimacy framework for an Xbox title running on **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)**, **[VODKA](https://github.com/skuza-oss/vodka/releases)**, and an experimental **VISE** plugin build — with no savegame mutation or VISF-owned overlays, and full keyboard, mouse, and controller support.
+
+### VISE Port
+
+The VISE port aims to retain VISF's gameplay and settings functionality; its menu entry point and visual layout do not need to match LARP/VODKA exactly. It uses VISE-managed game hooks. With `vise-menu.asi` installed, switches and choices appear under **Extensions & Custom Menus → VISF** and are applied on VISE's game tick; boolean switches continue to save to `mods.ini`. Without `vise-menu.asi`, configure switches through `mods.ini`. The settings page has a different entry point and layout; settings are not intentionally removed.
+
+The VISE build requires all gameplay hooks and its text-lookup hook to install; if a hook conflicts or fails, plugin initialization is rejected rather than leaving a partially working mod active. For scene mouse orbit, VISF first tries a reversible `GetRawInputData` IAT tap when VISE already owns raw mouse input. If no usable import slot exists, VISF temporarily routes raw mouse input to its listener only while orbit capture is active, then restores VISE's registration.
+
+For VISE, the texture generator creates separate Mandy and Pester texture overrides from local game files without editing them. Do not use the standalone patchers' in-place `--patch` command or GUI action for the VISE setup.
+
+VISF follows VISE Menu's saved language at startup. Select **Simplified Chinese** in VISE Menu, save its settings, and restart the game to use the included Chinese translations. The installer reads the same setting after selecting the runner folder. Translations cover settings, bundled animation names, Pester profiles, Fappages ads, phone messages, many gameplay prompts, and installer errors. System errors, texture patcher details, custom animation names and some other text can remain in English. Unsupported languages fall back to English. Chinese in native game UI has not yet been verified in-game; font availability may depend on the game's language. Most built-in translations are maintained in [`locales/zh-CN.json`](locales/zh-CN.json) and changes require rebuilding.
+
+The current VISE build targets VISE ABI 1.6+ and game build `1.0.2.1`. A user reports that `mods/g/` redirection works for both texture libraries; the feedback did not include specific test versions, logs, or detailed visual results. Gameplay and functional parity still require separate in-game verification.
+
+Pending port fixes are tracked in [docs/port-fixes.md](docs/port-fixes.md).
 
 ---
 
@@ -40,7 +54,7 @@
 
 - **Jason ↔ Lucia Mutual Intimacy (Direct In-Person + WhatUp! Contact):**
   - Walk up to live **Lucia** (as Jason) or **Jason** (as Lucia) anywhere in free-roam — inside safehouses, at furniture, or near parked cars/walls — for immediate native **`Use <Furniture/Car/Wall> with Lucia/Jason`** and **`Spend Time With Lucia/Jason`** prompts.
-  - Also adds **Lucia** to Jason's native **Contacts** & **WhatUp!** apps with anti-clone live protagonist adoption and `APPLY_OUTFIT` anti-redress protection so NPC Lucia/Jason stay cleanly stripped with zero flashing clothes and restore their exact original outfit on exit.
+  - Also adds **Lucia (Date)** to Jason's native **WhatUp!** app with anti-clone live protagonist adoption and `APPLY_OUTFIT` anti-redress protection so NPC Lucia/Jason stay cleanly stripped with zero flashing clothes and restore their exact original outfit on exit.
 
 - **Club & Street Flirting ("Rizz") with Native Rejection Odds & Outdoor Dismissal (Free-Roam as Jason):**
   - Approach any adult female NPC inside Vice City clubs or out on the streets for a native **`Flirt`** prompt (`[Y / E]`), opening a native 3-choice modal (**Smooth Talk** / **Ask Her Back to Your Place** / **Never Mind**) with native ambient speech lines and realistic acceptance/rejection odds (higher in clubs than on the street).
@@ -48,8 +62,7 @@
 
 - **Lucia Street Escort, Stripper Pole Dancing & Street Twerk (Lucia, Mandy & Vicki):**
   - **Native Stripper Pole Dancing:** Walk up to real stripper poles (including Jack of Hearts stage poles on shift and Lucia's apartment pole) for native `CUiPrompt` controls (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top / Strip Naked / Restore, `[B]` Stop) with VI CBBE & jiggle physics.
-  - **Street Twerk & Paid Client Pickups (Works on ANY Outdoor Street in Leonida):** Stand **on foot outdoors** as Lucia (or Character-Swapped Mandy/Vicki) with **no active companion** and nearby road traffic or a parked car (`~10–48 m`), then press **`T`** on keyboard *(release `Shift` / `Ctrl` / `Alt`)* or **`LB + D-Pad Down`** on controller *(if also running **VI OBody**, rebind OBody in Mod Settings since it defaults to `LB + D-Pad Down`)*. Note: this is separate from the **Lucia Emotes** wheel (`EMOTES` tab plays solo emotes only — use **`T`** / **`LB + D-Pad Down`** to solicit paid street clients).
-  - **Client Flow & Controls:** While twerking, use **`[Y / E]`** *Next Twerk Style*, **`[X / G]`** *Strip Top / Naked / Restore*, or **`[B]`** *Stop Twerking*. When a male driver spots you, he pulls over, gets out, and walks up — press **`[Y / E]`** to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal) or **`[X / G]`** to wave him off, then **`[Y / E]`** to board the passenger seat as he drives to a secluded spot (or press **`[X / G]`** *Tell Client to Park Here* anytime).
+  - **Street Twerk & Paid Client Pickups:** Hold the game's aim / target-lock control to show the native **Start Street Twerk** prompt, then press **`F`** (KB) or **`Y`** (Controller); no NPC needs to be targeted. Outdoors, twerking attracts a male driver. He pulls over, exits, walks up to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal), waits for you to board passenger via **`[Y / E]`**, and drives you to a secluded spot (or pull over early via **`[X / G]`** *Tell Client to Park Here*).
   - **Secluded-Spot Car, Hood, Wall & Street Sessions + Real Payout:** Once parked at the secluded spot, start inside the car (**`[X / G]`** Front Seat, **`[B]`** Backseat / Truck Bed) **or** step out of the car so he follows you on foot (`CPedGroup`) for paid **Car Hood / Trunk / Truck Bed / Side**, **Wall**, or open **Street** scenes (`[Y / E]`), crediting real persisted cash (`+$200` / `+$350`) on completion.
 
 - **Playable Lucia Protagonist Support (Including Character-Swapped Mandy & Vicki):**
@@ -99,9 +112,9 @@
   - Escorts walk up to Jason's crib (or meet at their club for pickup), feature skin-tone-matched nipples, areolas, and female genitals, and deduct their listed rate from Jason's real cash wallet when sent home.
 - **Mandy — *Pipework* (`COM_KBOS_NEIGHB`) Mission Hook:**
   - Offers a native in-game choice modal to stay with Mandy after fixing her sink instead of Jason rejecting her, then hands control back cleanly to the mission when finished.
-- **Mandy — Native Smartphone Contacts & WhatUp! Bootycall (Post-Pipework Free-Roam):**
+- **Mandy — Native Smartphone WhatUp! Bootycall (Post-Pipework Free-Roam):**
   - Automatically unlocks after completing *Pipework* (`COM_KBOS_NEIGHB`) while playing as Jason (stays hidden on pre-Pipework saves).
-  - Injects **Mandy** natively into Jason's **Contacts** and **WhatUp!** apps with stock `CONTACT_MANDY` avatar, native typing indicator, reply, and `Text_Alert` chime.
+  - Adds **Mandy (Date)** to Jason's **WhatUp!** app with stock `CONTACT_MANDY` avatar, native typing indicator, reply, and `Text_Alert` chime.
   - **Mode A (Away From Home):** Spawns Mandy outside her Key Lento house with a GPS route; drive over to pick her up — she joins Jason's native `CPedGroup` companion AI, boards and rides in vehicles naturally, and follows you home.
   - **Mode B (At Jason's Crib):** Mandy walks right up the stairs to your deck/house in ~5 seconds via native navmesh.
   - **Native Safehouse Prompts:** On foot at any safehouse near Mandy (or any Pester / Fappages companion), press the displayed native prompt key/button (e.g. **`F` / `E` / `Y`** for *Spend Time With <Name>*, **`B` / `MOUSE3` / `X`** for *Send <Name> Home* — respects any custom `controls.ini`, Xbox, or DualSense layout automatically). Prompts hide inside vehicles so `F`/`Y` exits cars cleanly.
@@ -118,7 +131,7 @@ Up to 31 contacts and their portraits stay in the local `strangers` folder besid
 
 ## One-Time Texture Patches (1-Click — Zero Game Files Redistributed)
 
-Both texture patches modify **only** specific unused/target chunks inside your own local the Xbox title files, automatically save a `.bbc-orig` backup, and can be restored to 100% stock in 1 click at any time.
+For LARP/VODKA, the standalone patchers modify specific chunks in local game files, save a `.bbc-orig` backup, and can restore the originals. **For VISE, do not patch game files in place:** use the VISE texture generator below, which creates separate VFS copies and leaves source files unchanged.
 
 ### 1. Pester & Fappages UI Art Patch (50 AI Profile Portraits + Custom Phone App Icons)
 - stock game `data\ttdb\ui\ttdb_ui.ttpf` does not ship Pester's 50 custom AI profile portraits or the custom circular Pester (flame) and Fappages (`"FP"`) home screen icons.
@@ -155,14 +168,38 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.
 4. Launch the Xbox title, open **Pause Menu → Mod Settings → Intimacy**, and toggle **Intimacy Framework** ON (or set `intimacy.enabled=1` in `mods.ini`).
 
+### Experimental VISE Portable Plugin
+
+1. Install VISE (ABI 1.6 or newer), `vise-vfs.asi` and preferably `vise-menu.asi`. Close the game and runner.
+2. Download the **VISF-VISE-Portable** artifact from a successful CI run and extract it to a separate folder on an NTFS drive with at least 1.8 GB free. Do not extract into the game or VISE directory.
+3. Run **Generate-VISF-Textures.exe**. Select the original game directory containing `game_scarlett_master.exe` and `data/ttdb`, then select the extracted package folder. It creates a new `mods` folder there and refuses to overwrite an existing one.
+4. Copy the package's `plugins` and generated `mods` folders into the VISE runner directory (the folder containing `vise_core.dll`). Merge folders, but **do not overwrite existing files**: another mod may use the same texture library. If VISE's `vise-vfs.ini` configures a custom `mods_dir`, merge the *contents* of the generated `mods` into that directory instead.
+   ```text
+   plugins/visf-vise.asi
+   plugins/visf/packs/...
+   mods/g/data/ttdb/peds/ttdb_peds_1_3.ttpf
+   mods/g/data/ttdb/ui/ttdb_ui.ttpf
+   ```
+5. Start the game. A fresh portable install enables **Intimacy Framework** by default; change it under **Extensions & Custom Menus → VISF** in VISE Menu. The plugin writes its settings, key bindings and log under `plugins/visf/`, preserving existing settings. Environment overrides `BBC_MODS_INI`, `BBC_INTIMACY_KEYS_INI`, and `BBC_INTIMACY_PACKS` still take precedence.
+
+**中文安装：**关闭游戏和运行器，解压便携包到独立的 NTFS 文件夹，运行 `Generate-VISF-Textures.exe`，先选择包含 `game_scarlett_master.exe` 和 `data/ttdb` 的游戏目录，再选择解压后的便携包目录。生成完成后，将包内的 `plugins` 和 `mods` 合并复制到包含 `vise_core.dll` 的 VISE 目录。若 `vise-vfs.ini` 自定义了 `mods_dir`，应把生成的 `mods` **内容**复制到该目录。遇到同名文件不要覆盖，先确认与其他模组是否冲突。
+
+**Uninstall / 卸载：** Close the game and runner. Remove only `plugins/visf-vise.asi`, `plugins/visf/`, and the two files listed above under VISE's actual `mods_dir`. Compare them with your generated copies before deleting; do not remove a file another mod replaced or uses. Back up `plugins/visf/` to keep settings or custom packs. Never delete the entire shared `mods` or `plugins` directories or the original game files. 删除前核对文件归属，切勿删除整个共享目录或游戏原文件。
+
+A user reports that redirection works for both texture libraries; detailed visual results and gameplay still need separate verification. See `TESTING-VFS.md` in the package for the test record.
+
+For now VISF generates complete `.ttpf` copies for `mods/g/`: VISE's `mods/stream/` support for individual streaming assets has not been shown to load these texture-library entries, and its dynamic picture slots are insufficient for all 52 UI images at once. Whole-file overrides cannot automatically merge another mod's changes to the same library; alternative approaches remain unverified.
+
+目前 VISE 版暂时生成完整 `.ttpf` 副本并通过 `mods/g/` 加载：尚未验证能否通过 `mods/stream/` 加载这些库内纹理，动态图片槽也不足以同时容纳全部 52 张 UI 图片。整文件覆盖不会自动合并其他模组对同一纹理库的修改；其他方案仍待验证。
+
 ---
 
-## In-Game Controls (Fully Customizable via `intimacy-keys.ini`, Pause Menu & BBC Mod Manager)
+## In-Game Controls (Fully Customizable via `intimacy-keys.ini`, Mod Settings, VISE Menu & BBC Mod Manager)
 
 | Action | Keyboard | Controller |
 | --- | --- | --- |
 | Jack of Hearts Strip Club Shift (Clock In / Stage Pole / Private Dance / VIP Booth) | Native `CUiPrompt` (`E` / `G` / `B`) & Choice Modal | Native `CUiPrompt` (`Y` / `X` / `B`) & Choice Modal |
-| Lucia Street Twerk & Solicitation (Any Outdoor Street) | `T` *(on foot outdoors as Lucia/Mandy/Vicki, no Shift/Ctrl/Alt, no active companion)* | `LB + D-Pad Down` *(rebind VI OBody if using both)* |
+| Lucia Street Twerk (Attract Client) | Hold `RMB` + press `F` | Hold `LT` + press `Y` |
 | Stripper Pole / Street Client Prompts | Native `CUiPrompt` (`E` / `G` / `B`) | Native `CUiPrompt` (`Y` / `X` / `B`) |
 | Open Strangers / Pester / Fappages / WhatUp! | Phone controls (`Up` → select tile) | Phone controls (`D-Pad Up` → select tile) |
 | Pester Swipe (Like / Dislike / Back) | Native on-screen hotkeys (`Enter` / `Backspace` / arrows) | Native on-screen buttons (`A` / `X` / `B`) |
@@ -176,7 +213,7 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 | Next / Previous Whole Animation Pack | `\` or `Insert` (Next) / `Delete` (Prev) | `LB + X` / `L1 + Square` (Next), `LB + A` / `L1 + Cross` (Prev) |
 | Speed Up / Slow Down | `+` / `-` | `LB + D-Pad Up / Down` |
 | Cycle Scene Camera (Orbit / POV / Close-Up) | `F6` | `LB + RB` |
-| Orbit Camera Pitch / Yaw / Zoom | Mouse or `I/J/K/L` + `O/P` | Right Stick + `LT`/`RT` |
+| Orbit Camera Pitch / Yaw / Zoom | Mouse or `I/J/K/L`; hold `O` to zoom in, `P` to zoom out | Right Stick + `LT`/`RT` |
 | Move / Lift / Rotate Whole Scene | `Numpad 4/6/8/2/7/9`, `/`/`*` (`Numpad 0` target, `5` reset) | Hold `RB` + Left Stick (move), `RB` + Right Stick/D-Pad (height & rotate), `RB` + `L3`/`R3` (reset) |
 | Cycle Undress Level | `F9` | `LB + Y` |
 | Adjust Erection Angle | `Numpad 1/3` | — |
@@ -187,18 +224,20 @@ Both texture patches modify **only** specific unused/target chunks inside your o
 >
 > **Street Solicitation note:** Street Twerk & Solicitation works on **any outdoor street across Leonida** (it is not limited to a single street) — stand on foot outdoors near road traffic or a parked car (`~10–48 m`) with no active companion and press **`T`** (KB, without holding `Shift`/`Ctrl`/`Alt`) or **`LB + D-Pad Down`** (Controller). Using the `EMOTES` radial wheel plays solo animations only and does not attract street clients.
 
+Keyboard zoom works in Free Orbit mode; press `F6` to cycle camera modes. Custom bindings can override `cam_zoom_in` and `cam_zoom_out` in `intimacy-keys.ini`.
+
 ---
 
 ## Honest Limitations (Current WIP Build)
 
 - **Animation clipping & hand-placement polish is still in progress:** `v0.1.16-wip` heavily refines `mandy_bedroom_core` (plus an initial smooth keyframe pass across all 14 packs), **but not all animation packs or clipping/hand misplacement issues are fixed yet** — several remaining packs (bed, couch, chair, table, car, wall, and Lucia packs) have not yet been individually polished per stage and will be addressed in upcoming updates.
 
-- **One-time UI Art Patch required for custom Pester photos & phone icons:** Because VISF never redistributes copyrighted game archives, you must run **`Pester-UI-Patcher.exe`** (or click **Apply Pester & Fappages UI Art Patch** in BBC Mod Manager) once to patch your local `data\ttdb\ui\ttdb_ui.ttpf`. Without it, both apps still work functionally without crashing, but show stock unused icons and stock card-back placeholders instead of the 20 AI portraits and custom icons.
+- **One-time UI Art Patch required for custom Pester photos & phone icons:** For LARP/VODKA use **`Pester-UI-Patcher.exe`** or BBC Mod Manager. For VISE, **Generate-VISF-Textures.exe** creates a separate copy for `mods/g/data/ttdb/` without editing the game file. Without the patch, both apps still work functionally without crashing, but show stock unused icons and stock card-back placeholders instead of the custom portraits and icons.
 - **Free-roam Jason & Lucia (hidden during missions):** Pester, Fappages, and Contacts/WhatUp! companions automatically switch rosters between Jason (women) and Lucia (men) during free-roam and stay hidden during active missions. Lucia's Men's Edition Fappages/Pester currently reuse the game's built-in contact/UI portrait slots while Jason's 20 Pester portraits use `Pester-UI-Patcher.exe`.
 - **No savegame persistence for Pester matches:** Match history and swipe deck position reset on game restart / save reload by design so VISF never mutates or risks corrupting your save files.
 - **Shared intimate audio & text-only WhatUp! scheduling:** Pester dates spawn their real in-game the Xbox title 3D gym/beach ped models & outfits with skin-tone-matched nipples, areolas, and genitals, while in-scene moans use VISF's shared native VOFX voice pool and WhatUp! meetups use text-only replies (no custom voice-acted phone calls).
 - **One active companion at a time:** Only one Pester, Fappages, or Mandy companion is active at a time; send your current partner home (or start a new chat) to switch.
-- **EXTREME WIP — Lucia Street Escort / Stripper Pole / Twerk:** Newly added experimental feature — works end-to-end (pole dance, street twerk, client pull-up, negotiation, passenger ride, secluded car/hood/wall/street scenes, and real Wallet payout), but smaller cars can still clip in front-seat positions and several animations are still being refined. (If using **VI OBody** alongside VISF on controller, both default to `LB + D-Pad Down` — rebind OBody under **Mod Settings → OBody: NPC Switcher**.)
+- **EXTREME WIP — Lucia Street Escort / Stripper Pole / Twerk:** Newly added experimental feature — works end-to-end (pole dance, street twerk, client pull-up, negotiation, passenger ride, secluded car/hood/wall/street scenes, and real Wallet payout), but smaller cars can still clip in front-seat positions and several animations are still being refined.
 - **WIP multi-mod compatibility:** Running other gameplay mods simultaneously with VISF may occasionally cause conflicts — disable other mods in **Pause Menu → Mod Settings** if you hit unexpected behavior.
 
 ---

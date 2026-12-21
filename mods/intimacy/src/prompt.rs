@@ -389,6 +389,7 @@ unsafe fn set_prompt_enabled(base: usize, prompt: usize, enabled: bool) {
 }
 
 unsafe fn set_prompt_text_cstr(base: usize, prompt: usize, text: &str) {
+    let text = bbc_mods::i18n::translate_owned(text);
     let Ok(cs) = CString::new(text.replace('\0', "")) else { return };
     let set_cstr: unsafe extern "win64" fn(usize, *const i8) -> u8 =
         unsafe { std::mem::transmute(base + RVA_UIPROMPT_SET_TEXT_CSTR) };

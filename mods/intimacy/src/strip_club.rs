@@ -1703,7 +1703,7 @@ fn set_desired_prompts(
 }
 
 fn set_desired_objective(st: &mut StripClubState, text: Option<&str>) {
-    let next = text.map(|s| s.to_owned());
+    let next = text.map(|s| bbc_mods::i18n::translate(s).to_owned());
     if st.desired_objective != next {
         st.desired_objective = next;
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -1873,10 +1873,9 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
         if show_summary {
             undress::request_toast(
                 "SHIFT COMPLETE",
-                &format!(
-                    "Clocked out! Earned ${total} (${} tips, {} dances, {} VIP)",
-                    st.shift_tips_usd, st.shift_dances_count, st.shift_vip_count
-                ),
+                &bbc_mods::i18n::translate("Clocked out! Earned ${total} (${tips} tips, {dances} dances, {vip} VIP)")
+                    .replace("{total}", &total.to_string()).replace("{tips}", &st.shift_tips_usd.to_string())
+                    .replace("{dances}", &st.shift_dances_count.to_string()).replace("{vip}", &st.shift_vip_count.to_string()),
                 4.5,
             );
         }
@@ -2144,9 +2143,8 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                         );
                         undress::request_toast(
                             "SHIFT STARTED",
-                            &format!(
-                                "Clocked in at {vname}! Jump up on stage to work the poles, or approach a guy for a private dance."
-                            ),
+                            &bbc_mods::i18n::translate("Clocked in at {venue}! Jump up on stage to work the poles, or approach a guy for a private dance.")
+                                .replace("{venue}", bbc_mods::i18n::translate(vname)),
                             4.5,
                         );
                         HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -3924,12 +3922,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 r.after_immediate.total.max(r.before.total + payout.amount_usd as i64)
             };
             let body = if payout.is_tip {
-                format!(
-                    "+${} tip from the crowd! (Shift Tips: ${} | Cash: ${display_bal})",
-                    payout.amount_usd, st.shift_tips_usd
-                )
+                bbc_mods::i18n::translate("+${amount} tip from the crowd! (Shift Tips: ${tips} | Cash: ${balance})")
+                    .replace("{amount}", &payout.amount_usd.to_string())
+                    .replace("{tips}", &st.shift_tips_usd.to_string())
+                    .replace("{balance}", &display_bal.to_string())
             } else {
-                format!("Earned +${} (Cash: ${display_bal})", payout.amount_usd)
+                bbc_mods::i18n::translate("Earned +${amount} (Cash: ${balance})")
+                    .replace("{amount}", &payout.amount_usd.to_string())
+                    .replace("{balance}", &display_bal.to_string())
             };
             undress::request_toast(payout.toast_title, &body, 3.8);
         } else {

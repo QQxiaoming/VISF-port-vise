@@ -10,7 +10,7 @@
 //! - `]` / `[` (or `PageUp` / `PageDown`): Next / Previous animation stage (0.35 s smooth cross-fade)
 //! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x`)
 //! - `F6`: Cycle scene camera (`Game` -> `Free Orbit` -> `Jason POV` -> `Mandy POV` -> `Cinematic Close-Up`)
-//! - `I/J/K/L` + `O/P`: Orbit camera pitch/yaw/zoom
+//! - `I/J/K/L` + `O/U`: Orbit camera pitch/yaw/zoom
 //! - `F9`: Cycle actor undress level (`Clothed` / `Top Off` / `Full Strip`)
 //! - `Numpad 4/6/8/2/7/9`: Nudge active actor X/Y/Z alignment; `Numpad 0`: toggle actor 0/1; `Numpad 5`: reset offset
 //! - `Numpad 1` / `Numpad 3`: Adjust Jason's erection angle down / up (`-35..+45 deg`)
@@ -47,7 +47,7 @@ mod strangers_textures;
 mod strip_club;
 mod undress;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -726,7 +726,8 @@ fn start_scene(
                 native_ui::dismiss_kitchen_choice_modal();
                 undress::request_toast(
                     "VISF - MISSING PACK",
-                    &format!("No '{want}' furniture animation pack found in mods\\intimacy\\packs\\!"),
+                    &bbc_mods::i18n::translate("No '{name}' furniture animation pack found in mods\\intimacy\\packs\\!")
+                        .replace("{name}", want),
                     6.0,
                 );
             } else {
@@ -840,15 +841,15 @@ fn start_scene(
 
     let companion_name = bootycall::active_companion_name();
     if player_is_actor1 {
-        let male_pov = format!("{companion_name} POV");
-        camera::set_pov_labels(&male_pov, "Lucia POV");
+        let male_pov = bbc_mods::i18n::translate_owned(&format!("{companion_name} POV"));
+        camera::set_pov_labels(&male_pov, bbc_mods::i18n::translate("Lucia POV"));
     } else {
         let fem_pov = if is_mandy_ped(actor1) {
-            "Mandy POV".to_string()
+            bbc_mods::i18n::translate("Mandy POV").to_string()
         } else {
-            format!("{companion_name} POV")
+            bbc_mods::i18n::translate_owned(&format!("{companion_name} POV"))
         };
-        camera::set_pov_labels("Jason POV", &fem_pov);
+        camera::set_pov_labels(bbc_mods::i18n::translate("Jason POV"), &fem_pov);
     }
     camera::set_scene(true, anchor, anchor_yaw, actor0, actor1);
     camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
@@ -956,15 +957,15 @@ fn start_scene(
         })
         .unwrap_or((1, 1));
     let pack_tag = if pack_total > 1 {
-        format!("Pack {pack_pos}/{pack_total}: {pack_name} | ")
+        bbc_mods::i18n::translate("Pack {position}/{total} | ")
+            .replace("{position}", &pack_pos.to_string()).replace("{total}", &pack_total.to_string())
     } else {
         String::new()
     };
-    scene_toast(
-        "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
-        6.0,
-    );
+    let scene_hint = bbc_mods::i18n::translate(" | LB+D-Pad: stage/pack | RB+Stick: move | LB+B: exit");
+    scene_toast("INTIMACY", &format!("{}{}{}{} [1/{stage_total}]{scene_hint}",
+        bbc_mods::i18n::translate(anchor_tag), pack_tag, bbc_mods::i18n::translate(&stage_label),
+        bbc_mods::i18n::translate(outfit_tag)), 6.0);
     tracing::info!(
         "intimacy: scene STARTED — pack='{pack_name}', stage='{stage_label}', outfit={outfit_choice:?}, anchor=({:.2}, {:.2}, {:.2}), yaw={:.2}, is_mandy={}, from_mandy_sink={from_mandy_sink}",
         anchor.x,
@@ -1178,12 +1179,16 @@ fn switch_stage(delta: isize) {
                 s.strip_level = effective_strip;
             }
         }
+        let display_pack = bbc_mods::i18n::translate(&pack_name);
+        let display_label = bbc_mods::i18n::translate(&label);
+        let pack_indicator = bbc_mods::i18n::translate("Pack {position}/{total}")
+            .replace("{position}", &pack_pos.to_string()).replace("{total}", &pack_total.to_string());
         let toast_body = if crossed_pack && pack_total > 1 {
-            format!("{pack_name} (Pack {pack_pos}/{pack_total}) — {label} [{}/{stage_total}]", new_idx + 1)
+            format!("{display_pack} ({pack_indicator}) — {display_label} [{}/{stage_total}]", new_idx + 1)
         } else if pack_total > 1 {
-            format!("{label} [{}/{stage_total}] (Pack {pack_pos}/{pack_total})", new_idx + 1)
+            format!("{display_label} [{}/{stage_total}] ({pack_indicator})", new_idx + 1)
         } else {
-            format!("{label} [{}/{stage_total}]", new_idx + 1)
+            format!("{display_label} [{}/{stage_total}]", new_idx + 1)
         };
         scene_toast("INTIMACY", &toast_body, if crossed_pack { 4.5 } else { 3.5 });
         let now = now_ms();
@@ -1573,16 +1578,21 @@ fn tick_frame() {
         dismiss_anytime,
     );
 
-    let kb_twerk_toggle = !active
+    let twerk_aim_held = !active
         && !game_paused
-        && !keys.held(keybinds::VK_CONTROL)
-        && !keys.held(keybinds::VK_MENU)
-        && !keys.held(VK_SHIFT as i32)
-        && keys.pressed(b'T' as i32);
+        && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
+    let kb_twerk_toggle =
+        twerk_aim_held && keys.held(keybinds::VK_RBUTTON) && keys.pressed(VK_F as i32);
     let pad_twerk_toggle =
-        !active && !game_paused && pad.bind_pressed_ex(gamepad::BTN_LB, gamepad::BTN_DPAD_DOWN, 0);
+        twerk_aim_held && pad.held(gamepad::BTN_LT) && pad.pressed(gamepad::BTN_Y);
     strip_club::tick_frame(true, game_paused, active);
-    escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
+    escort::tick_frame(
+        true,
+        game_paused,
+        active,
+        kb_twerk_toggle || pad_twerk_toggle,
+        twerk_aim_held,
+    );
     flirt::tick_frame(true, game_paused, active);
 
     if !active {
@@ -1902,7 +1912,7 @@ fn tick_frame() {
             s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
-            scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
+            scene_toast("INTIMACY", &bbc_mods::i18n::translate("Speed: {speed}x").replace("{speed}", &format!("{:.1}", s.speed)), 2.0);
             tracing::info!("intimacy: speed -> {:.2}x", s.speed);
         }
     } else if check_kb_scene(keybinds::Action::SpeedDown, &mut wheel_consumed)
@@ -1912,7 +1922,7 @@ fn tick_frame() {
             s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
-            scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
+            scene_toast("INTIMACY", &bbc_mods::i18n::translate("Speed: {speed}x").replace("{speed}", &format!("{:.1}", s.speed)), 2.0);
             tracing::info!("intimacy: speed -> {:.2}x", s.speed);
         }
     }
@@ -1967,8 +1977,47 @@ fn tick_frame() {
 
     // Drain raw mouse deltas once so orbit camera & optional `kb_move_mod` never fight over them.
     let (mdx, mdy, mwheel) = if want_mouse { mouse::take_deltas() } else { (0, 0, 0) };
+    static LAST_MOUSE_CAPTURE_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+    static MOUSE_CAPTURE_DIAG_DX: AtomicI64 = AtomicI64::new(0);
+    static MOUSE_CAPTURE_DIAG_DY: AtomicI64 = AtomicI64::new(0);
+    static MOUSE_CAPTURE_DIAG_WHEEL: AtomicI64 = AtomicI64::new(0);
+    static MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES: AtomicU64 = AtomicU64::new(0);
+    static MOUSE_CAPTURE_DIAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+    let orbit_mouse_capture = want_mouse
+        && !kb_move_held
+        && camera::enabled()
+        && camera::mode() == camera::CamMode::Orbit;
+    if orbit_mouse_capture {
+        if !MOUSE_CAPTURE_DIAG_ACTIVE.swap(true, Ordering::Relaxed) {
+            LAST_MOUSE_CAPTURE_DIAG_MS.store(now, Ordering::Relaxed);
+        }
+        MOUSE_CAPTURE_DIAG_DX.fetch_add(i64::from(mdx), Ordering::Relaxed);
+        MOUSE_CAPTURE_DIAG_DY.fetch_add(i64::from(mdy), Ordering::Relaxed);
+        MOUSE_CAPTURE_DIAG_WHEEL.fetch_add(i64::from(mwheel), Ordering::Relaxed);
+        if mdx != 0 || mdy != 0 || mwheel != 0 {
+            MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    if orbit_mouse_capture
+        && now.saturating_sub(LAST_MOUSE_CAPTURE_DIAG_MS.load(Ordering::Relaxed)) >= 2_000
+    {
+        LAST_MOUSE_CAPTURE_DIAG_MS.store(now, Ordering::Relaxed);
+        let diag_dx = MOUSE_CAPTURE_DIAG_DX.swap(0, Ordering::Relaxed);
+        let diag_dy = MOUSE_CAPTURE_DIAG_DY.swap(0, Ordering::Relaxed);
+        let diag_wheel = MOUSE_CAPTURE_DIAG_WHEEL.swap(0, Ordering::Relaxed);
+        let active_frames = MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.swap(0, Ordering::Relaxed);
+        tracing::info!(
+            "intimacy[camera]: orbit raw mouse 2s totals dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames}"
+        );
+    } else if !orbit_mouse_capture && MOUSE_CAPTURE_DIAG_ACTIVE.swap(false, Ordering::Relaxed)
+    {
+        MOUSE_CAPTURE_DIAG_DX.store(0, Ordering::Relaxed);
+        MOUSE_CAPTURE_DIAG_DY.store(0, Ordering::Relaxed);
+        MOUSE_CAPTURE_DIAG_WHEEL.store(0, Ordering::Relaxed);
+        MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.store(0, Ordering::Relaxed);
+    }
 
-    // Orbit camera: Mouse move + Mouse Wheel zoom, I/J/K/L + O/P keys, and Controller Right Stick + LT/RT
+    // Orbit camera: Mouse move + Mouse Wheel zoom, I/J/K/L + O/U keys, and Controller Right Stick + LT/RT
     let mut dyaw = 0.0f32;
     let mut dpitch = 0.0f32;
     let mut ddist = 0.0f32;
@@ -2048,7 +2097,8 @@ fn tick_frame() {
             (1, false) => "Partner",
             _ => "Player (Jason)",
         };
-        scene_toast("POSITION", &format!("Nudge target: {lbl}"), 2.0);
+        scene_toast("POSITION", &bbc_mods::i18n::translate("Nudge target: {target}")
+            .replace("{target}", bbc_mods::i18n::translate(lbl)), 2.0);
         tracing::info!("intimacy: alignment nudge target -> {lbl} ({next})");
     };
     if pad.connected()
@@ -2275,7 +2325,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.escort_dance",
         label: "Pole Dance & Street Twerk (Lucia)",
-        help: "Let Lucia/Mandy/Vicki dance on real stripper poles ([Y/E]) and twerk anywhere on foot (T / LB+D-Pad Down).",
+        help: "Let Lucia/Mandy/Vicki dance on real stripper poles ([X/G]) and street-twerk on foot (hold RMB + F / LT + Y).",
         get: escort::enabled,
         set: escort::set_enabled,
     });
@@ -2319,7 +2369,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.mandy_bootycall",
         label: "Mandy Phone Contact (Bootycall)",
-        help: "Add Mandy to Jason's native Contacts & WhatUp! apps after Pipework (COM_KBOS_NEIGHB) so you can text her anytime in free-roam.",
+        help: "Add Mandy to Jason's native WhatUp! app after Pipework (COM_KBOS_NEIGHB) so you can text her anytime in free-roam.",
         get: phone::enabled,
         set: phone::set_enabled,
     });
@@ -2483,7 +2533,9 @@ fn register_switches() {
             if g.is_empty() {
                 return vec!["MISSING! Extract mods/intimacy/packs/".into()];
             }
-            g.iter().map(|p| format!("{} ({} stages)", p.name, p.stages.len())).collect()
+            g.iter().map(|p| bbc_mods::i18n::translate("{name} ({count} stages)")
+                .replace("{count}", &p.stages.len().to_string())
+                .replace("{name}", bbc_mods::i18n::translate(&p.name))).collect()
         },
         get: || SELECTED_PACK.load(Ordering::Relaxed),
         set: |i| {
@@ -2817,13 +2869,26 @@ fn register_switches() {
     });
 }
 
+#[must_use]
+pub struct InstallReport {
+    pub placed: usize,
+    pub total: usize,
+    pub failures: Vec<String>,
+    pub disabled: bool,
+}
+
 /// Installs the Intimacy Framework hooks before the title starts.
-pub fn install(base: usize) {
+pub fn install(base: usize) -> InstallReport {
     let _ = START_INSTANT.set(Instant::now());
     keybinds::init();
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
-        return;
+        return InstallReport {
+            placed: 0,
+            total: 0,
+            failures: Vec::new(),
+            disabled: true,
+        };
     }
     if env_on("BBC_MOD_INTIMACY") == Some(true) {
         ENABLED.store(true, Ordering::Relaxed);
@@ -3146,14 +3211,23 @@ pub fn install(base: usize) {
         tracing::warn!(
             "intimacy: entry-byte check failed ({e}) — 0/{total_hooks} hooks placed (different game build?)"
         );
-        return;
+        return InstallReport {
+            placed: 0,
+            total: total_hooks,
+            failures: vec![format!("entry-byte check failed: {e}")],
+            disabled: false,
+        };
     }
 
     let mut placed = 0usize;
+    let mut failures = Vec::new();
     for &(name, rva, entry, hook_fn, orig) in hooks {
         match bbc_mods::host::detour(base + rva, entry, hook_fn, orig) {
             Ok(()) => placed += 1,
-            Err(e) => tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}"),
+            Err(e) => {
+                tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}");
+                failures.push(format!("{name} (+{rva:#x}): {e}"));
+            }
         }
     }
     let push_was_hooked = !rva::check_bytes(base + RVA_UI_SCRIPT_EVENT_PUSH, ENTRY_UI_SCRIPT_EVENT_PUSH);
@@ -3169,7 +3243,14 @@ pub fn install(base: usize) {
                 tracing::info!("intimacy: chained UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}) cleanly ahead of existing detour");
             }
         }
-        Err(e) => tracing::warn!("intimacy: failed to hook UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}): {e}"),
+        Err(e) => {
+            tracing::warn!(
+                "intimacy: failed to hook UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}): {e}"
+            );
+            failures.push(format!(
+                "UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}): {e}"
+            ));
+        }
     }
     match bbc_mods::host::detour_rip(
         base + RVA_EVERY_FRAME_STREAM,
@@ -3179,9 +3260,14 @@ pub fn install(base: usize) {
         &undress::ORIG_EVERY_FRAME_STREAM,
     ) {
         Ok(()) => placed += 1,
-        Err(e) => tracing::warn!(
-            "intimacy: failed to hook EveryFrameStreamTick (+{RVA_EVERY_FRAME_STREAM:#x}): {e}"
-        ),
+        Err(e) => {
+            tracing::warn!(
+                "intimacy: failed to hook EveryFrameStreamTick (+{RVA_EVERY_FRAME_STREAM:#x}): {e}"
+            );
+            failures.push(format!(
+                "EveryFrameStreamTick (+{RVA_EVERY_FRAME_STREAM:#x}): {e}"
+            ));
+        }
     }
 
     native_ui::register_labels();
@@ -3207,6 +3293,18 @@ pub fn install(base: usize) {
         HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
         DS_TRIGGERS_ON.load(Ordering::Acquire),
     );
+    InstallReport {
+        placed,
+        total: total_hooks,
+        failures,
+        disabled: false,
+    }
+}
+
+/// Stops process-owned input resources before a managed plugin module unloads.
+pub fn shutdown() {
+    mouse::shutdown();
+    bbc_mods::switches::shutdown_saver();
 }
 
 #[cfg(test)]

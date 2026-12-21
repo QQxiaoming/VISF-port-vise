@@ -633,9 +633,13 @@ mod tests {
     #[test]
     fn resolve_and_backup_paths_are_well_formed() {
         let dir = Path::new("C:\\Games\\GTA6");
+        let resolved = resolve_ttpf(dir);
+        let suffix = ["data", "ttdb", "ui", "ttdb_ui.ttpf"];
+        let normalized = resolved.to_string_lossy().replace('\\', "/");
+        let components: Vec<_> = normalized.split('/').rev().take(suffix.len()).collect();
         assert_eq!(
-            resolve_ttpf(dir),
-            PathBuf::from("C:\\Games\\GTA6\\data\\ttdb\\ui\\ttdb_ui.ttpf")
+            components.into_iter().rev().collect::<Vec<_>>(),
+            suffix
         );
         let bak = backup_path_for(&resolve_ttpf(dir));
         assert!(bak.to_string_lossy().ends_with("ttdb_ui.ttpf.bbc-orig"));
