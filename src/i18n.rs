@@ -251,6 +251,8 @@ mod tests {
         set_language("zh-CN");
         assert_eq!(translate("Back"), "返回");
         assert_eq!(translate_cstr(c"Back"), c"返回");
+        assert_eq!(translate_cstr(c"MOD SETTINGS"), c"模组设置");
+        assert_eq!(translate_cstr(c"Mod Settings"), c"模组设置");
         assert_eq!(translated_cstr(c"Mandy"), Some(c"曼迪"));
         assert_eq!(translated_cstr(c"untranslated"), None);
         assert_eq!(translate("untranslated"), "untranslated");

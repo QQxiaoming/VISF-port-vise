@@ -3139,10 +3139,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let apt_activity_busy = spec.is_paying_client
                 && (crate::escort::is_active_dance_or_solicit_fast()
                     || crate::strip_club::is_lap_dancing_fast());
+            let apt_pole_or_lap_prompts = spec.is_paying_client
+                && (crate::escort::is_near_pole_fast() || apt_activity_busy);
+            if st.pending_rejoin_after_apt_activity
+                && !apt_activity_busy
+                && !crate::undress::has_pending_entity_cmds()
+            {
+                st.pending_rejoin_after_apt_activity = false;
+                let (new_group, rel_before) =
+                    unsafe { join_player_group_locked(player, mandy, "rejoin_after_apt_activity") };
+                group = new_group;
+                record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                st.flee_sample_ms = 0;
+            }
             let mut in_group = group
                 .is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
             if st.adopted_world_ped
                 && !scene_active
+                && !apt_activity_busy
                 && jason_veh.is_none()
                 && mandy_veh.is_none()
             {
@@ -3162,6 +3176,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
             } else if !in_group
                 && !scene_active
+                && !apt_activity_busy
                 && jason_veh.is_none()
                 && mandy_veh.is_none()
             {
@@ -3255,6 +3270,63 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         }
                     }
                     _ => {}
+                }
+            }
+
+            // Rescue a companion who spawned into an interior foyer but cannot move past a locked doorway.
+            if let Some((sp_pos, sp_ms)) = st.interior_spawn_guard {
+                if mpos.dist_2d(sp_pos) > 1.2 || dist <= 4.5 {
+                    st.interior_spawn_guard = None;
+                } else if !scene_active
+                    && !apt_activity_busy
+                    && jason_veh.is_none()
+                    && mandy_veh.is_none()
+                    && now_ms.saturating_sub(sp_ms) >= 4_500
+                {
+                    st.interior_spawn_guard = None;
+                    let player_int = get_interior_at_coords(ppos);
+                    if let Some(open_pos) = resolve_open_same_room_spot(ppos, player_int) {
+                        let yaw = (-(ppos.x - open_pos.x)).atan2(ppos.y - open_pos.y);
+                        unsafe {
+                            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
+                            set_entity_coords_locked(mandy, open_pos, yaw);
+                        }
+                        if st.adopted_world_ped {
+                            let _ = unsafe {
+                                task_follow_nav_mesh_to_coord_locked(
+                                    mandy,
+                                    ppos,
+                                    1.55,
+                                    -1,
+                                    1.5,
+                                    DEFAULT_NAVMESH_FINAL_HEADING,
+                                )
+                            };
+                            group = None;
+                        } else {
+                            let (new_group, rel_before) =
+                                unsafe { join_player_group_locked(player, mandy, "interior_stuck_rescue") };
+                            group = new_group;
+                            record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                        }
+                        mpos = open_pos;
+                        dist = ppos.dist(mpos);
+                        st.flee_sample_ms = now_ms;
+                        st.flee_sample_ppos = ppos;
+                        st.flee_sample_mpos = open_pos;
+                        st.flee_sample_dist = dist;
+                        tracing::info!(
+                            "intimacy/bootycall: rescued stuck interior companion '{}' from ({:.2},{:.2},{:.2}) -> open same-room spot ({:.2},{:.2},{:.2}) (dist={:.1}m)",
+                            spec.display_name,
+                            sp_pos.x,
+                            sp_pos.y,
+                            sp_pos.z,
+                            open_pos.x,
+                            open_pos.y,
+                            open_pos.z,
+                            dist
+                        );
+                    }
                 }
             }
 
@@ -3454,6 +3526,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let can_scan_context = !phone_open
                 && !modal_open
                 && !scene_active
+                && !apt_pole_or_lap_prompts
                 && !crate::followup_lock_blocked()
                 && ((jason_veh.is_some() && jason_veh == mandy_veh)
                     || (jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M));

@@ -480,6 +480,9 @@ const TXT_ESCORT_REPLY: u32 = 0xBEBE_5363;
 const TXT_ESCORT_RESP_AGAIN: u32 = 0xBEBE_5364;
 const RAW_ESCORT_JASON_MSG: &CStr = c"Saw your Fappages ad — I'm ready to book tonight.";
 const RAW_ESCORT_RESP_AGAIN: &CStr = c"Book again / head over?";
+const RAW_LUCIA_CLIENT_MSG_CRIB: &CStr = c"Come on up to my apartment — door's unlocked. Bring cash ;)";
+const RAW_LUCIA_CLIENT_MSG_SPOT: &CStr = c"Meet me at my Crosstown apartment — I'm heading back now ;)";
+const RAW_LUCIA_CLIENT_RESP_AGAIN: &CStr = c"Invite him over again ;)";
 const RAW_PESTER_JASON_MSG: &CStr = c"Hey! Saw we matched on Pester — let's link up!";
 const RAW_PESTER_RESP_AGAIN: &CStr = c"Still down to hang out?";
 const PESTER_CHAT_OFFSET: i32 = 1000;
@@ -569,12 +572,12 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
         let ad = &crate::fappages::active_ads()[idx];
         let client_mode = crate::fappages::is_lucia_client_mode_active();
         let sent_msg = if client_mode {
-            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+            RAW_LUCIA_CLIENT_MSG_CRIB
         } else {
             RAW_ESCORT_JASON_MSG
         };
         let resp_again = if client_mode {
-            c"Invite him over again ;)"
+            RAW_LUCIA_CLIENT_RESP_AGAIN
         } else {
             RAW_ESCORT_RESP_AGAIN
         };
@@ -970,29 +973,26 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     let rate = crate::fappages::effective_ad_rate(idx);
     let sent_msg = if client_mode {
         if near_crib {
-            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+            RAW_LUCIA_CLIENT_MSG_CRIB
         } else {
-            c"Meet me at my Crosstown apartment — I'm heading back now ;)"
+            RAW_LUCIA_CLIENT_MSG_SPOT
         }
     } else {
         RAW_ESCORT_JASON_MSG
     };
     let resp_again = if client_mode {
-        c"Invite him over again ;)"
+        RAW_LUCIA_CLIENT_RESP_AGAIN
     } else {
         RAW_ESCORT_RESP_AGAIN
     };
 
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(ad.chat_opening_cstr));
     if client_mode && crate::fappages::lucia_listing_tier() == crate::fappages::LuciaListingTier::VipHighRoller {
-        if let Ok(r) = std::ffi::CString::new(format!(
+        let response = format!(
             "Accept {} (+${rate} VIP) — Come to my apartment",
             ad.display_name
-        )) {
-            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(Box::leak(r.into_boxed_c_str())));
-        } else {
-            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
-        }
+        );
+        crate::native_ui::set_localized_label(TXT_ESCORT_RESP, &response);
     } else {
         bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
     }
@@ -3737,6 +3737,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         return;
     }
 
+    if PENDING_TRANSITION_HASH.load(Ordering::Acquire) != 0
+        && is_suppressed_during_pending_transition(ev.event_hash, ev.hash_param)
+    {
+        return;
+    }
+
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
     if !chat_open || crate::fappages::is_open() || crate::pester::is_open() {
@@ -4311,6 +4317,28 @@ mod tests {
         assert_eq!(bbc_mods::i18n::translate_for("en", RAW_NAME_MANDY.to_str().unwrap()), "Mandy");
     }
 
+    #[test]
+    fn lucia_incall_booking_prompts_are_translated() {
+        for raw in [
+            RAW_LUCIA_CLIENT_MSG_CRIB,
+            RAW_LUCIA_CLIENT_MSG_SPOT,
+            RAW_LUCIA_CLIENT_RESP_AGAIN,
+        ] {
+            let source = raw.to_str().unwrap();
+            assert_ne!(
+                bbc_mods::i18n::translate_for("zh-CN", source),
+                source,
+                "untranslated incall chat text: {source}"
+            );
+        }
+
+        let source = "Accept Mateo (+$400 VIP) — Come to my apartment";
+        assert_ne!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", source),
+            source
+        );
+    }
+
     fn joaat_cs(s: &str) -> u32 {
         let mut h = 0u32;
         for &b in s.as_bytes() {
@@ -4525,6 +4553,58 @@ mod tests {
             classify_cellphone_event(EV_TYPE_HOTKEY, EV_ACCEPT_CI, JASON_LUCIA_OBJ_ID, false, true),
             (PhoneEventAction::OpenJasonLuciaChat, None)
         );
+    }
+
+    #[test]
+    fn deferred_phone_transitions_retry_and_suppress_stray_launch_events() {
+        assert_eq!(
+            resolve_deferred_transition_step(false, 1_000, MAX_DEFERRED_TRANSITION_RETRIES, 0),
+            DeferredStepOutcome::Retry {
+                retry_at_ms: 1_080,
+                retries_left: MAX_DEFERRED_TRANSITION_RETRIES - 1,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(false, 3_000, 0, 0),
+            DeferredStepOutcome::TimedOut
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(
+                true,
+                1_000,
+                MAX_DEFERRED_TRANSITION_RETRIES,
+                TRANS_TO_TEXT_MESSENGER_CHATROOM
+            ),
+            DeferredStepOutcome::Advanced {
+                next_hash: TRANS_TO_TEXT_MESSENGER_CHATROOM,
+                next_at_ms: 1_000 + DEFERRED_TRANSITION_STEP_MS,
+                next_retries: MAX_DEFERRED_TRANSITION_RETRIES,
+            }
+        );
+        assert_eq!(
+            resolve_deferred_transition_step(true, 1_380, 23, 0),
+            DeferredStepOutcome::Advanced {
+                next_hash: 0,
+                next_at_ms: 0,
+                next_retries: 0,
+            }
+        );
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_SELECTED,
+            EV_LAUNCH_FOCUSED_CI
+        ));
+        assert!(is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_ACCEPT_CS
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_HOTKEY,
+            EV_EXIT_CI
+        ));
+        assert!(!is_suppressed_during_pending_transition(
+            EV_TYPE_ITEM_FOCUSED,
+            MANDY_OBJ_ID
+        ));
     }
 
     #[test]

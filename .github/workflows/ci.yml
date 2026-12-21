@@ -47,7 +47,7 @@ jobs:
           Copy-Item 'README.md' "$bundle/README.md"
           Copy-Item 'vise-plugin/TESTING-VFS.md' "$bundle/TESTING-VFS.md"
           $packCount = @(Get-ChildItem "$bundle/plugins/visf/packs" -Directory).Count
-          if ($packCount -ne 14) { throw "Expected 14 animation packs; found $packCount" }
+          if ($packCount -ne 15) { throw "Expected 15 animation packs; found $packCount" }
           Get-ChildItem "$bundle/plugins/visf/packs" -Directory | ForEach-Object {
             if (!(Test-Path (Join-Path $_.FullName 'pack.json'))) {
               throw "Missing pack.json in $($_.FullName)"

@@ -1932,35 +1932,35 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
         } else if client_mode && tier == LuciaListingTier::VipHighRoller {
             let rate = effective_ad_rate(i);
             let kind = FAPPAGES_LUCIA_CLIENT_KINDS[i];
-            if let Ok(hl) = std::ffi::CString::new(format!(
-                "{} — {} (+${rate} VIP{})",
-                ad.display_name.to_uppercase(),
-                kind.short_label().to_uppercase(),
-                if kind == ClientRequestKind::PoleShow { " + TIPS" } else { "" }
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(Box::leak(hl.into_boxed_c_str())));
-            }
-            if let Ok(sub) = std::ffi::CString::new(format!(
+            let tips = if kind == ClientRequestKind::PoleShow {
+                " + TIPS"
+            } else {
+                ""
+            };
+            let headline = format!("{} — {} (+${rate} VIP{tips})", ad.display_name, kind.short_label());
+            crate::native_ui::set_localized_label(TXT_AD_HEADLINE_BASE + idx, &headline);
+
+            let subtitle = format!(
                 "VIP Request: {}  |  Pays +${rate} Cash  |  Ready Now",
                 kind.short_label()
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(Box::leak(sub.into_boxed_c_str())));
-            }
-            if let Ok(body) = std::ffi::CString::new(format!(
+            );
+            crate::native_ui::set_localized_label(TXT_AD_SUBTITLE_BASE + idx, &subtitle);
+
+            let extra = match kind {
+                ClientRequestKind::PoleShow => {
+                    " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)"
+                }
+                ClientRequestKind::LapDance => " (plus +$250 if upgraded to a full VIP session)",
+                ClientRequestKind::FullVip => " straight into your wallet on completion",
+            };
+            let body = format!(
                 "~g~[ACCEPT VIP CLIENT — EARN +${rate}] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~VIP HIGH-ROLLER REQUEST >> {}~s~~n~~n~{} saw your VIP Fappages listing and is ready to come over to your apartment right now for a {} — paying ~g~+${rate} cash~s~{}.",
-                kind.short_label().to_uppercase(),
+                kind.short_label(),
                 ad.display_name,
                 kind.short_label(),
-                if kind == ClientRequestKind::PoleShow {
-                    " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)"
-                } else if kind == ClientRequestKind::LapDance {
-                    " (plus +$250 if upgraded to a full VIP session)"
-                } else {
-                    " straight into your wallet on completion"
-                }
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(Box::leak(body.into_boxed_c_str())));
-            }
+                extra
+            );
+            crate::native_ui::set_localized_label(TXT_AD_BODY_BASE + idx, &body);
         } else {
             bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(ad.headline_cstr));
             bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(ad.subtitle_cstr));
@@ -2839,7 +2839,11 @@ mod tests {
             bbc_mods::i18n::translate_for("zh-CN", "Fappages"),
             "约啪"
         );
-        for ad in FAPPAGES_ADS.iter().chain(FAPPAGES_MALE_ADS.iter()) {
+        for ad in FAPPAGES_ADS
+            .iter()
+            .chain(FAPPAGES_MALE_ADS.iter())
+            .chain(FAPPAGES_LUCIA_CLIENT_ADS.iter())
+        {
             assert_ne!(
                 bbc_mods::i18n::translate_for("zh-CN", ad.display_name),
                 ad.display_name,
@@ -2851,12 +2855,22 @@ mod tests {
                 ad.chat_resp_cstr, ad.chat_reply_crib_cstr, ad.chat_reply_club_cstr,
             ] {
                 let english = text.to_str().unwrap();
+                if english.is_empty() {
+                    continue;
+                }
                 assert_ne!(bbc_mods::i18n::translate_for("zh-CN", english), english, "{}", ad.display_name);
             }
         }
         assert_eq!(
             bbc_mods::i18n::translate_for("zh-CN", "SPONSORED  |  TOP AD  |  FAPPAGES VICE CITY"),
             "赞助广告  |  头条广告  |  约啪 罪恶城"
+        );
+        assert_eq!(
+            bbc_mods::i18n::translate_for(
+                "zh-CN",
+                "MY LISTING  |  PAYING CLIENT REQUESTS  |  FAPPAGES"
+            ),
+            "我的刊登  |  付费客户请求  |  约啪"
         );
         assert_eq!(
             bbc_mods::i18n::translate_for("zh-CN", "Fappages > Vice City > Escorts"),
@@ -2866,6 +2880,55 @@ mod tests {
             bbc_mods::i18n::translate_for("zh-CN", "Fappages > Vice City > Men"),
             "约啪 > 罪恶城 > 男士"
         );
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "Fappages > My Listing > Clients"),
+            "约啪 > 我的刊登 > 客户"
+        );
+        assert_ne!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", "Manage My Escort Listing"),
+            "Manage My Escort Listing"
+        );
+        assert_ne!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", "Accept Mateo (+$250)"),
+            "Accept Mateo (+$250)"
+        );
+        for source in [
+            "YOUR AD IS LIVE — LUCIA'S VIP INCALL LISTING ($400-$750)",
+            "ONLINE (VIP RATES)  |  High-Roller Clients  |  Press A to Manage",
+            "YOUR AD IS PAUSED — LUCIA'S INCALL LISTING (OFFLINE)",
+            "PAUSED  |  Incoming Alerts Off  |  Press A to Go Online",
+        ] {
+            assert_ne!(
+                bbc_mods::i18n::translate_for("zh-CN", source),
+                source,
+                "untranslated listing label: {source}"
+            );
+        }
+
+        let vip_headline = "Mateo — Private Pole Show (+$400 VIP + TIPS)";
+        assert_ne!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", vip_headline),
+            vip_headline
+        );
+        let vip_subtitle = "VIP Request: Private Pole Show  |  Pays +$400 Cash  |  Ready Now";
+        assert_ne!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", vip_subtitle),
+            vip_subtitle
+        );
+        for extra in [
+            " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)",
+            " (plus +$250 if upgraded to a full VIP session)",
+            " straight into your wallet on completion",
+        ] {
+            let vip_body = format!(
+                "~g~[ACCEPT VIP CLIENT — EARN +$400] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~VIP HIGH-ROLLER REQUEST >> Private Pole Show~s~~n~~n~Mateo saw your VIP Fappages listing and is ready to come over to your apartment right now for a Private Pole Show — paying ~g~+$400 cash~s~{extra}."
+            );
+            assert_ne!(
+                bbc_mods::i18n::translate_owned_for("zh-CN", &vip_body),
+                vip_body,
+                "untranslated VIP body suffix: {extra}"
+            );
+        }
     }
 
     fn joaat_cs(s: &str) -> u32 {

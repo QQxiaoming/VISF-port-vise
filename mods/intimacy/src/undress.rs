@@ -26,7 +26,7 @@ use crate::rva::{
     RVA_COMP_MUL, RVA_COMP_POOL, RVA_COMP_TABLE, RVA_LOCK, RVA_NATIVES_LOCK, RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL,
     RVA_UNLOCK, base, clear_ped_tasks_immediately_locked, dismiss_modal_dialog_locked, entity_world_pos,
     for_each_live_object, freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live,
-    is_ped_live, is_valid_ptr, item_def_exists, ped_model_number, post_feed_toast_locked, post_modal_dialog_locked,
+    is_ped_live, is_valid_ptr, item_def_exists, ped_model_key64, ped_model_number, post_feed_toast_locked, post_modal_dialog_locked,
     preload_male_nude_files, preload_mandy_nude_files, rd, set_entity_collision_locked, set_entity_coords_locked,
     set_object_visible_locked,
 };
@@ -565,6 +565,16 @@ fn resolve_male_profile(ped: usize) -> MaleNudeProfile {
         if let Some(&(_, prof)) = list.iter().find(|(p, _)| *p == ped) {
             return prof;
         }
+    }
+    if let Some(tier) = ped_model_key64(ped)
+        .and_then(crate::male_skin_table::lookup_model_skin_tier)
+    {
+        return match tier {
+            1 => MaleNudeProfile::deep_brown(),
+            2 => MaleNudeProfile::tan_latino(),
+            3 => MaleNudeProfile::fair_asian(),
+            _ => MaleNudeProfile::caucasian(),
+        };
     }
     MaleNudeProfile::caucasian()
 }

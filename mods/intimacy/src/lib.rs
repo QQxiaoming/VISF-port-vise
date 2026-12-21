@@ -30,6 +30,7 @@ mod furniture_catalog;
 mod gamepad;
 mod haptics;
 mod keybinds;
+mod male_skin_table;
 mod mandy_sink;
 mod math;
 mod mouse;
@@ -1638,7 +1639,13 @@ fn tick_frame() {
         && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
     let kb_twerk_toggle = twerk_aim_held && entry_kb_pressed;
     let pad_twerk_toggle = twerk_aim_held && entry_pad_pressed;
-    strip_club::tick_frame(true, game_paused, active);
+    strip_club::tick_frame(
+        true,
+        game_paused,
+        active,
+        twerk_aim_held,
+        entry_kb_pressed || entry_pad_pressed,
+    );
     escort::tick_frame(
         true,
         game_paused,
@@ -3500,11 +3507,20 @@ mod device_view_tests {
 mod tests {
     use super::{
         followup_lock_input_blocked, is_kb_prompt_active, scene_has_bootycall_partner,
-        should_allow_native_crib_slot, KeyLatch,
+        should_allow_native_crib_slot, should_suppress_iopad, KeyLatch,
     };
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
+
+    #[test]
+    fn unfocused_window_keeps_iopad_live_while_keyboard_suppresses_it_in_foreground() {
+        assert!(!should_suppress_iopad(false, false, 1_000, 995));
+        assert!(!should_suppress_iopad(false, true, 1_000, 1_000));
+        assert!(should_suppress_iopad(true, true, 1_000, 1_000));
+        assert!(should_suppress_iopad(true, false, 1_050, 1_000));
+        assert!(!should_suppress_iopad(true, false, 1_080, 1_000));
+    }
 
     #[test]
     fn live_partner_scene_claims_bootycall_entry_lifecycle() {

@@ -101,7 +101,7 @@ pub(crate) fn text_for(hash: u32) -> Option<*const c_char> {
 
 fn static_text(hash: u32) -> Option<*const c_char> {
     match hash & !HASH_GEN_BIT {
-        HASH_TITLE_MODS => Some(c"MOD SETTINGS".as_ptr()),
+        HASH_TITLE_MODS => Some(crate::i18n::translate_cstr(c"MOD SETTINGS").as_ptr()),
         _ => None,
     }
 }

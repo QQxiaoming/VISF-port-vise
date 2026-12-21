@@ -181,6 +181,12 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_CANCEL, Some(c"Not Now"));
 }
 
+pub(crate) fn set_localized_label(hash: u32, text: &str) {
+    let text = bbc_mods::i18n::translate_owned(text);
+    let text = std::ffi::CString::new(text).expect("native prompt text must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(hash, Some(Box::leak(text.into_boxed_c_str())));
+}
+
 /// Maps a `UI_EVENT_CHANNEL_FEED` hash payload to a `KitchenChoice`.
 #[inline]
 pub(crate) fn map_feed_event_hash(hash: u32) -> Option<KitchenChoice> {
@@ -226,17 +232,15 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
         return;
     }
     let title = bbc_mods::i18n::translate_owned(display_name).to_uppercase();
-    if let Ok(title) = std::ffi::CString::new(title) {
-        bbc_mods::pause_entries::set_label(TXT_ESCORT_TITLE, Some(Box::leak(title.into_boxed_c_str())));
-    }
+    let title = std::ffi::CString::new(title).expect("native prompt title must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_TITLE, Some(Box::leak(title.into_boxed_c_str())));
     let pronoun = if is_male_partner { "him" } else { "her" };
     let body = format!(
         "{display_name} leans in close at your place. How do you want to spend time with {pronoun}?"
     );
     let body = bbc_mods::i18n::translate_owned(&body);
-    if let Ok(body) = std::ffi::CString::new(body) {
-        bbc_mods::pause_entries::set_label(TXT_ESCORT_BODY, Some(Box::leak(body.into_boxed_c_str())));
-    }
+    let body = std::ffi::CString::new(body).expect("native prompt body must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_BODY, Some(Box::leak(body.into_boxed_c_str())));
     let accept_lbl = if is_male_partner { TXT_CHOICE_KEEP_OUTFITS_MALE } else { TXT_CHOICE_KEEP_OUTFIT };
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
@@ -340,9 +344,8 @@ pub fn open_club_clockin_modal(club_name: &str) {
         return;
     }
     let title = bbc_mods::i18n::translate_owned(club_name).to_uppercase();
-    if let Ok(t) = std::ffi::CString::new(title) {
-        bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(Box::leak(t.into_boxed_c_str())));
-    }
+    let title = std::ffi::CString::new(title).expect("native prompt title must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(Box::leak(title.into_boxed_c_str())));
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CLUB_CLOCKIN, Ordering::Release);
@@ -390,9 +393,7 @@ pub fn open_club_upsell_modal(bonus_usd: u32, strip_label: &str) {
     if let Ok(a) = std::ffi::CString::new(bbc_mods::i18n::translate("Offer Happy Ending (+${amount})").replace("{amount}", &bonus_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(Box::leak(a.into_boxed_c_str())));
     }
-    if let Ok(o) = std::ffi::CString::new(strip_label) {
-        bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_STRIP, Some(Box::leak(o.into_boxed_c_str())));
-    }
+    set_localized_label(TXT_CLUB_UPSELL_STRIP, strip_label);
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CLUB_UPSELL, Ordering::Release);
@@ -412,11 +413,10 @@ pub fn open_lucia_listing_modal(status_summary: &str) {
     if is_modal_open() {
         return;
     }
-    if let Ok(b) = std::ffi::CString::new(format!(
+    let body = format!(
         "Current status: {status_summary}. Choose your Fappages incall rates or pause incoming requests:"
-    )) {
-        bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_BODY, Some(Box::leak(b.into_boxed_c_str())));
-    }
+    );
+    set_localized_label(TXT_LUCIA_LISTING_BODY, &body);
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_LUCIA_LISTING, Ordering::Release);
@@ -437,14 +437,13 @@ pub fn open_incall_couch_modal(client_name: &str, rate_usd: u32, already_paid_ba
     if is_modal_open() {
         return;
     }
-    if let Ok(t) = std::ffi::CString::new(client_name.to_uppercase()) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_TITLE, Some(Box::leak(t.into_boxed_c_str())));
-    }
-    if let Ok(b) = std::ffi::CString::new(format!(
+    let title = bbc_mods::i18n::translate_owned(client_name).to_uppercase();
+    let title = std::ffi::CString::new(title).expect("native prompt title must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_TITLE, Some(Box::leak(title.into_boxed_c_str())));
+    let body = format!(
         "{client_name} is ready on your couch. Give him a private lap dance or jump straight into a full VIP session:"
-    )) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_BODY, Some(Box::leak(b.into_boxed_c_str())));
-    }
+    );
+    set_localized_label(TXT_INCALL_COUCH_BODY, &body);
     let lap_str = if already_paid_base {
         "Give Private Lap Dance (Bonus Show)".to_owned()
     } else {
@@ -455,12 +454,8 @@ pub fn open_incall_couch_modal(client_name: &str, rate_usd: u32, already_paid_ba
     } else {
         format!("Full VIP Session — VISF (+${rate_usd})")
     };
-    if let Ok(l) = std::ffi::CString::new(lap_str) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_LAP, Some(Box::leak(l.into_boxed_c_str())));
-    }
-    if let Ok(v) = std::ffi::CString::new(vip_str) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_VIP, Some(Box::leak(v.into_boxed_c_str())));
-    }
+    set_localized_label(TXT_INCALL_COUCH_LAP, &lap_str);
+    set_localized_label(TXT_INCALL_COUCH_VIP, &vip_str);
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_INCALL_COUCH, Ordering::Release);
@@ -484,14 +479,13 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
     if is_modal_open() {
         return;
     }
-    if let Ok(t) = std::ffi::CString::new(client_name.to_uppercase()) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_TITLE, Some(Box::leak(t.into_boxed_c_str())));
-    }
-    if let Ok(b) = std::ffi::CString::new(format!(
+    let title = bbc_mods::i18n::translate_owned(client_name).to_uppercase();
+    let title = std::ffi::CString::new(title).expect("native prompt title must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_TITLE, Some(Box::leak(title.into_boxed_c_str())));
+    let body = format!(
         "{client_name} is ready for a private show at your place. Twerk & strip for cash tips, or start a full VIP session:"
-    )) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_BODY, Some(Box::leak(b.into_boxed_c_str())));
-    }
+    );
+    set_localized_label(TXT_INCALL_STAND_BODY, &body);
     let dance_str = if already_paid_base {
         "Private Twerk & Strip Show (+3D Tips)".to_owned()
     } else {
@@ -502,12 +496,8 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
     } else {
         format!("Full VIP Session — VISF (+${rate_usd})")
     };
-    if let Ok(d) = std::ffi::CString::new(dance_str) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_DANCE, Some(Box::leak(d.into_boxed_c_str())));
-    }
-    if let Ok(v) = std::ffi::CString::new(vip_str) {
-        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_VIP, Some(Box::leak(v.into_boxed_c_str())));
-    }
+    set_localized_label(TXT_INCALL_STAND_DANCE, &dance_str);
+    set_localized_label(TXT_INCALL_STAND_VIP, &vip_str);
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_INCALL_STANDING, Ordering::Release);
@@ -690,5 +680,39 @@ mod tests {
         assert_eq!(map_feed_event_hash(HASH_FEED_OPTION), Some(KitchenChoice::Nude));
         assert_eq!(map_feed_event_hash(HASH_FEED_BACK), Some(KitchenChoice::Decline));
         assert_eq!(map_feed_event_hash(0xDEAD_BEEF), None);
+    }
+
+    #[test]
+    fn incall_modal_labels_and_dynamic_prompts_are_translated() {
+        for source in [
+            "FAPPAGES",
+            "FAPPAGES — MY ESCORT LISTING",
+            "Manage your Lucia incall listing on Fappages. Clients will message you for private apartment pole shows, couch lap dances, and full VIP sessions.",
+            "Go Online — Standard Rates ($250-$450)",
+            "Go Online — VIP Rates ($400-$750)",
+            "Pause My Listing (Offline)",
+            "APARTMENT CLIENT",
+        ] {
+            assert_ne!(
+                bbc_mods::i18n::translate_for("zh-CN", source),
+                source,
+                "untranslated modal label: {source}"
+            );
+        }
+
+        for source in [
+            "Current status: ONLINE — Standard Rates ($250-$450). Choose your Fappages incall rates or pause incoming requests:",
+            "Mateo is ready on your couch. Give him a private lap dance or jump straight into a full VIP session:",
+            "Give Private Lap Dance (+$300)",
+            "Full VIP Session — VISF (+$250 Upsell)",
+            "Mateo is ready for a private show at your place. Twerk & strip for cash tips, or start a full VIP session:",
+            "Private Twerk & Strip Show (+$300 + Tips)",
+        ] {
+            assert_ne!(
+                bbc_mods::i18n::translate_owned_for("zh-CN", source),
+                source,
+                "untranslated dynamic prompt: {source}"
+            );
+        }
     }
 }

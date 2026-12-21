@@ -410,6 +410,31 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
     },
 ];
 
+#[derive(Clone, Copy)]
+struct FixedDanceMove {
+    label: &'static str,
+    dict_hash: u32,
+    clip_hash: u32,
+}
+
+const NINE1NINE_STAGE_MOVES: &[FixedDanceMove] = &[
+    FixedDanceMove {
+        label: "NINE1NINE Stripper Dance 1",
+        dict_hash: 0xCDF5_8064,
+        clip_hash: 0x643B_D9CC,
+    },
+    FixedDanceMove {
+        label: "NINE1NINE Stripper Dance 2",
+        dict_hash: 0x953C_842F,
+        clip_hash: 0xE97B_711D,
+    },
+    FixedDanceMove {
+        label: "NINE1NINE Stripper Dance 3",
+        dict_hash: 0x953C_842F,
+        clip_hash: 0xF7BF_8DA5,
+    },
+];
+
 /// Curated quiet Leonida pull-offs / beach lots / motels used as preferred secluded car-sex spots
 /// when within `100m..650m` of pickup (and clear of dense/hostile NPC clusters); falls back to a
 /// `WorldProbe`-validated, low-NPC-density off-axis quiet spot `~220m` away if outside range.
@@ -461,6 +486,7 @@ enum DanceMode {
         started_ms: u64,
     },
     StreetTwerk,
+    Nine1NineStage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -519,6 +545,79 @@ struct AnimRequest {
     dict_loaded: bool,
     dispatched: bool,
     attempts_remaining: usize,
+}
+
+fn dance_move_count(dance_mode: DanceMode) -> usize {
+    match dance_mode {
+        DanceMode::Pole { .. } => POLE_MOVES.len(),
+        DanceMode::StreetTwerk => TWERK_MOVES.len(),
+        DanceMode::Nine1NineStage => TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len(),
+        DanceMode::None => 0,
+    }
+}
+
+fn dance_request_for_mode(
+    dance_mode: DanceMode,
+    move_idx: usize,
+    now_ms: u64,
+    attempts_remaining: Option<usize>,
+) -> Option<AnimRequest> {
+    let move_count = dance_move_count(dance_mode);
+    if move_count == 0 {
+        return None;
+    }
+    let move_idx = move_idx % move_count;
+    let static_move = match dance_mode {
+        DanceMode::Pole { .. } => Some(POLE_MOVES[move_idx]),
+        DanceMode::StreetTwerk | DanceMode::Nine1NineStage if move_idx < TWERK_MOVES.len() => {
+            Some(TWERK_MOVES[move_idx])
+        }
+        DanceMode::StreetTwerk | DanceMode::Nine1NineStage | DanceMode::None => None,
+    };
+    if let Some(mv) = static_move {
+        let attempts_remaining = attempts_remaining.unwrap_or_else(|| match dance_mode {
+            DanceMode::Pole { .. } => POLE_MOVES.len(),
+            DanceMode::StreetTwerk | DanceMode::Nine1NineStage => move_count,
+            DanceMode::None => 0,
+        });
+        return Some(AnimRequest {
+            dict_hash: mv.resolved_dict_hash(),
+            clip_hash: joaat32(mv.clip),
+            label: mv.label,
+            dict_name: mv.dict,
+            clip_name: mv.clip,
+            looping: mv.looping,
+            requested_ms: now_ms,
+            dispatched_ms: 0,
+            dict_requested: false,
+            dict_loaded: false,
+            dispatched: false,
+            attempts_remaining,
+        });
+    }
+    if dance_mode != DanceMode::Nine1NineStage {
+        return None;
+    }
+    let idx = move_idx;
+    if idx < TWERK_MOVES.len() {
+        return dance_request_for_mode(dance_mode, idx, now_ms, attempts_remaining);
+    }
+    let stage_idx = idx - TWERK_MOVES.len();
+    let mv = NINE1NINE_STAGE_MOVES.get(stage_idx)?;
+    Some(AnimRequest {
+        dict_hash: mv.dict_hash,
+        clip_hash: mv.clip_hash,
+        label: mv.label,
+        dict_name: "NINE1NINE stage animation",
+        clip_name: "NINE1NINE stage clip",
+        looping: true,
+        requested_ms: now_ms,
+        dispatched_ms: 0,
+        dict_requested: false,
+        dict_loaded: false,
+        dispatched: false,
+        attempts_remaining: attempts_remaining.unwrap_or(move_count),
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1885,30 +1984,10 @@ fn compute_curb_pullup(player_pos: Vec3, car_pos: Vec3) -> Vec3 {
 }
 
 fn queue_move_anim(st: &mut EscortState, now_ms: u64) {
-    let bank = match st.dance_mode {
-        DanceMode::Pole { .. } => POLE_MOVES,
-        DanceMode::StreetTwerk => TWERK_MOVES,
-        DanceMode::None => return,
-    };
-    if bank.is_empty() {
+    st.anim_req = dance_request_for_mode(st.dance_mode, st.move_idx, now_ms, None);
+    if st.anim_req.is_none() {
         return;
     }
-    let idx = st.move_idx % bank.len();
-    let mv = bank[idx];
-    st.anim_req = Some(AnimRequest {
-        dict_hash: mv.resolved_dict_hash(),
-        clip_hash: joaat32(mv.clip),
-        label: mv.label,
-        dict_name: mv.dict,
-        clip_name: mv.clip,
-        looping: mv.looping,
-        requested_ms: now_ms,
-        dispatched_ms: 0,
-        dict_requested: false,
-        dict_loaded: false,
-        dispatched: false,
-        attempts_remaining: bank.len(),
-    });
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
@@ -2258,6 +2337,34 @@ pub fn is_active_dance_or_solicit() -> bool {
     STATE
         .lock()
         .is_ok_and(|st| st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle)
+}
+
+pub fn request_start_nine1nine_stage_twerk(player: usize) -> bool {
+    if player == 0 || !crate::strip_club::is_on_shift() {
+        return false;
+    }
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle {
+        return false;
+    }
+
+    st.dance_mode = DanceMode::Nine1NineStage;
+    st.move_idx = 0;
+    queue_move_anim(&mut st, crate::now_ms());
+    set_desired_objective(&mut st, None);
+    sync_active_atomic(&st);
+    sync_tid0_work_atomic(&st);
+    undress::request_toast(
+        "NINE1NINE STAGE",
+        "Dancing! [Y/E] Cycle 7 Styles (3 Original Stage Styles Included), [X/G] Strip, [B] Stop",
+        3.0,
+    );
+    tracing::info!(
+        "intimacy[dance]: started NINE1NINE stage twerk for ped={player:#x}"
+    );
+    true
 }
 
 /// Starts dancing on the currently detected nearby stripper pole (called by `strip_club.rs` when
@@ -2757,7 +2864,9 @@ pub fn tick_frame(
                 if p_primary {
                     let bank_len = match st.dance_mode {
                         DanceMode::Pole { .. } => POLE_MOVES.len(),
-                        DanceMode::StreetTwerk => TWERK_MOVES.len(),
+                        DanceMode::StreetTwerk | DanceMode::Nine1NineStage => {
+                            dance_move_count(st.dance_mode)
+                        }
                         DanceMode::None => 1,
                     };
                     if let Some(prev_anim) = st.active_anim.take() {
@@ -2823,12 +2932,16 @@ pub fn tick_frame(
                     // client is already pulling over or walking up, let Lucia stand normally to
                     // meet him! (Use `[X/G] Wave Client Off` to dismiss him.)
                     let was_scanning_only = st.solicit == SolicitPhase::Soliciting;
+                    let was_nine1nine_stage = st.dance_mode == DanceMode::Nine1NineStage;
                     let restore_outfit =
                         (was_scanning_only || st.solicit == SolicitPhase::Idle) && !crate::strip_club::is_on_shift();
                     stop_dance_inner(&mut st, restore_outfit);
                     if was_scanning_only {
                         st.solicit = SolicitPhase::Idle;
                         set_desired_objective(&mut st, None);
+                    }
+                    if was_nine1nine_stage {
+                        crate::strip_club::request_leave_nine1nine_stage();
                     }
                     tracing::info!("intimacy[dance]: stopped dancing via [B] prompt");
                 }
@@ -3859,7 +3972,7 @@ fn compute_desired_prompts(
             }),
             Some("Stop Dancing"),
         ),
-        DanceMode::StreetTwerk => (
+        DanceMode::StreetTwerk | DanceMode::Nine1NineStage => (
             Some("Next Twerk Style"),
             Some(match st.solo_outfit {
                 SoloOutfitStage::Clothed => "Strip Top",
@@ -4332,30 +4445,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if advance_to_next {
                 let rem = req.attempts_remaining.saturating_sub(1);
                 if rem > 0 {
-                    let bank = match st.dance_mode {
-                        DanceMode::Pole { .. } => POLE_MOVES,
-                        DanceMode::StreetTwerk => TWERK_MOVES,
-                        DanceMode::None => &[],
-                    };
-                    if !bank.is_empty() {
-                        st.move_idx = (st.move_idx + 1) % bank.len();
-                        let mv = bank[st.move_idx];
-                        st.anim_req = Some(AnimRequest {
-                            dict_hash: mv.resolved_dict_hash(),
-                            clip_hash: joaat32(mv.clip),
-                            label: mv.label,
-                            dict_name: mv.dict,
-                            clip_name: mv.clip,
-                            looping: mv.looping,
-                            requested_ms: now_ms,
-                            dispatched_ms: 0,
-                            dict_requested: false,
-                            dict_loaded: false,
-                            dispatched: false,
-                            attempts_remaining: rem,
-                        });
-                    } else {
-                        st.anim_req = None;
+                    let count = dance_move_count(st.dance_mode);
+                    if count != 0 {
+                        st.move_idx = (st.move_idx + 1) % count;
+                        st.anim_req =
+                            dance_request_for_mode(st.dance_mode, st.move_idx, now_ms, Some(rem));
                     }
                 } else {
                     tracing::warn!("intimacy[dance]: exhausted all clips in bank without a live match");
@@ -5316,28 +5410,15 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                     } else if clip_missing && st.dance_mode != DanceMode::None {
                         let rem = req.attempts_remaining.saturating_sub(1);
                         if rem > 0 {
-                            let bank = match st.dance_mode {
-                                DanceMode::Pole { .. } => POLE_MOVES,
-                                DanceMode::StreetTwerk => TWERK_MOVES,
-                                DanceMode::None => &[],
-                            };
-                            if !bank.is_empty() {
-                                st.move_idx = (st.move_idx + 1) % bank.len();
-                                let mv = bank[st.move_idx];
-                                st.anim_req = Some(AnimRequest {
-                                    dict_hash: mv.resolved_dict_hash(),
-                                    clip_hash: joaat32(mv.clip),
-                                    label: mv.label,
-                                    dict_name: mv.dict,
-                                    clip_name: mv.clip,
-                                    looping: mv.looping,
-                                    requested_ms: now_ms,
-                                    dispatched_ms: 0,
-                                    dict_requested: false,
-                                    dict_loaded: false,
-                                    dispatched: false,
-                                    attempts_remaining: rem,
-                                });
+                            let count = dance_move_count(st.dance_mode);
+                            if count != 0 {
+                                st.move_idx = (st.move_idx + 1) % count;
+                                st.anim_req = dance_request_for_mode(
+                                    st.dance_mode,
+                                    st.move_idx,
+                                    now_ms,
+                                    Some(rem),
+                                );
                                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
                             } else {
                                 st.anim_req = None;
@@ -5363,9 +5444,43 @@ mod tests {
 
     #[test]
     fn bundled_dance_moves_have_chinese_labels() {
-        for dance in POLE_MOVES.iter().chain(TWERK_MOVES.iter()) {
-            assert_ne!(bbc_mods::i18n::translate_for("zh-CN", dance.label), dance.label);
+        for label in POLE_MOVES
+            .iter()
+            .chain(TWERK_MOVES.iter())
+            .map(|dance| dance.label)
+            .chain(NINE1NINE_STAGE_MOVES.iter().map(|dance| dance.label))
+        {
+            assert_ne!(bbc_mods::i18n::translate_for("zh-CN", label), label);
         }
+    }
+
+    #[test]
+    fn stage_dance_bank_does_not_leak_into_street_twerk() {
+        assert_eq!(dance_move_count(DanceMode::StreetTwerk), TWERK_MOVES.len());
+        assert_eq!(
+            dance_move_count(DanceMode::Nine1NineStage),
+            TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len()
+        );
+        for idx in 0..NINE1NINE_STAGE_MOVES.len() {
+            let request = dance_request_for_mode(
+                DanceMode::StreetTwerk,
+                TWERK_MOVES.len() + idx,
+                0,
+                None,
+            );
+            assert_eq!(
+                request.map(|request| request.label),
+                Some(TWERK_MOVES[idx % TWERK_MOVES.len()].label)
+            );
+        }
+        assert!(
+            dance_request_for_mode(DanceMode::StreetTwerk, TWERK_MOVES.len(), 0, None)
+                .is_some_and(|request| request.label == TWERK_MOVES[0].label)
+        );
+        assert!(
+            dance_request_for_mode(DanceMode::Nine1NineStage, TWERK_MOVES.len(), 0, None)
+                .is_some_and(|request| request.label == NINE1NINE_STAGE_MOVES[0].label)
+        );
     }
 
     #[test]
