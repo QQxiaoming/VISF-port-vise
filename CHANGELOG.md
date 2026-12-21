@@ -1,5 +1,12 @@
 # VISF Changelog
 
+## Unreleased
+- **More Varied Scene Vocals (Native Screams, Whimpers & Grunts):**
+  - Added **Mod Settings → Intimacy → Vocal Intensity** (`Soft`, `Normal`, `Wild`).
+  - Scene heat now selects native screams, whimpers, and pain grunts without interrupting oral or kissing moments.
+  - Pins four VOFX banks per character with pinned, streamed, and native fallback routes.
+  - Scene-end diagnostics report successful and failed intense-vocal routes.
+
 ## v0.1.24-wip (2026-12-21)
 
 ### Tempesta front trunk crash
