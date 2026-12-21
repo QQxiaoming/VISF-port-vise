@@ -35,8 +35,7 @@ use crate::rva::{
     get_anim_clip_locked, get_interior_at_coords, has_anim_dict_loaded_locked, interior_proxy_info,
     is_cellphone_active, is_jason_ped, is_lucia_ped, is_mandy_ped, is_on_mission,
     is_ped_dead_or_dying, is_ped_female_human, is_ped_live, local_player_ped, ped_current_vehicle,
-    player_interaction_target_ped_locked, request_anim_dict_locked,
-    set_ped_blocking_non_temp_events_locked, task_scripted_anim_locked,
+    request_anim_dict_locked, set_ped_blocking_non_temp_events_locked, task_scripted_anim_locked,
     task_turn_ped_to_face_entity_locked, task_wander_standard_locked,
 };
 
@@ -620,7 +619,6 @@ pub fn tick_frame(
     game_paused: bool,
     scene_active: bool,
     target_lock_held: bool,
-    interaction_pressed: bool,
 ) {
     if !crate::is_enabled() || !is_enabled() {
         if HAS_SCRIPT_WORK.load(Ordering::Acquire) {
@@ -647,7 +645,9 @@ pub fn tick_frame(
             st.candidate_handle = 0;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
-        crate::prompt::TARGETED_PERSON_PROMPT.reset();
+        crate::targeted_interaction::reset_entry(
+            crate::targeted_interaction::TargetedOwner::StreetFlirt,
+        );
         return;
     }
 
@@ -688,7 +688,9 @@ pub fn tick_frame(
             );
         }
         if !club_targeted_invite {
-            crate::prompt::TARGETED_PERSON_PROMPT.reset();
+            crate::targeted_interaction::release_entry(
+                crate::targeted_interaction::TargetedOwner::StreetFlirt,
+            );
         }
         return;
     }
@@ -722,27 +724,24 @@ pub fn tick_frame(
     }
 
     // Idle: poll native `CUiPrompt` trigger if prompt is visible.
-    let prompt_trigger = crate::prompt::TARGETED_PERSON_PROMPT.consume(interaction_pressed);
-    let direct_triggered = prompt_trigger.physical;
-    let polled_triggered = prompt_trigger.polled;
-    let triggered = prompt_trigger.triggered();
-    if interaction_pressed {
+    let triggered = crate::targeted_interaction::consume_entry(
+        crate::targeted_interaction::TargetedOwner::StreetFlirt,
+    );
+    if triggered {
         tracing::info!(
-            "intimacy[flirt-input]: decision physical_edge=true prompt_accepted={} direct={} polled={} prompt_visible={} modal={} candidate={:#x} live={} diag={:?}",
-            direct_triggered,
-            direct_triggered,
-            polled_triggered,
+            "intimacy[flirt-input]: VISE prompt trigger prompt_visible={} modal={} candidate={:#x} live={}",
             st.prompt_visible,
             crate::native_ui::is_modal_open(),
             st.candidate_ped,
             is_ped_live(st.candidate_ped),
-            crate::prompt::TARGETED_PERSON_PROMPT.diagnostic(),
         );
     }
-    if st.prompt_visible && !crate::native_ui::is_modal_open() && triggered {
+    if st.prompt_visible && st.target_lock_held && !crate::native_ui::is_modal_open() && triggered {
         if flirt_companion.is_some_and(|ped| ped == st.candidate_ped) {
             if target_lock_held && crate::bootycall::cycle_flirt_companion_outfit() {
-                crate::prompt::TARGETED_PERSON_PROMPT.reset();
+                crate::targeted_interaction::reset_entry(
+                    crate::targeted_interaction::TargetedOwner::StreetFlirt,
+                );
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 return;
             }
@@ -842,7 +841,9 @@ unsafe fn pump_anim_req_locked(req_opt: &mut Option<PendingAnim>) {
 }
 
 fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
-    crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+    crate::targeted_interaction::release_entry(
+        crate::targeted_interaction::TargetedOwner::StreetFlirt,
+    );
     st.prompt_visible = false;
     if clear_protection {
         crate::undress::set_protected_companion_ped(0);
@@ -889,9 +890,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let player = local_player_ped().filter(|&p| is_ped_live(p));
         let ppos = player.and_then(entity_world_pos);
         let mut candidate = None;
-        let native_target = if let (Some(_player), Some(ppos), Some(ped)) = (player, ppos, unsafe {
-            player_interaction_target_ped_locked()
-        }) {
+        let native_target = if let (Some(_player), Some(ppos), Some(target)) =
+            (player, ppos, unsafe {
+                crate::targeted_interaction::resolve_native_target_locked()
+            }) {
+            let ped = target.ped;
             if let (Some(tpos), Some(handle)) = (entity_world_pos(ped), entity_handle(ped)) {
                 let dist = ppos.dist(tpos);
                 let dz = (ppos.z - tpos.z).abs();
@@ -1069,7 +1072,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             HAS_SCRIPT_WORK.store(false, Ordering::Release);
             return;
         }
-        crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+        crate::targeted_interaction::release_entry(
+            crate::targeted_interaction::TargetedOwner::StreetFlirt,
+        );
         st.prompt_visible = false;
         crate::undress::set_protected_companion_ped(target);
         unsafe {
@@ -1245,19 +1250,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 3. Advance active phase
     match st.phase {
         FlirtPhase::Idle => {
-            if st.candidate_ped != 0 && is_ped_live(st.candidate_ped) {
+            if crate::targeted_interaction::entry_visible(
+                st.target_lock_held,
+                st.candidate_ped != 0 && is_ped_live(st.candidate_ped),
+            ) {
                 let flirt_companion = crate::bootycall::active_flirt_companion_ped();
                 let adopted_outfit = flirt_companion
                     .is_some_and(|ped| ped == st.candidate_ped)
                     .then(|| crate::bootycall::flirt_companion_outfit_action_label())
                     .flatten();
                 let lbl = if adopted_outfit.is_some() {
-                    if !st.target_lock_held {
-                        crate::prompt::TARGETED_PERSON_PROMPT.show(None);
-                        st.prompt_visible = false;
-                        HAS_SCRIPT_WORK.store(false, Ordering::Release);
-                        return;
-                    }
                     bbc_mods::i18n::translate(adopted_outfit.unwrap()).to_string()
                 } else {
                     match st.candidate_club {
@@ -1265,10 +1267,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         None => bbc_mods::i18n::translate("Flirt").to_string(),
                     }
                 };
-                crate::prompt::TARGETED_PERSON_PROMPT.show(Some(&lbl));
-                st.prompt_visible = true;
+                st.prompt_visible = crate::targeted_interaction::show_entry(
+                    crate::targeted_interaction::TargetedOwner::StreetFlirt,
+                    Some(&lbl),
+                );
             } else if st.prompt_visible {
-                crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+                crate::targeted_interaction::release_entry(
+                    crate::targeted_interaction::TargetedOwner::StreetFlirt,
+                );
                 st.prompt_visible = false;
             }
             if !st.prompt_visible {
@@ -1580,9 +1586,9 @@ mod tests {
     fn forward_cone_filters_behind_and_distant_peds() {
         // Yaw = 0 => forward is +Y (0, 1)
         let p = Vec3::new(0.0, 0.0, 5.0);
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 2.0, 5.0)).is_some());
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, -2.0, 5.0)).is_none()); // behind
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 4.5, 5.0)).is_none()); // too far
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 2.0, 8.0)).is_none()); // wrong floor
+        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 2.0, 5.0)).is_some());
+        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, -2.0, 5.0)).is_none()); // behind
+        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 4.5, 5.0)).is_none()); // too far
+        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 2.0, 8.0)).is_none()); // wrong floor
     }
 }

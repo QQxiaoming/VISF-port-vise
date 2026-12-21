@@ -1,0 +1,789 @@
+//! VISE-required Game UI ABI bridge.
+//!
+//! VISF remains standalone: callers explicitly fall back to the existing native path when
+//! `vise_core.dll` is absent or the requested surface is unavailable.
+
+use std::ffi::{CStr, CString, c_void};
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+
+// Game UI is an append-only v1 table. New APIs are capability-gated by table `size`
+// and field presence, while VISE_CORE_HOST ABI is versioned separately.
+const VISE_GAMEUI_API_VERSION: u32 = 1;
+const VISE_OK: i32 = 0;
+const VISE_NOTICE_TOAST: i32 = 1;
+const API_BUFFER_WORDS: usize = 512;
+const OFFSET_PROMPT_PRESSED: usize = 72;
+const OFFSET_PROMPT_HIDE: usize = 80;
+const OFFSET_PROMPT_SHOW_FOR: usize = 688;
+const MIN_PROMPT_API_SIZE: u32 = 704;
+const OFFSET_PAGE_SHOW: usize = 112;
+const OFFSET_PAGE_CLOSE: usize = 120;
+const OFFSET_PAGE_POLL: usize = 136;
+const MIN_PAGE_API_SIZE: u32 = 144;
+const CONTROL_CELLPHONE_SELECT: u32 = 0xDC26_4018;
+const CONTROL_TARGETED_PERSON: u32 = 0xD51B_784F; // INPUT_CONTEXT_Y
+
+type GetGameUiApi = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type NoticeShow = unsafe extern "C" fn(
+    *mut c_void,
+    i32,
+    *const i8,
+    *const i8,
+    u64,
+    f32,
+    *const *const i8,
+    u32,
+    *mut u32,
+) -> i32;
+type NoticeCancel = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type PromptPressed = unsafe extern "C" fn(*mut c_void, u32, *mut i32) -> i32;
+type PromptHide = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type PromptShowFor = unsafe extern "C" fn(*mut c_void, *const i8, u32, *mut u32) -> i32;
+type PageShow = unsafe extern "C" fn(
+    *mut c_void,
+    *const i8,
+    *const i8,
+    *const *const i8,
+    u32,
+    u32,
+    u32,
+    *mut u64,
+) -> i32;
+type PageClose = unsafe extern "C" fn(*mut c_void, u64) -> i32;
+type PagePoll = unsafe extern "C" fn(*mut c_void, u64, *mut i32) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GameUiPrefix {
+    size: u32,
+    version: u32,
+    available: u32,
+    reserved: u32,
+    ctx: *mut c_void,
+    status: usize,
+    notice_show: Option<NoticeShow>,
+    notice_cancel: Option<NoticeCancel>,
+}
+
+#[derive(Clone, Copy)]
+struct GameUiBridge {
+    ctx: usize,
+    notice_show: NoticeShow,
+    notice_cancel: Option<NoticeCancel>,
+    prompt_show_for: PromptShowFor,
+    prompt_pressed: PromptPressed,
+    prompt_hide: PromptHide,
+    page_show: PageShow,
+    page_close: PageClose,
+    page_poll: PagePoll,
+}
+
+static BRIDGE: OnceLock<Mutex<Option<GameUiBridge>>> = OnceLock::new();
+static PHONE_PROMPT: Mutex<PhonePromptState> = Mutex::new(PhonePromptState {
+    id: 0,
+    label: String::new(),
+    desired: String::new(),
+    dirty: false,
+});
+static PHONE_PROMPT_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static TARGETED_PROMPT: Mutex<PhonePromptState> = Mutex::new(PhonePromptState {
+    id: 0,
+    label: String::new(),
+    desired: String::new(),
+    dirty: false,
+});
+static TARGETED_PROMPT_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static TARGETED_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
+const MANAGED_PROMPT_COUNT: usize = 8;
+static MANAGED_PROMPTS: LazyLock<Mutex<Vec<ManagedPromptState>>> = LazyLock::new(|| {
+    Mutex::new(
+        (0..MANAGED_PROMPT_COUNT)
+            .map(|_| ManagedPromptState::empty())
+            .collect(),
+    )
+});
+static MANAGED_PROMPT_ACTIVE: AtomicU16 = AtomicU16::new(0);
+static MANAGED_PROMPT_TRIGGERED: AtomicU16 = AtomicU16::new(0);
+static MANAGED_PROMPT_DIRTY: AtomicU16 = AtomicU16::new(0);
+static PAGE_STATE: LazyLock<Mutex<PageState>> = LazyLock::new(|| Mutex::new(PageState::new()));
+static PAGE_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+
+struct PageState {
+    handle: u64,
+    pending: Option<PageRequest>,
+}
+
+struct PageRequest {
+    heading: String,
+    body: String,
+    buttons: [String; 3],
+}
+
+impl PageState {
+    fn new() -> Self {
+        Self {
+            handle: 0,
+            pending: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ManagedPrompt {
+    SpendTime = 0,
+    SendHome = 1,
+    FurniturePrimary = 2,
+    CarPrimary = 3,
+    CarSecondary = 4,
+    EscortPrimary = 5,
+    EscortSecondary = 6,
+    EscortCancel = 7,
+}
+
+impl ManagedPrompt {
+    const fn action(self) -> u32 {
+        match self {
+            Self::SpendTime | Self::FurniturePrimary | Self::EscortPrimary => 0xD51B_784F,
+            Self::SendHome | Self::CarPrimary | Self::EscortSecondary => 0xE3BF_959B,
+            Self::CarSecondary | Self::EscortCancel => 0x3B24_C470,
+        }
+    }
+
+    const fn bit(self) -> u16 {
+        1u16 << (self as usize)
+    }
+
+    const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::SpendTime,
+            1 => Self::SendHome,
+            2 => Self::FurniturePrimary,
+            3 => Self::CarPrimary,
+            4 => Self::CarSecondary,
+            5 => Self::EscortPrimary,
+            6 => Self::EscortSecondary,
+            _ => Self::EscortCancel,
+        }
+    }
+}
+
+struct ManagedPromptState {
+    id: u32,
+    action: u32,
+    label: String,
+    desired: String,
+}
+
+impl ManagedPromptState {
+    fn empty() -> Self {
+        Self {
+            id: 0,
+            action: 0,
+            label: String::new(),
+            desired: String::new(),
+        }
+    }
+}
+
+struct PhonePromptState {
+    id: u32,
+    label: String,
+    desired: String,
+    dirty: bool,
+}
+
+fn localized_prompt_label(label: &str) -> String {
+    bbc_mods::i18n::translate_owned(&label.replace('\0', ""))
+}
+
+unsafe extern "system" {
+    fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
+}
+
+fn bridge() -> Result<GameUiBridge, &'static str> {
+    let cache = BRIDGE.get_or_init(|| Mutex::new(None));
+    let Ok(mut cached) = cache.lock() else {
+        return Err("VISE bridge cache mutex is poisoned");
+    };
+    if let Some(api) = *cached {
+        return Ok(api);
+    }
+
+    let module_name: Vec<u16> = "vise_core.dll\0".encode_utf16().collect();
+    let module = unsafe { GetModuleHandleW(module_name.as_ptr()) };
+    if module.is_null() {
+        return Err("vise_core.dll is not loaded");
+    }
+    let symbol = unsafe { GetProcAddress(module, b"vise_core_get_gameui_api\0".as_ptr()) };
+    if symbol.is_null() {
+        return Err("vise_core_get_gameui_api is not exported");
+    }
+    let get_api: GetGameUiApi = unsafe { std::mem::transmute(symbol) };
+    let mut storage = [0usize; API_BUFFER_WORDS];
+    let ok = unsafe {
+        get_api(
+            storage.as_mut_ptr().cast(),
+            (storage.len() * std::mem::size_of::<usize>()) as u32,
+        )
+    };
+    if ok == 0 {
+        return Err("VISE Game UI runtime is not ready");
+    }
+    let prefix = unsafe { std::ptr::read_unaligned(storage.as_ptr().cast::<GameUiPrefix>()) };
+    if prefix.size < std::mem::size_of::<GameUiPrefix>() as u32 {
+        return Err("VISE Game UI ABI is smaller than the VISF prefix");
+    }
+    if prefix.version != VISE_GAMEUI_API_VERSION {
+        return Err("VISE Game UI API version is unsupported");
+    }
+    if prefix.available == 0 || prefix.ctx.is_null() {
+        return Err("VISE Game UI reports no available surface");
+    }
+    let Some(notice_show) = prefix.notice_show else {
+        return Err("VISE notice_show is unavailable");
+    };
+    if prefix.size < MIN_PROMPT_API_SIZE {
+        return Err("VISE Game UI ABI does not expose prompt_show_for");
+    }
+    let prompt_show_for = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PROMPT_SHOW_FOR)
+                .cast::<Option<PromptShowFor>>(),
+        )
+    };
+    let prompt_pressed = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PROMPT_PRESSED)
+                .cast::<Option<PromptPressed>>(),
+        )
+    };
+    let prompt_hide = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PROMPT_HIDE)
+                .cast::<Option<PromptHide>>(),
+        )
+    };
+    let (Some(prompt_show_for), Some(prompt_pressed), Some(prompt_hide)) =
+        (prompt_show_for, prompt_pressed, prompt_hide)
+    else {
+        return Err("VISE prompt bridge is incomplete");
+    };
+    if prefix.size < MIN_PAGE_API_SIZE {
+        return Err("VISE Game UI ABI does not expose pages");
+    }
+    let page_show = unsafe {
+        std::ptr::read_unaligned(
+            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_SHOW).cast::<Option<PageShow>>(),
+        )
+    };
+    let page_close = unsafe {
+        std::ptr::read_unaligned(
+            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_CLOSE).cast::<Option<PageClose>>(),
+        )
+    };
+    let page_poll = unsafe {
+        std::ptr::read_unaligned(
+            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_POLL).cast::<Option<PagePoll>>(),
+        )
+    };
+    let (Some(page_show), Some(page_close), Some(page_poll)) = (page_show, page_close, page_poll)
+    else {
+        return Err("VISE page bridge is incomplete");
+    };
+    let api = GameUiBridge {
+        ctx: prefix.ctx as usize,
+        notice_show,
+        notice_cancel: prefix.notice_cancel,
+        prompt_show_for,
+        prompt_pressed,
+        prompt_hide,
+        page_show,
+        page_close,
+        page_poll,
+    };
+    *cached = Some(api);
+    Ok(api)
+}
+
+pub(crate) fn initialize() -> Result<(), &'static str> {
+    bridge().map(|_| ())
+}
+
+pub(crate) fn show_toast(title: &CStr, body: &CStr, seconds: f32) -> Result<u32, i32> {
+    let api = bridge().map_err(|reason| {
+        tracing::error!("intimacy[VISE]: Game UI bridge unavailable during toast: {reason}");
+        -1
+    })?;
+    let mut id = 0u32;
+    let status = unsafe {
+        (api.notice_show)(
+            api.ctx as *mut c_void,
+            VISE_NOTICE_TOAST,
+            title.as_ptr(),
+            body.as_ptr(),
+            0,
+            seconds.clamp(0.0, 60.0),
+            std::ptr::null(),
+            0,
+            &mut id,
+        )
+    };
+    if status == VISE_OK && id != 0 {
+        Ok(id)
+    } else {
+        tracing::error!("intimacy[VISE]: notice_show failed with status={status}");
+        Err(status)
+    }
+}
+
+pub(crate) fn cancel_notice(id: u32) -> Result<(), i32> {
+    let Ok(api) = bridge() else {
+        return Err(-1);
+    };
+    let Some(cancel) = api.notice_cancel else {
+        return Err(-2);
+    };
+    let status = unsafe { cancel(api.ctx as *mut c_void, id) };
+    if status == VISE_OK {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+/// Queues the desired phone-book prompt; the VISE tick reconciles it.
+pub(crate) fn pump_phone_book_prompt(label: Option<&str>) {
+    let Ok(mut state) = PHONE_PROMPT.lock() else {
+        tracing::error!("intimacy[VISE]: phone prompt state mutex poisoned");
+        return;
+    };
+    let localized = label.map(localized_prompt_label);
+    let desired = localized.as_deref().unwrap_or("");
+    if state.desired != desired {
+        state.desired.clear();
+        state.desired.push_str(desired);
+        state.dirty = true;
+    }
+}
+
+fn pump_phone_book() {
+    let Ok(api) = bridge() else {
+        return;
+    };
+    let Ok(mut state) = PHONE_PROMPT.lock() else {
+        return;
+    };
+    if !state.dirty && state.id == 0 {
+        return;
+    }
+
+    let desired = state.desired.clone();
+    match if desired.is_empty() {
+        None
+    } else {
+        Some(desired.as_str())
+    } {
+        None => {
+            if state.id != 0 {
+                let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                if status != VISE_OK {
+                    tracing::warn!(
+                        "intimacy[VISE]: prompt_hide({}) status={status}",
+                        state.id
+                    );
+                }
+            }
+            state.dirty = false;
+            state.id = 0;
+            state.label.clear();
+            PHONE_PROMPT_TRIGGERED.store(false, Ordering::Release);
+        }
+        Some(label) => {
+            if state.id == 0 || state.label != label {
+                if state.id != 0 {
+                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    state.id = 0;
+                }
+                let Ok(text) = CString::new(label) else {
+                    tracing::error!("intimacy[VISE]: phone prompt contains invalid text");
+                    return;
+                };
+                let mut id = 0;
+                let status = unsafe {
+                    (api.prompt_show_for)(
+                        api.ctx as *mut c_void,
+                        text.as_ptr(),
+                        CONTROL_CELLPHONE_SELECT,
+                        &mut id,
+                    )
+                };
+                if status != VISE_OK || id == 0 {
+                    tracing::error!("intimacy[VISE]: prompt_show_for status={status}, id={id}");
+                    return;
+                }
+                state.id = id;
+                state.label.clear();
+                state.label.push_str(label);
+            }
+            let mut pressed = 0;
+            let status =
+                unsafe { (api.prompt_pressed)(api.ctx as *mut c_void, state.id, &mut pressed) };
+            if status == VISE_OK {
+                if pressed != 0 {
+                    PHONE_PROMPT_TRIGGERED.store(true, Ordering::Release);
+                }
+            } else {
+                tracing::warn!(
+                    "intimacy[VISE]: prompt_pressed({}) status={status}",
+                    state.id
+                );
+            }
+            state.dirty = false;
+        }
+    }
+}
+
+pub(crate) fn pump_queued_phone_book_prompt() {
+    pump_phone_book();
+}
+
+pub(crate) fn take_phone_book_triggered() -> bool {
+    PHONE_PROMPT_TRIGGERED.swap(false, Ordering::AcqRel)
+}
+
+/// Synchronizes the plugin-wide targeted-person prompt on the VISE script thread.
+pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
+    let Ok(api) = bridge() else {
+        tracing::error!("intimacy[VISE]: targeted prompt bridge unavailable");
+        TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
+        return;
+    };
+    let Ok(mut state) = TARGETED_PROMPT.lock() else {
+        tracing::error!("intimacy[VISE]: targeted prompt state mutex poisoned");
+        return;
+    };
+    let localized = label.map(localized_prompt_label);
+    match localized.as_deref() {
+        None => {
+            if state.id != 0 {
+                let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                if status != VISE_OK {
+                    tracing::warn!("intimacy[VISE]: targeted prompt_hide({}) status={status}", state.id);
+                }
+            }
+            state.id = 0;
+            state.label.clear();
+            TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
+            TARGETED_PROMPT_ACTIVE.store(false, Ordering::Release);
+        }
+        Some(label) => {
+            if state.id == 0 || state.label != label {
+                if state.id != 0 {
+                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    state.id = 0;
+                }
+                let Ok(text) = CString::new(label) else {
+                    tracing::error!("intimacy[VISE]: targeted prompt contains invalid text");
+                    return;
+                };
+                let mut id = 0;
+                let status = unsafe {
+                    (api.prompt_show_for)(
+                        api.ctx as *mut c_void,
+                        text.as_ptr(),
+                        CONTROL_TARGETED_PERSON,
+                        &mut id,
+                    )
+                };
+                if status != VISE_OK || id == 0 {
+                    tracing::error!("intimacy[VISE]: targeted prompt_show_for status={status}, id={id}");
+                    return;
+                }
+                state.id = id;
+                state.label.clear();
+                state.label.push_str(label);
+                TARGETED_PROMPT_ACTIVE.store(true, Ordering::Release);
+            }
+            let mut pressed = 0;
+            let status =
+                unsafe { (api.prompt_pressed)(api.ctx as *mut c_void, state.id, &mut pressed) };
+            if status == VISE_OK {
+                if pressed != 0 {
+                    TARGETED_PROMPT_TRIGGERED.store(true, Ordering::Release);
+                }
+            } else {
+                tracing::warn!(
+                    "intimacy[VISE]: targeted prompt_pressed({}) status={status}",
+                    state.id
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn take_targeted_prompt_triggered() -> bool {
+    TARGETED_PROMPT_TRIGGERED.swap(false, Ordering::AcqRel)
+}
+
+pub(crate) fn clear_targeted_prompt_triggered() {
+    TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
+}
+
+pub(crate) fn targeted_prompt_active() -> bool {
+    TARGETED_PROMPT_ACTIVE.load(Ordering::Acquire)
+}
+
+pub(crate) fn set_managed_prompt(prompt: ManagedPrompt, label: Option<&str>) -> Result<(), i32> {
+    let Ok(mut prompts) = MANAGED_PROMPTS.lock() else {
+        tracing::error!("intimacy[VISE]: managed prompt state mutex poisoned");
+        return Err(-2);
+    };
+    let state = &mut prompts[prompt as usize];
+    let localized = label.map(localized_prompt_label);
+    let label = localized.as_deref().unwrap_or("");
+    if state.desired == label {
+        return Ok(());
+    }
+    MANAGED_PROMPT_TRIGGERED.fetch_and(!prompt.bit(), Ordering::AcqRel);
+    state.desired.clear();
+    state.desired.push_str(label);
+    MANAGED_PROMPT_DIRTY.fetch_or(prompt.bit(), Ordering::Release);
+    if label.is_empty() {
+        MANAGED_PROMPT_ACTIVE.fetch_and(!prompt.bit(), Ordering::AcqRel);
+    } else {
+        MANAGED_PROMPT_ACTIVE.fetch_or(prompt.bit(), Ordering::Release);
+    }
+    Ok(())
+}
+
+pub(crate) fn pump_managed_prompts() {
+    let Ok(api) = bridge() else {
+        return;
+    };
+    let Ok(mut prompts) = MANAGED_PROMPTS.lock() else {
+        return;
+    };
+    let dirty = MANAGED_PROMPT_DIRTY.swap(0, Ordering::AcqRel);
+    for (index, state) in prompts.iter_mut().enumerate() {
+        let bit = 1u16 << index;
+        if dirty & bit != 0 {
+            if state.desired.is_empty() {
+                if state.id != 0 {
+                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                }
+                state.id = 0;
+                state.action = 0;
+                state.label.clear();
+                MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel);
+                continue;
+            }
+            if state.id == 0 || state.action != ManagedPrompt::from_index(index).action()
+                || state.label != state.desired
+            {
+                if state.id != 0 {
+                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                }
+                let Ok(text) = CString::new(state.desired.as_str()) else {
+                    MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
+                    continue;
+                };
+                let mut id = 0;
+                let status = unsafe {
+                    (api.prompt_show_for)(
+                        api.ctx as *mut c_void,
+                        text.as_ptr(),
+                        ManagedPrompt::from_index(index).action(),
+                        &mut id,
+                    )
+                };
+                if status != VISE_OK || id == 0 {
+                    tracing::error!(
+                        "intimacy[VISE]: managed prompt_show_for {index} status={status}, id={id}"
+                    );
+                    MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
+                    continue;
+                }
+                state.id = id;
+                state.action = ManagedPrompt::from_index(index).action();
+                state.label.clear();
+                state.label.push_str(&state.desired);
+            }
+        }
+        if state.id == 0 {
+            continue;
+        }
+        let mut pressed = 0;
+        let status =
+            unsafe { (api.prompt_pressed)(api.ctx as *mut c_void, state.id, &mut pressed) };
+        if status == VISE_OK {
+            if pressed != 0 {
+                MANAGED_PROMPT_TRIGGERED.fetch_or(1u16 << index, Ordering::Release);
+            }
+        } else {
+            tracing::warn!(
+                "intimacy[VISE]: managed prompt_pressed({}) status={status}",
+                state.id
+            );
+        }
+    }
+}
+
+pub(crate) fn take_managed_prompt(prompt: ManagedPrompt) -> bool {
+    let bit = prompt.bit();
+    (MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel) & bit) != 0
+}
+
+pub(crate) fn managed_prompt_active(prompt: ManagedPrompt) -> bool {
+    (MANAGED_PROMPT_ACTIVE.load(Ordering::Acquire) & prompt.bit()) != 0
+}
+
+pub(crate) fn reset_managed_prompt(prompt: ManagedPrompt) {
+    MANAGED_PROMPT_TRIGGERED.fetch_and(!prompt.bit(), Ordering::AcqRel);
+}
+
+pub(crate) fn request_page(
+    heading: &str,
+    body: &str,
+    buttons: [&str; 3],
+) -> Result<(), &'static str> {
+    let Ok(mut state) = PAGE_STATE.lock() else {
+        return Err("page state mutex poisoned");
+    };
+    state.pending = Some(PageRequest {
+        heading: heading.to_owned(),
+        body: body.to_owned(),
+        buttons: buttons.map(str::to_owned),
+    });
+    Ok(())
+}
+
+pub(crate) fn request_close_page() {
+    PAGE_CLOSE_PENDING.store(true, Ordering::Release);
+}
+
+pub(crate) fn page_busy() -> bool {
+    PAGE_STATE
+        .lock()
+        .is_ok_and(|state| state.handle != 0 || state.pending.is_some())
+        || PAGE_CLOSE_PENDING.load(Ordering::Acquire)
+}
+
+pub(crate) fn has_page_work() -> bool {
+    page_busy()
+}
+
+/// Opens, polls, and closes VISE pages exclusively on the script thread.
+pub(crate) fn pump_page() -> Option<u8> {
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: page bridge unavailable: {reason}");
+            return None;
+        }
+    };
+    let Ok(mut state) = PAGE_STATE.lock() else {
+        return None;
+    };
+    if PAGE_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+        if state.handle != 0 {
+            let status = unsafe { (api.page_close)(api.ctx as *mut c_void, state.handle) };
+            if status != VISE_OK {
+                tracing::warn!("intimacy[VISE]: page_close({}) status={status}", state.handle);
+            }
+        }
+        state.handle = 0;
+        state.pending = None;
+        return None;
+    }
+    if state.handle == 0 {
+        let request = state.pending.take()?;
+        let heading = CString::new(request.heading.replace('\0', "")).ok()?;
+        let body = CString::new(request.body.replace('\0', "")).ok()?;
+        let buttons: [CString; 3] = request
+            .buttons
+            .map(|text| CString::new(text.replace('\0', "")).unwrap_or_default());
+        let button_ptrs = [buttons[0].as_ptr(), buttons[1].as_ptr(), buttons[2].as_ptr()];
+        let mut handle = 0;
+        let status = unsafe {
+            (api.page_show)(
+                api.ctx as *mut c_void,
+                heading.as_ptr(),
+                body.as_ptr(),
+                button_ptrs.as_ptr(),
+                3,
+                255,
+                0,
+                &mut handle,
+            )
+        };
+        if status != VISE_OK || handle == 0 {
+            tracing::error!("intimacy[VISE]: page_show status={status}, handle={handle}");
+            return None;
+        }
+        state.handle = handle;
+    }
+    let mut slot = 0;
+    let status = unsafe { (api.page_poll)(api.ctx as *mut c_void, state.handle, &mut slot) };
+    if status != VISE_OK {
+        tracing::warn!("intimacy[VISE]: page_poll({}) status={status}", state.handle);
+        state.handle = 0;
+        state.pending = None;
+        return None;
+    }
+    if !(1..=3).contains(&slot) {
+        return None;
+    }
+    let handle = state.handle;
+    state.handle = 0;
+    let close_status = unsafe { (api.page_close)(api.ctx as *mut c_void, handle) };
+    if close_status != VISE_OK {
+        tracing::warn!("intimacy[VISE]: page_close({handle}) status={close_status}");
+    }
+    Some(slot as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_labels_use_current_locale_and_sanitize_nul() {
+        assert_eq!(
+            bbc_mods::i18n::translate_owned_for("zh-CN", "Start Street Twerk"),
+            "开始街头热舞"
+        );
+        assert_eq!(localized_prompt_label("Start Street Twerk"), bbc_mods::i18n::translate_owned("Start Street Twerk"));
+        assert!(!localized_prompt_label("Flirt\0").contains('\0'));
+    }
+
+    #[test]
+    fn game_ui_prefix_matches_exported_prefix_layout() {
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, size), 0);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, version), 4);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, available), 8);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, ctx), 16);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, status), 24);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, notice_show), 32);
+        assert_eq!(core::mem::offset_of!(GameUiPrefix, notice_cancel), 40);
+        assert_eq!(std::mem::size_of::<GameUiPrefix>(), 48);
+        assert_eq!(OFFSET_PROMPT_PRESSED, 72);
+        assert_eq!(OFFSET_PROMPT_HIDE, 80);
+        assert_eq!(OFFSET_PROMPT_SHOW_FOR, 688);
+        assert_eq!(MIN_PROMPT_API_SIZE, 704);
+        assert_eq!(OFFSET_PAGE_SHOW, 112);
+        assert_eq!(OFFSET_PAGE_CLOSE, 120);
+        assert_eq!(OFFSET_PAGE_POLL, 136);
+        assert_eq!(MIN_PAGE_API_SIZE, 144);
+    }
+}

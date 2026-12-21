@@ -60,7 +60,6 @@ use crate::rva::{
     is_local_player_entity_id, is_lucia_ped, is_ped_dead_or_dying, is_ped_live,
     is_ped_male_human, is_ped_task_active, is_script_task_active_locked, local_player_ped,
     ped_current_vehicle, ped_cz_staff_roster_hash_native, play_text_alert_sound,
-    player_interaction_target_ped_locked,
     probe_floor_stand_pos, probe_world_ray, rd, refresh_native_hud_cash_locked,
     remove_ped_from_group_locked, remove_scenario_blocking_area_native, request_anim_dict_locked,
     request_named_ptfx_asset_locked, set_entity_coords_locked, set_native_objective_text,
@@ -1246,6 +1245,9 @@ pub fn is_on_shift() -> bool {
 
 pub fn owns_targeted_private_dance_prompt() -> bool {
     TARGETED_INVITE_OWNED.load(Ordering::Acquire)
+        && crate::targeted_interaction::is_owned_by(
+            crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+        )
 }
 
 pub fn request_leave_nine1nine_stage() {
@@ -2106,8 +2108,9 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
     st.target_ped = 0;
     st.target_handle = 0;
     st.target_prompt_visible = false;
-    crate::prompt::TARGETED_PERSON_PROMPT.reset();
-    crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+    crate::targeted_interaction::release_entry(
+        crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+    );
     NINE1NINE_STAGE_ACTIVE.store(false, Ordering::Release);
     NINE1NINE_STAGE_EXIT_PENDING.store(false, Ordering::Release);
     set_owns_prompts(false);
@@ -2197,8 +2200,9 @@ pub fn on_scene_stopped(user_exit: bool) {
         st.target_handle = 0;
         st.target_prompt_visible = false;
         TARGETED_INVITE_OWNED.store(false, Ordering::Release);
-        crate::prompt::TARGETED_PERSON_PROMPT.reset();
-        crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+        crate::targeted_interaction::release_entry(
+            crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+        );
         crate::prompt::reset_escort_latches();
         set_desired_objective(
             &mut st,
@@ -2235,7 +2239,6 @@ pub fn tick_frame(
     game_paused: bool,
     scene_active: bool,
     target_lock_held: bool,
-    interaction_pressed: bool,
 ) {
     let now = crate::now_ms();
     let previously_owned_targeted_prompt =
@@ -2254,8 +2257,9 @@ pub fn tick_frame(
             st.target_ped = 0;
             st.target_handle = 0;
             st.target_prompt_visible = false;
-            crate::prompt::TARGETED_PERSON_PROMPT.reset();
-            crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+            crate::targeted_interaction::release_entry(
+                crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+            );
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
     }
@@ -2576,40 +2580,47 @@ pub fn tick_frame(
                         }
                     }
                     KitchenChoice::Nude => {
-                        // Option: Strip / Tease layer mid-dance!
-                        st.lap_strip = match st.lap_strip {
-                            LapStripStage::ShiftOutfit => LapStripStage::TopOff,
-                            LapStripStage::TopOff => LapStripStage::FullNude,
-                            LapStripStage::FullNude => LapStripStage::ShiftOutfit,
-                        };
-                        match st.lap_strip {
-                            LapStripStage::TopOff => {
-                                undress::request_strip(player, StripLevel::Top, true);
-                                undress::request_toast("VIP TEASE", "Top removed!", 2.5);
-                            }
-                            LapStripStage::FullNude => {
-                                undress::request_strip(player, StripLevel::Full, true);
-                                undress::request_toast("VIP TEASE", "Fully nude!", 2.5);
-                            }
-                            LapStripStage::ShiftOutfit => {
-                                if st.shift_outfit == ShiftOutfit::StageLingerie {
-                                    undress::request_strip(
-                                        player,
-                                        StripLevel::StageLingerie,
-                                        true,
-                                    );
-                                    st.pending_reapply_shift_outfit_at_ms = 0;
-                                } else {
-                                    undress::request_restore_ped(player);
+                        if undress::outfit_transition_busy(player) {
+                            tracing::info!(
+                                "intimacy[club]: ignored outfit transition while clothing request is pending ped={player:#x}"
+                            );
+                            st.phase = ClubPhase::LapDancing;
+                        } else {
+                            // Option: Strip / Tease layer mid-dance!
+                            st.lap_strip = match st.lap_strip {
+                                LapStripStage::ShiftOutfit => LapStripStage::TopOff,
+                                LapStripStage::TopOff => LapStripStage::FullNude,
+                                LapStripStage::FullNude => LapStripStage::ShiftOutfit,
+                            };
+                            match st.lap_strip {
+                                LapStripStage::TopOff => {
+                                    undress::request_strip(player, StripLevel::Top, true);
+                                    undress::request_toast("VIP TEASE", "Top removed!", 2.5);
                                 }
-                                undress::request_toast(
-                                    "VIP TEASE",
-                                    if st.apt_lap_mode { "Outfit restored" } else { "Stage outfit restored" },
-                                    2.5,
-                                );
+                                LapStripStage::FullNude => {
+                                    undress::request_strip(player, StripLevel::Full, true);
+                                    undress::request_toast("VIP TEASE", "Fully nude!", 2.5);
+                                }
+                                LapStripStage::ShiftOutfit => {
+                                    if st.shift_outfit == ShiftOutfit::StageLingerie {
+                                        undress::request_strip(
+                                            player,
+                                            StripLevel::StageLingerie,
+                                            true,
+                                        );
+                                        st.pending_reapply_shift_outfit_at_ms = 0;
+                                    } else {
+                                        undress::request_restore_ped(player);
+                                    }
+                                    undress::request_toast(
+                                        "VIP TEASE",
+                                        if st.apt_lap_mode { "Outfit restored" } else { "Stage outfit restored" },
+                                        2.5,
+                                    );
+                                }
                             }
+                            st.phase = ClubPhase::LapDancing;
                         }
-                        st.phase = ClubPhase::LapDancing;
                     }
                     KitchenChoice::Decline => {
                         st.phase = ClubPhase::LapDancing;
@@ -3199,12 +3210,13 @@ pub fn tick_frame(
             set_desired_prompts(&mut st, None, None, None);
         }
         ClubPhase::OnShiftFloor => {
-            let invite_trigger = crate::prompt::TARGETED_PERSON_PROMPT
-                .consume(interaction_pressed);
+            let invite_trigger = crate::targeted_interaction::consume_entry(
+                crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+            );
             if st.target_prompt_visible
                 && st.target_lock_held
                 && !crate::native_ui::is_modal_open()
-                && invite_trigger.triggered()
+                && invite_trigger
                 && is_ped_live(st.target_ped)
                 && !is_ped_dead_or_dying(st.target_ped)
                 && is_ped_male_human(st.target_ped)
@@ -3232,8 +3244,9 @@ pub fn tick_frame(
                 st.target_handle = 0;
                 st.target_prompt_visible = false;
                 TARGETED_INVITE_OWNED.store(false, Ordering::Release);
-                crate::prompt::TARGETED_PERSON_PROMPT.reset();
-                crate::prompt::TARGETED_PERSON_PROMPT.show(None);
+                crate::targeted_interaction::release_entry(
+                    crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+                );
                 crate::prompt::reset_escort_latches();
                 crate::native_ui::open_club_offer_modal(
                     venue.lap_dance_usd,
@@ -3530,25 +3543,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     if st.phase == ClubPhase::OnShiftFloor && st.target_lock_held {
         let native_pair = local_player_ped()
             .filter(|&player| is_lucia_ped(player) && is_ped_live(player))
-            .zip(unsafe { player_interaction_target_ped_locked() });
+            .zip(unsafe { crate::targeted_interaction::resolve_native_target_locked() });
         let candidate = native_pair.and_then(|(player, target)| {
             let ppos = entity_world_pos(player)?;
-            let tpos = entity_world_pos(target)?;
-            let handle = entity_handle(target)?;
+            let tpos = entity_world_pos(target.ped)?;
             let declined = st
                 .declined_patrons
                 .iter()
-                .any(|&(ped, until)| ped == target && now_ms < until);
+                .any(|&(ped, until)| ped == target.ped && now_ms < until);
             can_invite_private_dance_target(
-                is_ped_live(target),
-                is_ped_dead_or_dying(target),
-                is_ped_male_human(target),
-                ped_current_vehicle(target).is_some(),
+                is_ped_live(target.ped),
+                is_ped_dead_or_dying(target.ped),
+                is_ped_male_human(target.ped),
+                ped_current_vehicle(target.ped).is_some(),
                 ppos.dist_2d(tpos),
                 ppos.z - tpos.z,
                 declined,
             )
-            .then_some((target, handle))
+            .then_some((target.ped, target.handle))
         });
         if native_pair.is_some() {
             if let Some((ped, handle)) = candidate {
@@ -3590,11 +3602,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         target_valid,
     );
     if st.target_prompt_visible != show_targeted_invite {
-        st.target_prompt_visible = show_targeted_invite;
-        crate::prompt::TARGETED_PERSON_PROMPT
-            .show(show_targeted_invite.then_some("Offer Private Dance"));
+        st.target_prompt_visible = false;
+        if show_targeted_invite {
+            st.target_prompt_visible = crate::targeted_interaction::show_entry(
+                crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+                Some("Offer Private Dance"),
+            );
+        } else {
+            crate::targeted_interaction::release_entry(
+                crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+            );
+        }
     } else if show_targeted_invite {
-        crate::prompt::TARGETED_PERSON_PROMPT.show(Some("Offer Private Dance"));
+        st.target_prompt_visible = crate::targeted_interaction::show_entry(
+            crate::targeted_interaction::TargetedOwner::ClubPrivateDance,
+            Some("Offer Private Dance"),
+        );
     }
 
     // 0a) Guaranteed fail-safe screen fade-in so a booth transition can NEVER leave the screen black.

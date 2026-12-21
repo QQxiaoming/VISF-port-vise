@@ -221,10 +221,11 @@ pub const ENTRY_ENTITY_SET_POSITION: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58,
 ];
 
-/// Every-frame main-thread streaming-safe tick (`0x140C4CE10`, verified against 1.0.2.1 &
+/// Every-frame title callback (`0x140C4CE10`, verified against 1.0.2.1 &
 /// `swap/wears.rs` `EVERY_FRAME_TARGET`). Called every single frame from `0x1421F1FE4` (where
 /// `swap/wears.rs` redirects the call site and calls `0x140C4CE10` directly — zero conflict!).
-/// Safe window for `RVA_LOAD_LOOK` (`0x145BAFA20`) with zero `[0x14764B400 + 0x0C]` worker race.
+/// Live watchdog stacks proved it is unsafe to call `RVA_LOAD_LOOK` here because the callback may
+/// run on a worker participating in a title-main streaming barrier.
 /// 11-byte entry (`sub rsp, 0x28; mov rax, [rip + 0x08D5DF15]`), RIP-relative disp32 at offset 7.
 pub const RVA_EVERY_FRAME_STREAM: usize = 0x00C4_CE10;
 pub const ENTRY_EVERY_FRAME_STREAM: &[u8] = &[
@@ -608,6 +609,8 @@ pub const RVA_GET_PLAYER_INTERACTION_TARGET_ENTITY: usize = 0x020F_4C30;
 pub const ENTRY_GET_PLAYER_INTERACTION_TARGET_ENTITY: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
 ];
+const RVA_LOAD_LOOK_REQUEST_DTOR: usize = 0x05DA_07D0;
+const ENTRY_LOAD_LOOK_REQUEST_DTOR: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
 
 /// `FREEZE_ENTITY_POSITION` inner (`0x143C32630`, called under `RVA_NATIVES_LOCK`).
 pub const RVA_FREEZE_ENTITY: usize = 0x03C3_2630;
@@ -736,9 +739,7 @@ pub const ENTRY_STOP_ANIM_TASK: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60,
 ];
 
-/// the Xbox title native Type 1 Feed Toast (`0x14225C6F0`, guard `0x1474F6B00`, feed ptr `0x1478AEF28`).
-pub const RVA_FEED_POST_TYPE1: usize = 0x0225_C6F0;
-pub const ENTRY_FEED_POST_TYPE1: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+/// Feed manager guard and pointer shared by the remaining native Modal Dialog path.
 pub const RVA_FEED_GUARD: usize = 0x074F_6B00;
 pub const RVA_FEED_OBJ_PTR: usize = 0x078A_EF28;
 
@@ -1870,6 +1871,11 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("DefaultLook", RVA_DEFAULT_LOOK, ENTRY_DEFAULT_LOOK),
         ("LoadLook", RVA_LOAD_LOOK, ENTRY_LOAD_LOOK),
         (
+            "LoadLookRequestDtor",
+            RVA_LOAD_LOOK_REQUEST_DTOR,
+            ENTRY_LOAD_LOOK_REQUEST_DTOR,
+        ),
+        (
             "fwuiDynamicList::GetStaticParStructure",
             RVA_DYNAMIC_LIST_GET_PAR_STRUCT,
             ENTRY_DYNAMIC_LIST_GET_PAR_STRUCT,
@@ -1980,7 +1986,6 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             ENTRY_CLEAR_PED_TASKS_IMM_REAL,
         ),
         ("StopAnimTask", RVA_STOP_ANIM_TASK, ENTRY_STOP_ANIM_TASK),
-        ("FeedPostType1", RVA_FEED_POST_TYPE1, ENTRY_FEED_POST_TYPE1),
         ("ModalItemCtor", RVA_MODAL_ITEM_CTOR, ENTRY_MODAL_ITEM_CTOR),
         ("FeedPostModal", RVA_FEED_POST_MODAL, ENTRY_FEED_POST_MODAL),
         ("FeedDismiss", RVA_FEED_DISMISS, ENTRY_FEED_DISMISS),
@@ -2598,6 +2603,11 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             ENTRY_CTRL_HASH_TO_INPUT,
         ),
         (
+            "PAD::IS_CONTROL_PRESSED",
+            RVA_NATIVE_IS_CONTROL_PRESSED,
+            ENTRY_NATIVE_IS_CONTROL_PRESSED,
+        ),
+        (
             "PTFX::ReqNamedAsset",
             RVA_REQ_NAMED_PTFX,
             ENTRY_REQ_NAMED_PTFX,
@@ -2861,15 +2871,39 @@ pub fn item_def_exists(item: u32) -> bool {
     }
 }
 
-/// Requests streaming of the exact nude body/genital/nipple packs required by `target_ped`'s model
-/// onto `target_ped`'s `model_idx` (and source pack models) via `RVA_LOAD_LOOK` on the main-thread
-/// streaming-safe window (`0x140C4CE10`).
+/// Submits one low-level look request and immediately balances the native request handle.
+///
+/// This is intentionally not used by gameplay preload paths: live testing proved that
+/// `RVA_LOAD_LOOK` can participate in a frame/worker barrier even with flag `1`. Keep this helper
+/// here only for audited callers that already proved their execution context cannot deadlock.
+#[cfg(test)]
+unsafe fn submit_load_look_request(
+    b: usize,
+    model_idx: u32,
+    look: &mut [u8; 16],
+    flags: u8,
+) {
+    let mut request = [0u8; 0x18];
+    let load_look: unsafe extern "win64" fn(*mut u8, u32, *mut u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_LOAD_LOOK) };
+    let release_request: unsafe extern "win64" fn(*mut u8) =
+        unsafe { std::mem::transmute(b + RVA_LOAD_LOOK_REQUEST_DTOR) };
+    unsafe {
+        load_look(request.as_mut_ptr(), model_idx, look.as_mut_ptr(), flags);
+        release_request(request.as_mut_ptr());
+    }
+}
+
+/// Legacy direct preload helper for the exact nude body/genital/nipple packs required by
+/// `target_ped`'s model. It must never be called from a game-frame callback.
 ///
 /// Pack selection is intentionally targeted per character so Mandy (`is_mandy == true`) never loads
 /// `packs.rpf@123e010` (whose `0x7f6cd8ad` `Base` variant overrides `@3a60010`'s `h3` normal map
 /// `0x5091e86de6196bc3` with an unstreamed hash `0x40e7319fd21fc0a5`), while `@123e010` escorts
 /// stream `@123e010` cleanly so their `v2`/`v4` genital variants (`0x9D90_363B` / `0xC152_FDC0`)
 /// and exact skin-tone diffuses are resident.
+#[deprecated(note = "unsafe from game callbacks; requires a proven isolated streaming context")]
+#[cfg(test)]
 pub fn preload_mandy_nude_files(
     target_ped: usize,
     is_mandy: bool,
@@ -2903,9 +2937,6 @@ pub fn preload_mandy_nude_files(
     unsafe {
         let default_look: extern "win64" fn(*mut u8, u32, u32) =
             std::mem::transmute(b + RVA_DEFAULT_LOOK);
-        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
-            std::mem::transmute(b + RVA_LOAD_LOOK);
-
         let stream_pack = |label: &str, key: u64, max_looks: usize, also_onto_src: bool| {
             let Some((pack_num, pack_rec)) = lookup_model(key) else {
                 return;
@@ -2924,12 +2955,9 @@ pub fn preload_mandy_nude_files(
                 if count == 0 {
                     first = id;
                 }
-                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-                let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                submit_load_look_request(b, target_num, &mut l, 1);
                 if also_onto_src && pack_num != target_num {
-                    let out_p: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                    load_look(out_p.as_mut_ptr(), pack_num, kept.as_ptr(), 1);
+                    submit_load_look_request(b, pack_num, &mut l, 1);
                 }
                 count += 1;
             }
@@ -2944,12 +2972,9 @@ pub fn preload_mandy_nude_files(
             for idx in 0..4u32 {
                 let mut look = [0u8; 16];
                 default_look(look.as_mut_ptr(), lucia_num, idx);
-                let kept: &'static mut [u8; 16] = Box::leak(Box::new(look));
-                let out_l: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                load_look(out_l.as_mut_ptr(), lucia_num, kept.as_ptr(), 1);
+                submit_load_look_request(b, lucia_num, &mut look, 1);
                 if target_num != lucia_num {
-                    let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                    load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
+                    submit_load_look_request(b, target_num, &mut look, 1);
                 }
             }
             tracing::info!(
@@ -3016,12 +3041,14 @@ pub fn preload_mandy_nude_files(
 /// Streams the skin-tone-matched named `mr1` male nude pack (`cs_naked_john` / `cs_boobie_ike` /
 /// `cs_omar_dawoud` / `cs_bert`, all inheriting shared `0xDC0F_0754` `bodygenitalsgen_mr1_000`
 /// mesh + `MH_C_Penis*` bones + exact skin-tone diffuse textures) onto `target_ped` from the
-/// streaming-safe `RVA_EVERY_FRAME_STREAM` tick (`0x140C4CE10`).
+/// frame callback. It must not be called from that callback.
 ///
-/// Uses `flags = 0x22` (matching `CPedFactory::CreatePedDirect`) on the first 8 looks (covering
-/// `cs_boobie_ike`'s look #3 holding `0x557E_EA34`, plus John/Omar/Bert nude looks) so the Xbox title
-/// keeps the skin-tone diffuse resident in VRAM instead of evicting it to flat white mid-scene,
-/// and intentionally does NOT stream Jason's Caucasian looks onto non-Jason male NPCs.
+/// Uses the ordinary asynchronous streaming flag (`1`) for every look. The persistent `0x22`
+/// request used by `CPedFactory::CreatePedDirect` can synchronously wait for streaming-worker
+/// completion and deadlocks when this callback is already participating in a game-frame barrier.
+/// Jason's Caucasian looks are intentionally never streamed onto non-Jason male NPCs.
+#[deprecated(note = "unsafe from game callbacks; requires a proven isolated streaming context")]
+#[cfg(test)]
 pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
     let b = base();
     if b == 0 {
@@ -3036,9 +3063,6 @@ pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
     unsafe {
         let default_look: extern "win64" fn(*mut u8, u32, u32) =
             std::mem::transmute(b + RVA_DEFAULT_LOOK);
-        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
-            std::mem::transmute(b + RVA_LOAD_LOOK);
-
         let stream_pack = |label: &str, key: u64, max_looks: usize, also_onto_src: bool| {
             let Some((pack_num, pack_rec)) = lookup_model(key) else {
                 return;
@@ -3057,18 +3081,14 @@ pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
                 if count == 0 {
                     first = id;
                 }
-                let flags: u8 = if count < 8 { 0x22 } else { 1 };
-                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-                let out_t: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), flags);
+                submit_load_look_request(b, target_num, &mut l, 1);
                 if also_onto_src && pack_num != target_num {
-                    let out_p: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-                    load_look(out_p.as_mut_ptr(), pack_num, kept.as_ptr(), flags);
+                    submit_load_look_request(b, pack_num, &mut l, 1);
                 }
                 count += 1;
             }
             tracing::info!(
-                "intimacy: requested {label} ({count} looks, pin<=8) stream onto pack={pack_num} & target={target_num}"
+                "intimacy: requested {label} ({count} looks, async) stream onto pack={pack_num} & target={target_num}"
             );
         };
 
@@ -4410,58 +4430,6 @@ pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
     deact(dir, cam_id);
 }
 
-/// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
-/// Safe no-op if the game's feed system is not initialized yet.
-/// Returns the feed handle (> 0), or 0 when nothing was posted.
-pub unsafe fn post_feed_toast_locked(
-    title: &std::ffi::CStr,
-    body: &std::ffi::CStr,
-    duration_secs: f32,
-) -> u32 {
-    let b = base();
-    if b == 0 {
-        return 0;
-    }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
-        return 0;
-    };
-    // MSVC thread-safe static guard: 0 = uninit, -1 = initializing, any other value = built.
-    if ((guard.wrapping_add(1)) & !1) == 0 {
-        return 0;
-    }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
-        return 0;
-    };
-    if !is_valid_ptr(feed_obj) {
-        return 0;
-    }
-
-    #[repr(C, align(16))]
-    struct FeedMsgType1 {
-        raw: [u8; 0x70],
-    }
-    let mut msg = FeedMsgType1 { raw: [0u8; 0x70] };
-    unsafe {
-        // +0x34 hash = 0 (already zeroed), +0x48 type = 1, +0x4C duration, +0x60 title, +0x68 body
-        let p = msg.raw.as_mut_ptr();
-        std::ptr::write_unaligned(p.add(0x48) as *mut u32, 1u32);
-        std::ptr::write_unaligned(p.add(0x4C) as *mut f32, duration_secs.clamp(1.5, 15.0));
-        std::ptr::write_unaligned(p.add(0x60) as *mut *const i8, title.as_ptr());
-        std::ptr::write_unaligned(p.add(0x68) as *mut *const i8, body.as_ptr());
-
-        // Tail-calls the same `PostItem` (`0x141CA1CD0`) as the modal path, which returns the item's handle.
-        let post: unsafe extern "system" fn(usize, *const FeedMsgType1) -> u32 =
-            std::mem::transmute(b + RVA_FEED_POST_TYPE1);
-        post(feed_obj, &msg)
-    }
-}
-
-/// Cancels one Type 1 feed toast by handle, whether it is on screen or still waiting its turn.
-/// No-op when it already expired: the game looks the handle up before touching anything.
-pub unsafe fn dismiss_feed_toast_locked(handle: u32) {
-    unsafe { dismiss_feed_item_locked(1, handle) }
-}
-
 /// Posts a 100% native in-game Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) using
 /// `ModalItemCtor` (`0x14237F610`) and `PostModalDialog` (`0x14225CCB0`).
 /// Returns the live feed handle (> 0) on success, or 0 if the feed manager is not initialized yet.
@@ -4915,8 +4883,10 @@ pub fn has_look_loaded(model_idx: u32, look12: &[u8; 12]) -> bool {
 
 /// Requests streaming of a single 12-byte look descriptor onto `model_idx` via `RVA_LOAD_LOOK` (`0x145BAFA20`).
 /// MUST be called from the streaming-safe main-thread tick (`hook_every_frame_stream` `0x140C4CE10`).
-/// Passes `flags = 0x22` (matching `CPedFactory::CreatePedDirect` @ `0x143B6A7BB`) and returns the
-/// resolved 12-byte look descriptor written back into `kept` by `RVA_LOAD_LOOK` plus `has_look_loaded`.
+/// Uses the ordinary asynchronous flag (`1`). `0x22` is the ped-factory persistent request mode and
+/// can wait for the streaming worker from the game-frame callback, deadlocking the title-main thread.
+#[deprecated(note = "RVA_LOAD_LOOK can deadlock game-frame callbacks; use residency polling")]
+#[cfg(test)]
 pub fn request_load_look_on_stream_thread(model_idx: u32, look12: [u8; 12]) -> ([u8; 12], bool) {
     let b = base();
     if b == 0 || (model_idx & NO_MODEL) == NO_MODEL {
@@ -4925,19 +4895,14 @@ pub fn request_load_look_on_stream_thread(model_idx: u32, look12: [u8; 12]) -> (
     let orig_id = u32::from_le_bytes([look12[0], look12[1], look12[2], look12[3]]);
     let mut look16 = [0u8; 16];
     look16[..12].copy_from_slice(&look12);
-    let kept: &'static mut [u8; 16] = Box::leak(Box::new(look16));
-    let out: &'static mut [u8; 0x40] = Box::leak(Box::new([0u8; 0x40]));
-    let load_look: unsafe extern "win64" fn(*mut u8, u32, *mut u8, u8) =
-        unsafe { std::mem::transmute(b + RVA_LOAD_LOOK) };
-    unsafe { load_look(out.as_mut_ptr(), model_idx, kept.as_mut_ptr(), 0x22) };
+    unsafe { submit_load_look_request(b, model_idx, &mut look16, 1) };
     let mut resolved = [0u8; 12];
-    resolved.copy_from_slice(&kept[..12]);
+    resolved.copy_from_slice(&look16[..12]);
     let res_id = u32::from_le_bytes([resolved[0], resolved[1], resolved[2], resolved[3]]);
     let final_look = if res_id != 0 { resolved } else { look12 };
-    let out_handle = u16::from_le_bytes([out[0], out[1]]) & 0x3FFF;
     let loaded = has_look_loaded(model_idx, &final_look);
     tracing::info!(
-        "intimacy[look]: streamed look orig={orig_id:#010x} -> resolved={res_id:#010x} onto model_idx={model_idx} (handle={out_handle:#x}, loaded={loaded})"
+        "intimacy[look]: streamed look orig={orig_id:#010x} -> resolved={res_id:#010x} onto model_idx={model_idx} (loaded={loaded})"
     );
     (final_look, loaded)
 }
@@ -5008,6 +4973,15 @@ pub unsafe fn spawn_world_ped_stock_locked(
     {
         return None;
     }
+    if let Some(look12) = look12
+        && !has_look_loaded(model_idx, &look12)
+    {
+        tracing::warn!(
+            "intimacy[spawn]: refusing unloaded look {:#010x} for model_idx={model_idx}",
+            u32::from_le_bytes([look12[0], look12[1], look12[2], look12[3]])
+        );
+        return None;
+    }
     #[repr(C, align(16))]
     struct PedCreateParamsBuf([u8; 0x180]);
     let mut params = PedCreateParamsBuf([0u8; 0x180]);
@@ -5027,9 +5001,13 @@ pub unsafe fn spawn_world_ped_stock_locked(
         // with `byte [params+8] = 0x22` verified at `0x143B6A757` to apply `[params+0x54..0x60]` (or default look if 0).
         std::ptr::write_unaligned(p as *mut u16, 1u16);
         std::ptr::write_unaligned(p.add(0x04) as *mut u32, 7u32);
-        *p.add(0x08) = 0x22;
-        if let Some(l) = look12 {
-            std::ptr::copy_nonoverlapping(l.as_ptr(), p.add(0x54), 12);
+        if let Some(look12) = look12 {
+            *p.add(0x08) = 0x22;
+            std::ptr::copy_nonoverlapping(look12.as_ptr(), p.add(0x54), 12);
+        } else {
+            // Native ped factories use mode 0x06 for the stock model look. This avoids
+            // CreatePedDirect's explicit-look 0x22 fallback and therefore never calls LoadLook.
+            *p.add(0x08) = 0x06;
         }
         *p.add(0x60) = 0;
         std::ptr::write_unaligned(p.add(0x61) as *mut u32, 0x0101_0101u32);
@@ -6008,6 +5986,10 @@ const RVA_CTRL_MUTEX_UNLOCK: usize = 0x04D9_DAB0;
 const RVA_CTRL_GET_ENTRY: usize = 0x0501_BDD0;
 const ENTRY_CTRL_GET_ENTRY: &[u8] = &[0x66, 0x45, 0x85, 0xC0, 0x48, 0x89, 0xC8, 0x0F, 0x95, 0xC1];
 
+const RVA_NATIVE_IS_CONTROL_PRESSED: usize = 0x00B1_AFB0;
+const ENTRY_NATIVE_IS_CONTROL_PRESSED: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
+
 const RVA_CTRL_DISABLE_INNER: usize = 0x0198_C900;
 const ENTRY_CTRL_DISABLE_INNER: &[u8] =
     &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE];
@@ -6041,9 +6023,21 @@ pub enum ControlLockMode {
         pad_mask: u32,
         kb_mods: crate::keybinds::KbModSet,
     },
+    /// VISE target prompt owns the context control for this frame; prevent the same action from
+    /// also reaching the title's vehicle/pickup/context gameplay paths.
+    TargetedPerson,
 }
 
 static LOGGED_SCENE_LOCK: AtomicBool = AtomicBool::new(false);
+static NATIVE_AIM_INPUT_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+pub fn begin_control_frame() {
+    NATIVE_AIM_INPUT_SUPPRESSED.store(false, Ordering::Release);
+}
+
+pub fn native_aim_input_suppressed() -> bool {
+    NATIVE_AIM_INPUT_SUPPRESSED.load(Ordering::Acquire)
+}
 
 /// Disables the Xbox title gameplay controls on `g_Control` (`0x14AB778D0`) right at the end of
 /// `CControl::Update` (`0x142232FF0`) — BEFORE Weapon Wheel, Cellphone, HUD, Camera, Movement,
@@ -6062,6 +6056,7 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         unsafe { std::mem::transmute(b + RVA_CTRL_HASH_TO_INPUT) };
 
     if mode == ControlLockMode::FullScene {
+        NATIVE_AIM_INPUT_SUPPRESSED.store(true, Ordering::Release);
         let num_inputs = unsafe { rd::<u32>(map + 0x44) }.unwrap_or(0);
         let disable_all: unsafe extern "win64" fn(usize, *const u32) =
             unsafe { std::mem::transmute(b + RVA_CTRL_DISABLE_ALL) };
@@ -6092,8 +6087,30 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         return;
     }
 
-    let ControlLockMode::CribModifiers { pad_mask, kb_mods } = mode else {
-        return;
+    let (pad_mask, kb_mods) = match mode {
+        ControlLockMode::CribModifiers { pad_mask, kb_mods } => (pad_mask, kb_mods),
+        ControlLockMode::TargetedPerson => {
+            // INPUT_CONTEXT_Y is the action that powers the VISE prompt itself. Keep it readable
+            // and suppress only the downstream gameplay actions that may share the same gesture.
+            let targets = ["INPUT_ENTER", "INPUT_PICKUP"];
+            let mut resolved = [(0u16, 0u8); 3];
+            let mut resolved_len = 0usize;
+            for target_name in targets {
+                let mut out = [0u8; 4];
+                unsafe { hash_to_input(map, &mut out, crate::math::joaat32(target_name)) };
+                let id = u16::from_le_bytes([out[0], out[1]]);
+                let flag = out[2];
+                if id != 0 && flag != 0 && !resolved[..resolved_len].contains(&(id, flag)) {
+                    resolved[resolved_len] = (id, flag);
+                    resolved_len += 1;
+                }
+            }
+            if resolved_len != 0 {
+                unsafe { disable_resolved_inputs_for_frame(b, map, &resolved[..resolved_len]) };
+            }
+            return;
+        }
+        ControlLockMode::FullScene => return,
     };
     if pad_mask == 0 && kb_mods.is_empty() {
         return;
@@ -6144,12 +6161,18 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
     };
     for &(btn_bit, target_name) in PAD_MOD_SUPPRESSIONS {
         if (pad_mask & btn_bit) != 0 {
+            if target_name == "INPUT_AIM" {
+                NATIVE_AIM_INPUT_SUPPRESSED.store(true, Ordering::Release);
+            }
             push_target(target_name);
         }
     }
     let kb_slice = kb_mods.as_slice();
     for &(vk, target_name) in KB_MOD_SUPPRESSIONS {
         if kb_slice.contains(&vk) {
+            if target_name == "INPUT_AIM" {
+                NATIVE_AIM_INPUT_SUPPRESSED.store(true, Ordering::Release);
+            }
             push_target(target_name);
         }
     }
@@ -6157,7 +6180,26 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         return;
     }
 
-    // Crib single-input suppression (`disable_related = 0` so combos still read cleanly).
+    unsafe { disable_resolved_inputs_for_frame(b, map, &resolved[..resolved_len]) };
+}
+
+/// Reads one named control through `PAD::IS_CONTROL_PRESSED`, the title's native held-state path.
+///
+/// When VISF disables that action for the current frame, callers must fall back to the physical
+/// modifier because the native query correctly reports the control as unavailable.
+pub unsafe fn native_control_down(control_name: &str) -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let is_control_pressed: unsafe extern "win64" fn(u32, u32) -> u8 =
+        unsafe { std::mem::transmute(b + RVA_NATIVE_IS_CONTROL_PRESSED) };
+    unsafe { is_control_pressed(0, crate::math::joaat32(control_name)) != 0 }
+}
+
+/// Disables only the resolved input entries for the current frame. `disable_related = 0` keeps
+/// combo prompts and native prompt modes reading their source controls cleanly.
+unsafe fn disable_resolved_inputs_for_frame(b: usize, map: usize, resolved: &[(u16, u8)]) {
     let Some(entries_table) = (unsafe { rd::<usize>(map + 0x48) }) else {
         return;
     };
@@ -6179,7 +6221,7 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
     let reason: u32 = CTRL_DISABLE_ALL_REASON;
     unsafe {
         lock_fn(mutex);
-        for &(id, flag) in &resolved[..resolved_len] {
+        for &(id, flag) in resolved {
             let entry = get_entry(entries_table, active_slot, id, flag);
             if is_valid_ptr(entry) {
                 disable_inner(map, entry, &reason, 0);

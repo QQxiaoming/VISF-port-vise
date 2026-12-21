@@ -1626,7 +1626,6 @@ static MATCH_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
 static PESTER_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 static MATCH_OPENED_AT_MS: AtomicU64 = AtomicU64::new(0);
 static SWIPE_RETURNED_AT_MS: AtomicU64 = AtomicU64::new(0);
-static MSG_INPUT_ARMED: AtomicBool = AtomicBool::new(false);
 static LOGGED_REDIRECTS: AtomicU32 = AtomicU32::new(0);
 static LOGGED_UNHANDLED: AtomicU32 = AtomicU32::new(0);
 
@@ -2099,6 +2098,7 @@ pub fn is_strangers_deck_open() -> bool {
 }
 
 /// Y / Delete on a stranger's card: the first press asks, the second one removes her.
+/// Native Like/Accept on a stranger's card: the first press asks, the second one removes her.
 pub fn on_remove_pressed(now_ms: u64) {
     let list = active_profiles();
     let idx = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
@@ -2137,23 +2137,15 @@ pub fn pump_prompt_script_thread_locked() {
 }
 
 /// Release-armed latch for messaging a match on `SCRN_App_Dating_Match` (KB+M & Controller).
-pub fn step_match_message_input(now_ms: u64, any_held: bool, any_pressed: bool, prompt_triggered: bool) -> bool {
+pub fn step_match_message_input(now_ms: u64, prompt_triggered: bool) -> bool {
     if !wants_match_message_prompt() {
-        MSG_INPUT_ARMED.store(false, Ordering::Release);
         return false;
     }
     let opened_at = MATCH_OPENED_AT_MS.load(Ordering::Acquire);
     if now_ms.saturating_sub(opened_at) < 260 {
         return false;
     }
-    if !MSG_INPUT_ARMED.load(Ordering::Acquire) {
-        if !any_held {
-            MSG_INPUT_ARMED.store(true, Ordering::Release);
-        }
-        return false;
-    }
-    if any_pressed || prompt_triggered {
-        MSG_INPUT_ARMED.store(false, Ordering::Release);
+    if prompt_triggered {
         return true;
     }
     false
@@ -2231,7 +2223,6 @@ fn close_pester_state() {
     let was_open = VIEW_STATE.swap(PesterView::Closed as u8, Ordering::AcqRel) != PesterView::Closed as u8;
     CARD_NOTIFY_FRAMES.store(0, Ordering::Release);
     MATCH_NOTIFY_FRAMES.store(0, Ordering::Release);
-    MSG_INPUT_ARMED.store(false, Ordering::Release);
     if was_open {
         tracing::info!("intimacy/pester: closed Pester app cleanly");
     }
@@ -2672,10 +2663,13 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 if list[cur].model_key == 0 {
                     return true; // "nobody yet" card
                 }
+                if STRANGERS_MODE.load(Ordering::Acquire) {
+                    on_remove_pressed(now);
+                    return true;
+                }
                 load_profile_into_card(cur);
                 MATCH_NOTIFY_FRAMES.store(3, Ordering::Release);
                 MATCH_OPENED_AT_MS.store(now, Ordering::Release);
-                MSG_INPUT_ARMED.store(false, Ordering::Release);
                 VIEW_STATE.store(PesterView::Matched as u8, Ordering::Release);
                 let ok = request_cellphone_transition(TRANS_TO_DATING_APP_MATCH);
                 tracing::info!(
@@ -2704,7 +2698,6 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
     // 3. Inside Pester Match Screen (`app_dating_match`)
     if view == PesterView::Matched as u8 {
         if is_exit_event_hash(hash_param) || is_exit_event_hash(event_hash) {
-            MSG_INPUT_ARMED.store(false, Ordering::Release);
             SWIPE_RETURNED_AT_MS.store(crate::now_ms(), Ordering::Release);
             let list = active_profiles();
             let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;

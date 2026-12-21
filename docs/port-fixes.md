@@ -58,7 +58,9 @@
 - [x] 进入安全屋后能够恢复跟随。
 - [x] 拒绝、走开和距离中止后，目标恢复原行为且提示清除。
 
-实现位置：`mods/intimacy/src/flirt.rs`、`bootycall.rs`、`prompt.rs`、`rva.rs`。
+实现位置：`mods/intimacy/src/interaction/flirt.rs`、`interaction/targeted_interaction.rs`、`interaction/bootycall.rs`、`ui/prompt.rs`、`runtime/rva.rs`。
+
+输入路径已分批迁到游戏原生系统：人物锁定读取 `CControlInputMap::INPUT_AIM`，Flirt/夜店邀请/街头热舞入口及 Fappages/Pester 手机操作读取原生 `CUiPrompt` 或 `UIScriptEvent`；仅 VISF 专属的场景控制及用户自定义无原生语义组合键继续使用可配置输入层。
 
 仍待技术确认：当前使用原生人物互动目标并显示独立提示；若要求把“搭讪”直接追加到原生人物交互组内部，仍需本地 native trace 确认原生菜单组 ABI、追加方式和生命周期。
 

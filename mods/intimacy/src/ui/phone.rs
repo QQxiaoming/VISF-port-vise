@@ -22,8 +22,6 @@ use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-
 use crate::math::Vec3;
 use crate::rva::{
     JASON_MODEL_KEY, LUCIA_MODEL_KEY, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_HASH64_NS,
@@ -800,7 +798,6 @@ static PENDING_CHAT_REFRESH: AtomicBool = AtomicBool::new(false);
 static BOOTYCALL_INVITE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOGGED_PHONE_EVENTS: AtomicU32 = AtomicU32::new(0);
 static LOGGED_CHAT_REDIRECTS: AtomicU32 = AtomicU32::new(0);
-static CTRL_BACK_DOWN: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static IN_REFRESH_HOOK: Cell<bool> = const { Cell::new(false) };
@@ -4007,18 +4004,6 @@ pub fn tick() {
         LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
         clear_deferred_transitions();
         PENDING_CHAT_REFRESH.store(false, Ordering::Release);
-    }
-
-    let ctrl_down =
-        unsafe { (GetAsyncKeyState(crate::keybinds::VK_CONTROL) as u16 & 0x8000) != 0 };
-    let ctrl_edge = ctrl_down && !CTRL_BACK_DOWN.swap(ctrl_down, Ordering::AcqRel);
-    if ctrl_edge && phone_active {
-        if MEDIA_MODAL_OPEN.swap(false, Ordering::AcqRel) {
-            let ok = request_cellphone_transition(TRANS_TO_TEXT_MESSENGER_CHATROOM);
-            tracing::info!("intimacy/phone: Ctrl closed photo modal -> chatroom (ok={ok})");
-        } else if MANDY_CHAT_OPEN.load(Ordering::Acquire) {
-            exit_custom_chatroom("Ctrl back");
-        }
     }
 
     // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages -> Home -> WhatUp! -> Chatroom)

@@ -65,27 +65,11 @@ const PRIMARY_Y_HASHES: &[(&str, u32)] = &[
     ("INPUT_FRONTEND_Y", 0x7C01_62C0),
 ];
 
-/// Same physical F/Y binding as `INPUT_CONTEXT_Y`, but a distinct native input identity.
-/// This lets Flirt coexist in the HUD without replacing the target's native context prompt.
-const FLIRT_Y_HASHES: &[(&str, u32)] = &[
-    ("INPUT_PICKUP", 0xE636_0A8E),
-    ("INPUT_ENTER", 0xCEFD_9220),
-    ("INPUT_FRONTEND_Y", 0x7C01_62C0),
-    ("INPUT_CONTEXT_Y", 0xD51B_784F),
-];
-
 const SECONDARY_X_HASHES: &[(&str, u32)] = &[
     ("INPUT_CONTEXT_X", 0xE3BF_959B),
     ("INPUT_JUMP", 0xD9D0_E1C0),
     ("INPUT_RELOAD", 0xE30C_D707),
     ("INPUT_FRONTEND_X", 0x6DB8_C62F),
-];
-
-/// Active inside the game's `PHONE` input context on Xbox (`A`), DualSense (`Cross`), and KB+M (`Enter`/`Click`).
-const PHONE_ACCEPT_HASHES: &[(&str, u32)] = &[
-    ("INPUT_CELLPHONE_SELECT", 0xDC26_4018),
-    ("INPUT_FRONTEND_ACCEPT", 0xC7B5_340A),
-    ("INPUT_FRONTEND_Y", 0x7C01_62C0),
 ];
 
 /// Non-exit secondary button for inside-car Backseat prompt (`B` / `Circle` on controller),
@@ -99,45 +83,33 @@ const CAR_SECONDARY_B_HASHES: &[(&str, u32)] = &[
 
 const PROMPT_ID_SPEND_TIME: u64 = 0x0000_0000_BEBE_5201;
 const PROMPT_ID_SEND_HOME: u64 = 0x0000_0000_BEBE_5202;
-const PROMPT_ID_PHONE_BOOK: u64 = 0x0000_0000_BEBE_5203;
 const PROMPT_ID_FURNITURE: u64 = 0x0000_0000_BEBE_5204;
 const PROMPT_ID_CAR_PRIMARY: u64 = 0x0000_0000_BEBE_5205;
 const PROMPT_ID_CAR_SECONDARY: u64 = 0x0000_0000_BEBE_5206;
 const PROMPT_ID_ESCORT_PRIMARY: u64 = 0x0000_0000_BEBE_5207;
 const PROMPT_ID_ESCORT_SECONDARY: u64 = 0x0000_0000_BEBE_5208;
 const PROMPT_ID_ESCORT_CANCEL: u64 = 0x0000_0000_BEBE_5209;
-const PROMPT_ID_FLIRT: u64 = 0x0000_0000_BEBE_520A;
-
-/// Reusable prompt contract for interactions selected from the player's targeted person.
-pub(crate) struct TargetedPersonPrompt {
+/// Data-only registration contract for a native prompt slot.
+/// Runtime ownership and display remain in the prompt manager; feature modules never allocate prompts.
+struct NativePromptSpec {
     slot_index: usize,
-    diagnostic_name: &'static str,
     unique_id: u64,
-    arbitration_controls: &'static [(&'static str, u32)],
-    display_controls: &'static [(&'static str, u32)],
+    controls: &'static [(&'static str, u32)],
     initial_label: &'static str,
+    sort_order: Option<i32>,
+    native_context: bool,
 }
 
-pub(crate) const TARGETED_PERSON_PROMPT: TargetedPersonPrompt = TargetedPersonPrompt {
-    slot_index: 9,
-    diagnostic_name: "Flirt",
-    unique_id: PROMPT_ID_FLIRT,
-    arbitration_controls: FLIRT_Y_HASHES,
-    display_controls: PRIMARY_Y_HASHES,
-    initial_label: "Flirt",
-};
-
-pub(crate) struct TargetedPromptTrigger {
-    pub physical: bool,
-    pub polled: bool,
-}
-
-impl TargetedPromptTrigger {
-    #[inline]
-    pub fn triggered(self) -> bool {
-        self.physical || self.polled
-    }
-}
+const NATIVE_PROMPT_SPECS: &[NativePromptSpec] = &[
+    NativePromptSpec { slot_index: 0, unique_id: PROMPT_ID_SPEND_TIME, controls: PRIMARY_Y_HASHES, initial_label: "Spend Time With Mandy", sort_order: Some(0), native_context: true },
+    NativePromptSpec { slot_index: 1, unique_id: PROMPT_ID_SEND_HOME, controls: SECONDARY_X_HASHES, initial_label: "Send Mandy Home", sort_order: Some(1), native_context: false },
+    NativePromptSpec { slot_index: 3, unique_id: PROMPT_ID_FURNITURE, controls: PRIMARY_Y_HASHES, initial_label: "Use Bed with Mandy", sort_order: None, native_context: true },
+    NativePromptSpec { slot_index: 4, unique_id: PROMPT_ID_CAR_PRIMARY, controls: SECONDARY_X_HASHES, initial_label: "Use Front Seat with Mandy", sort_order: None, native_context: false },
+    NativePromptSpec { slot_index: 5, unique_id: PROMPT_ID_CAR_SECONDARY, controls: CAR_SECONDARY_B_HASHES, initial_label: "Use Backseat with Mandy", sort_order: None, native_context: false },
+    NativePromptSpec { slot_index: 6, unique_id: PROMPT_ID_ESCORT_PRIMARY, controls: PRIMARY_Y_HASHES, initial_label: "Dance on Pole", sort_order: Some(0), native_context: true },
+    NativePromptSpec { slot_index: 7, unique_id: PROMPT_ID_ESCORT_SECONDARY, controls: SECONDARY_X_HASHES, initial_label: "Strip / Restore Outfit", sort_order: Some(1), native_context: false },
+    NativePromptSpec { slot_index: 8, unique_id: PROMPT_ID_ESCORT_CANCEL, controls: CAR_SECONDARY_B_HASHES, initial_label: "Stop Dancing", sort_order: Some(2), native_context: false },
+];
 
 const UIPROMPT_SIZE: usize = 0xD00;
 /// `CUiPrompt::m_controls` (`ControlEntry[4]` at `+0x30..+0x3F`, `count: i32` at `+0x40`),
@@ -534,241 +506,23 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
     }
 
     unsafe {
-        mgr.slots[0].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_SPEND_TIME,
-            PRIMARY_Y_HASHES,
-            "Spend Time With Mandy",
-            Some(0),
-        );
-        mgr.slots[1].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_SEND_HOME,
-            SECONDARY_X_HASHES,
-            "Send Mandy Home",
-            Some(1),
-        );
-        mgr.slots[2].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_PHONE_BOOK,
-            PHONE_ACCEPT_HASHES,
-            "Text to Book",
-            None,
-        );
-        mgr.slots[3].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_FURNITURE,
-            PRIMARY_Y_HASHES,
-            "Use Bed with Mandy",
-            None,
-        );
-        mgr.slots[4].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_CAR_PRIMARY,
-            SECONDARY_X_HASHES,
-            "Use Front Seat with Mandy",
-            None,
-        );
-        mgr.slots[5].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_CAR_SECONDARY,
-            CAR_SECONDARY_B_HASHES,
-            "Use Backseat with Mandy",
-            None,
-        );
-        mgr.slots[6].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_ESCORT_PRIMARY,
-            PRIMARY_Y_HASHES,
-            "Dance on Pole",
-            Some(0),
-        );
-        mgr.slots[7].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_ESCORT_SECONDARY,
-            SECONDARY_X_HASHES,
-            "Strip / Restore Outfit",
-            Some(1),
-        );
-        mgr.slots[8].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_ESCORT_CANCEL,
-            CAR_SECONDARY_B_HASHES,
-            "Stop Dancing",
-            Some(2),
-        );
-        mgr.slots[0].native_context = true;
-        mgr.slots[3].native_context = true;
-        mgr.slots[6].native_context = true;
-        TARGETED_PERSON_PROMPT.register(base, sys, mgr);
+        for spec in NATIVE_PROMPT_SPECS {
+            let slot = &mut mgr.slots[spec.slot_index];
+            slot.ptr = create_and_register_slot(
+                base,
+                sys,
+                spec.unique_id,
+                spec.controls,
+                spec.initial_label,
+                spec.sort_order,
+            );
+            slot.native_context = spec.native_context;
+        }
     }
 
     let ok = mgr.slots[0].ptr != 0;
     READY.store(ok, Ordering::Release);
     ok
-}
-
-unsafe fn sync_target_prompt_keycap_controls(
-    base: usize,
-    slot: &mut PromptSlot,
-    display_controls: &[(&'static str, u32)],
-    diagnostic_name: &str,
-) {
-    if slot.ptr == 0 {
-        return;
-    }
-    let Some((name, input_id, input_flag)) =
-        (unsafe { resolve_control_input(base, display_controls) })
-    else {
-        return;
-    };
-    unsafe {
-        let entry = (slot.ptr + UIPROMPT_CONTROLS_OFF) as *mut u8;
-        std::ptr::write_bytes(entry, 0, 16);
-        std::ptr::write_unaligned(entry as *mut u16, input_id);
-        *entry.add(2) = input_flag;
-        *entry.add(3) = 0;
-        std::ptr::write_volatile(
-            (slot.ptr + UIPROMPT_CONTROL_COUNT_OFF) as *mut i32,
-            1,
-        );
-        std::ptr::write_volatile(
-            (slot.ptr + UIPROMPT_SORT_ORDER_CACHE_OFF) as *mut i32,
-            SORT_ORDER_UNSET,
-        );
-        let rt_flags = (slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF) as *mut u8;
-        let prev_rt = std::ptr::read_volatile(rt_flags);
-        std::ptr::write_volatile(
-            rt_flags,
-            prev_rt | UIPROMPT_RUNTIME_FLAG_DIRTY_BUCKETS,
-        );
-        let dirty = (slot.ptr + UIPROMPT_DIRTY_OFF) as *mut u8;
-        *dirty |= 2;
-    }
-    slot.ctrl_count = 1;
-    tracing::info!(
-        "intimacy::prompt: {diagnostic_name} HUD keycap -> {name} (id={input_id:#x}, flag={input_flag:#x})"
-    );
-}
-
-impl TargetedPersonPrompt {
-    unsafe fn register(&self, base: usize, sys: usize, mgr: &mut PromptManager) {
-        let slot = &mut mgr.slots[self.slot_index];
-        slot.ptr = unsafe {
-            create_and_register_slot(
-                base,
-                sys,
-                self.unique_id,
-                self.arbitration_controls,
-                self.initial_label,
-                None,
-            )
-        };
-        slot.native_context = false;
-        unsafe {
-            sync_target_prompt_keycap_controls(
-                base,
-                slot,
-                self.display_controls,
-                self.diagnostic_name,
-            );
-        }
-    }
-
-    pub fn show(&self, label: Option<&str>) {
-        let base = BASE.load(Ordering::Acquire);
-        if base == 0 {
-            return;
-        }
-        let Ok(mut mgr) = PROMPTS.try_lock() else {
-            return;
-        };
-        if label.is_none() {
-            if !mgr.init_attempted {
-                return;
-            }
-            apply_slot(base, &mut mgr.slots[self.slot_index], None);
-            return;
-        }
-        if !ensure_initialized(&mut mgr, base) {
-            return;
-        }
-        apply_slot(base, &mut mgr.slots[self.slot_index], label);
-    }
-
-    pub fn consume(&self, physical_edge: bool) -> TargetedPromptTrigger {
-        let physical = physical_edge && self.physical_entry_allowed();
-        let polled = self.poll_triggered();
-        TargetedPromptTrigger { physical, polled }
-    }
-
-    pub fn reset(&self) {
-        if !READY.load(Ordering::Acquire) {
-            return;
-        }
-        if let Ok(mut mgr) = PROMPTS.try_lock() {
-            let slot = &mut mgr.slots[self.slot_index];
-            slot.prev_pressed = false;
-            slot.armed_release = false;
-        }
-    }
-
-    pub fn diagnostic(&self) -> Option<TargetedInputDiagnostic> {
-        diagnostic_targeted_input(self)
-    }
-
-    fn physical_entry_allowed(&self) -> bool {
-        if !READY.load(Ordering::Acquire) {
-            return false;
-        }
-        let Ok(mgr) = PROMPTS.try_lock() else {
-            return false;
-        };
-        let slot = &mgr.slots[self.slot_index];
-        let rejection = is_valid_ptr(slot.ptr)
-            .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
-            .flatten();
-        let accepted_by_bucket =
-            slot.visible && !slot.last_text.is_empty() && rejection == Some(0);
-        tracing::info!(
-            "intimacy[{}-input]: physical gate ready=true visible={} label={} native_context={} rejection={:?} allowed={}",
-            self.diagnostic_name.to_ascii_lowercase(),
-            slot.visible,
-            !slot.last_text.is_empty(),
-            NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
-            rejection,
-            accepted_by_bucket,
-        );
-        accepted_by_bucket
-    }
-
-    fn poll_triggered(&self) -> bool {
-        if !READY.load(Ordering::Acquire) {
-            return false;
-        }
-        let Ok(mut mgr) = PROMPTS.try_lock() else {
-            return false;
-        };
-        let slot = &mut mgr.slots[self.slot_index];
-        if !targeted_prompt_trigger_allowed(
-            NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
-            entry_slot_accepted(slot, !slot.last_text.is_empty()),
-        ) {
-            slot.prev_pressed = false;
-            slot.armed_release = false;
-            return false;
-        }
-        poll_slot_triggered(slot, self.diagnostic_name, false)
-    }
 }
 
 fn scene_safe_slot_text<'a>(
@@ -851,8 +605,12 @@ pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_nat
         set_native_context_prompt_occupied(false);
         return;
     };
+    if !(1..=64).contains(&count) {
+        set_native_context_prompt_occupied(false);
+        return;
+    }
     let enabled = unsafe { rd::<u8>(sys + 0xF20) }.unwrap_or(0) != 0;
-    if count == 0 || !enabled {
+    if !enabled {
         set_native_context_prompt_occupied(false);
         return;
     }
@@ -910,68 +668,6 @@ pub struct ArbitrationDiagnostic {
     runtime_flags: Option<u8>,
 }
 
-pub struct TargetedInputDiagnostic {
-    ready: bool,
-    visible: bool,
-    text: String,
-    rejection: Option<u32>,
-    mode: Option<usize>,
-    bits: Option<u8>,
-    progress: Option<f32>,
-    prev_pressed: bool,
-    armed_release: bool,
-    native_context_occupied: bool,
-    accepted: bool,
-}
-
-impl std::fmt::Debug for TargetedInputDiagnostic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TargetedInputDiagnostic")
-            .field("ready", &self.ready)
-            .field("visible", &self.visible)
-            .field("text", &self.text)
-            .field("rejection", &self.rejection)
-            .field("mode", &self.mode)
-            .field("bits", &self.bits)
-            .field("progress", &self.progress)
-            .field("prev_pressed", &self.prev_pressed)
-            .field("armed_release", &self.armed_release)
-            .field("native_context_occupied", &self.native_context_occupied)
-            .field("accepted", &self.accepted)
-            .finish()
-    }
-}
-
-fn diagnostic_targeted_input(prompt: &TargetedPersonPrompt) -> Option<TargetedInputDiagnostic> {
-    let mgr = PROMPTS.try_lock().ok()?;
-    let slot = &mgr.slots[prompt.slot_index];
-    let mode = is_valid_ptr(slot.ptr)
-        .then(|| unsafe { rd::<usize>(slot.ptr + UIPROMPT_MODE_OFF) })
-        .flatten()
-        .filter(|&mode| is_valid_ptr(mode));
-    let rejection = is_valid_ptr(slot.ptr)
-        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
-        .flatten();
-    let bits = mode
-        .and_then(|mode| unsafe { rd::<u8>(mode + STD_MODE_PRESSED_BITS_OFF) });
-    let progress =
-        mode.and_then(|mode| unsafe { rd::<f32>(mode + STD_MODE_PROGRESS_OFF) });
-    let accepted = entry_slot_accepted(slot, !slot.last_text.is_empty());
-    Some(TargetedInputDiagnostic {
-        ready: READY.load(Ordering::Acquire),
-        visible: slot.visible,
-        text: slot.last_text.clone(),
-        rejection,
-        mode,
-        bits,
-        progress,
-        prev_pressed: slot.prev_pressed,
-        armed_release: slot.armed_release,
-        native_context_occupied: NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
-        accepted,
-    })
-}
-
 impl std::fmt::Debug for ArbitrationDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ArbitrationDiagnostic")
@@ -982,42 +678,20 @@ impl std::fmt::Debug for ArbitrationDiagnostic {
     }
 }
 
-pub fn diagnostic_entry_arbitration() -> Option<[Option<ArbitrationDiagnostic>; 2]> {
+pub fn diagnostic_entry_arbitration() -> Option<ArbitrationDiagnostic> {
     let mgr = PROMPTS.try_lock().ok()?;
-    Some([6, TARGETED_PERSON_PROMPT.slot_index].map(|index| {
-        let slot = &mgr.slots[index];
-        is_valid_ptr(slot.ptr).then(|| ArbitrationDiagnostic {
-            requested: slot.visible,
-            rejection: unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) },
-            runtime_flags: unsafe { rd::<u8>(slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF + 1) },
-        })
-    }))
-}
-
-fn entry_prompt_accepted(visible: bool, label_matches: bool, rejection: Option<u32>) -> bool {
-    visible && label_matches && rejection == Some(0)
-}
-
-fn entry_slot_accepted(slot: &PromptSlot, label_matches: bool) -> bool {
-    let rejection = is_valid_ptr(slot.ptr)
-        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
-        .flatten();
-    entry_prompt_accepted(slot.visible, label_matches, rejection)
-}
-
-fn targeted_prompt_trigger_allowed(native_context_occupied: bool, slot_accepted: bool) -> bool {
-    !native_context_occupied && slot_accepted
+    let slot = &mgr.slots[6];
+    is_valid_ptr(slot.ptr).then(|| ArbitrationDiagnostic {
+        requested: slot.visible,
+        rejection: unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) },
+        runtime_flags: unsafe { rd::<u8>(slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF + 1) },
+    })
 }
 
 pub fn street_twerk_entry_accepted() -> bool {
-    if !READY.load(Ordering::Acquire) {
-        return false;
-    }
-    let Ok(mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    let slot = &mgr.slots[6];
-    entry_slot_accepted(slot, slot.last_text == "Start Street Twerk")
+    crate::vise_bridge::managed_prompt_active(
+        crate::vise_bridge::ManagedPrompt::EscortPrimary,
+    )
 }
 
 #[inline]
@@ -1249,57 +923,45 @@ pub fn slot_pad_matched(slot_idx: usize) -> bool {
 /// release-lag frame) is actively driving input.
 /// Returns `(primary_triggered, secondary_triggered)` on a clean rising edge after release.
 pub fn poll_triggered(kb_active: bool) -> (bool, bool) {
-    if !READY.load(Ordering::Acquire) {
-        return (false, false);
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return (false, false);
+    let primary = if crate::vise_bridge::managed_prompt_active(
+        crate::vise_bridge::ManagedPrompt::SpendTime,
+    ) {
+        crate::vise_bridge::take_managed_prompt(crate::vise_bridge::ManagedPrompt::SpendTime)
+    } else if READY.load(Ordering::Acquire) {
+        PROMPTS.try_lock().is_ok_and(|mut mgr| {
+            poll_slot_triggered(&mut mgr.slots[0], "Spend Time With Mandy", kb_active)
+        })
+    } else {
+        false
     };
-    let primary = poll_slot_triggered(&mut mgr.slots[0], "Spend Time With Mandy", kb_active);
-    let secondary = poll_slot_triggered(&mut mgr.slots[1], "Send Mandy Home", kb_active);
+    let secondary = if crate::vise_bridge::managed_prompt_active(
+        crate::vise_bridge::ManagedPrompt::SendHome,
+    ) {
+        crate::vise_bridge::take_managed_prompt(crate::vise_bridge::ManagedPrompt::SendHome)
+    } else if READY.load(Ordering::Acquire) {
+        PROMPTS.try_lock().is_ok_and(|mut mgr| {
+            poll_slot_triggered(&mut mgr.slots[1], "Send Mandy Home", kb_active)
+        })
+    } else {
+        false
+    };
     (primary, secondary)
 }
 
-/// Polls the game's native `CStandardPromptMode` for the Fappages phone booking prompt (`slot[2]`).
+/// Takes a phone-book prompt edge produced on the VISE script-thread pump.
 pub fn poll_phone_book_triggered() -> bool {
-    if !READY.load(Ordering::Acquire) {
-        return false;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    poll_slot_triggered(&mut mgr.slots[2], "Text to Book", false)
+    crate::vise_bridge::take_phone_book_triggered()
 }
 
-/// Clears trigger latch on the Fappages phone booking prompt (`slot[2]`).
+/// Clears a pending phone-book semantic edge.
 pub fn reset_phone_book_latch() {
-    if !READY.load(Ordering::Acquire) {
-        return;
-    }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        mgr.slots[2].prev_pressed = false;
-        mgr.slots[2].armed_release = false;
-    }
+    let _ = crate::vise_bridge::take_phone_book_triggered();
 }
 
-/// Shows or hides the Fappages phone booking `CUiPrompt` (`slot[2]`, bound to `INPUT_CELLPHONE_SELECT`).
-/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
+/// Queues the VISE-managed phone prompt for the host tick. Slot 2 is intentionally no longer
+/// allocated by VISF.
 pub fn set_phone_book_prompt(label: Option<&str>) {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
-    };
-    if label.is_none() {
-        if !READY.load(Ordering::Acquire) {
-            return;
-        }
-    } else if !ensure_initialized(&mut mgr, base) {
-        return;
-    }
-    apply_slot(base, &mut mgr.slots[2], label);
+    crate::vise_bridge::pump_phone_book_prompt(label);
 }
 
 /// Clears trigger edge latches while prompts are inactive/occluded so stale presses never fire later.
@@ -1320,29 +982,22 @@ pub fn reset_trigger_latches() {
 /// - Parked car primary (`slot[4]`, `[X / G]`: Front Seat / Car Hood / Car Trunk / Car Side)
 /// - Parked car secondary (`slot[5]`, `[B]`: Backseat)
 pub fn poll_furniture_triggered() -> (bool, bool) {
-    if !READY.load(Ordering::Acquire) {
-        return (false, false);
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return (false, false);
-    };
-    let primary = poll_slot_triggered(&mut mgr.slots[3], "Use Furniture", false)
-        || poll_slot_triggered(&mut mgr.slots[4], "Use Car", false);
-    let secondary = poll_slot_triggered(&mut mgr.slots[5], "Use Backseat", false);
+    let primary = crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::FurniturePrimary,
+    ) || crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::CarPrimary,
+    );
+    let secondary = crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::CarSecondary,
+    );
     (primary, secondary)
 }
 
 /// Clears trigger latches on all context-specific furniture/wall/car prompts (`slot[3..6]`).
 pub fn reset_furniture_latch() {
-    if !READY.load(Ordering::Acquire) {
-        return;
-    }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        for slot in &mut mgr.slots[3..6] {
-            slot.prev_pressed = false;
-            slot.armed_release = false;
-        }
-    }
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::FurniturePrimary);
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::CarPrimary);
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::CarSecondary);
 }
 
 /// Shows or hides context-specific furniture/wall/car `CUiPrompt` slots:
@@ -1358,41 +1013,63 @@ pub fn set_furniture_prompts(
     is_car: bool,
     dismiss_opt: Option<(&str, PadBind)>,
 ) {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
-    };
-    if primary.is_none() && secondary.is_none() && dismiss_opt.is_none() {
-        if !mgr.init_attempted {
-            return;
-        }
-        apply_slot(base, &mut mgr.slots[3], None);
-        apply_slot(base, &mut mgr.slots[4], None);
-        apply_slot(base, &mut mgr.slots[5], None);
-        return;
-    }
-    if !ensure_initialized(&mut mgr, base) {
-        return;
-    }
-    // Always hide base primary standing prompt while a real furniture/wall/car prompt is active.
-    apply_slot(base, &mut mgr.slots[0], None);
+    let _ = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::SpendTime,
+        None,
+    );
+    let vise_primary = crate::vise_bridge::ManagedPrompt::FurniturePrimary;
+    let vise_car_primary = crate::vise_bridge::ManagedPrompt::CarPrimary;
+    let vise_car_secondary = crate::vise_bridge::ManagedPrompt::CarSecondary;
     if is_car {
-        apply_slot(base, &mut mgr.slots[1], None);
-        apply_slot(base, &mut mgr.slots[3], None);
-        apply_slot(base, &mut mgr.slots[4], primary);
-        apply_slot(base, &mut mgr.slots[5], secondary);
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_primary, None) {
+            tracing::error!("intimacy[VISE]: hide furniture prompt failed status={status}");
+        }
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_car_primary, primary) {
+            tracing::error!("intimacy[VISE]: car primary prompt failed status={status}");
+        }
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_car_secondary, secondary) {
+            tracing::error!("intimacy[VISE]: car secondary prompt failed status={status}");
+        }
     } else {
-        apply_slot(base, &mut mgr.slots[4], None);
-        apply_slot(base, &mut mgr.slots[5], None);
-        apply_slot(base, &mut mgr.slots[3], primary);
-        if let Some((d_lbl, d_pad)) = dismiss_opt {
-            unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, d_pad, false) };
-            apply_slot(base, &mut mgr.slots[1], Some(d_lbl));
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_car_primary, None) {
+            tracing::error!("intimacy[VISE]: hide car primary prompt failed status={status}");
+        }
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_car_secondary, None) {
+            tracing::error!("intimacy[VISE]: hide car secondary prompt failed status={status}");
+        }
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(vise_primary, primary) {
+            tracing::error!("intimacy[VISE]: furniture prompt failed status={status}");
+        }
+    }
+
+    if let Some((label, bind)) = dismiss_opt {
+        if bind == PadBind::NONE {
+            let _ = crate::vise_bridge::set_managed_prompt(
+                crate::vise_bridge::ManagedPrompt::SendHome,
+                Some(label),
+            );
         } else {
-            apply_slot(base, &mut mgr.slots[1], None);
+            let base = BASE.load(Ordering::Acquire);
+            if base != 0
+                && let Ok(mut mgr) = PROMPTS.try_lock()
+                && ensure_initialized(&mut mgr, base)
+            {
+                unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, bind, false) };
+                apply_slot(base, &mut mgr.slots[1], Some(label));
+            }
+        }
+    } else {
+        let _ = crate::vise_bridge::set_managed_prompt(
+            crate::vise_bridge::ManagedPrompt::SendHome,
+            None,
+        );
+        if READY.load(Ordering::Acquire) {
+            let base = BASE.load(Ordering::Acquire);
+            if base != 0
+                && let Ok(mut mgr) = PROMPTS.try_lock()
+            {
+                apply_slot(base, &mut mgr.slots[1], None);
+            }
         }
     }
 }
@@ -1406,6 +1083,59 @@ pub fn set_prompts_with_binds(
     secondary: Option<&str>,
     secondary_pad: PadBind,
 ) {
+    let _ = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::FurniturePrimary,
+        None,
+    );
+    let _ = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::CarPrimary,
+        None,
+    );
+    let _ = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::CarSecondary,
+        None,
+    );
+
+    if primary_pad == PadBind::NONE {
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(
+            crate::vise_bridge::ManagedPrompt::SpendTime,
+            primary,
+        ) {
+            tracing::error!("intimacy[VISE]: companion primary prompt failed status={status}");
+        }
+    } else {
+        let _ = crate::vise_bridge::set_managed_prompt(
+            crate::vise_bridge::ManagedPrompt::SpendTime,
+            None,
+        );
+    }
+    if secondary_pad == PadBind::NONE {
+        if let Err(status) = crate::vise_bridge::set_managed_prompt(
+            crate::vise_bridge::ManagedPrompt::SendHome,
+            secondary,
+        ) {
+            tracing::error!("intimacy[VISE]: companion secondary prompt failed status={status}");
+        }
+    } else {
+        let _ = crate::vise_bridge::set_managed_prompt(
+            crate::vise_bridge::ManagedPrompt::SendHome,
+            None,
+        );
+    }
+
+    if primary_pad == PadBind::NONE && secondary_pad == PadBind::NONE {
+        if READY.load(Ordering::Acquire) {
+            let base = BASE.load(Ordering::Acquire);
+            if base != 0
+                && let Ok(mut mgr) = PROMPTS.try_lock()
+            {
+                apply_slot(base, &mut mgr.slots[0], None);
+                apply_slot(base, &mut mgr.slots[1], None);
+            }
+        }
+        return;
+    }
+
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
         return;
@@ -1424,14 +1154,22 @@ pub fn set_prompts_with_binds(
     let allow_shared = primary.is_some()
         && secondary.is_some()
         && slots_share_physical_button(primary_pad, secondary_pad);
-    if primary.is_some() {
+    if primary.is_some() && primary_pad != PadBind::NONE {
         unsafe { sync_slot_controls(base, &mut mgr.slots[0], 0, primary_pad, allow_shared) };
     }
-    if secondary.is_some() {
+    if secondary.is_some() && secondary_pad != PadBind::NONE {
         unsafe { sync_slot_controls(base, &mut mgr.slots[1], 1, secondary_pad, allow_shared) };
     }
-    apply_slot(base, &mut mgr.slots[0], primary);
-    apply_slot(base, &mut mgr.slots[1], secondary);
+    apply_slot(
+        base,
+        &mut mgr.slots[0],
+        (primary_pad != PadBind::NONE).then_some(primary).flatten(),
+    );
+    apply_slot(
+        base,
+        &mut mgr.slots[1],
+        (secondary_pad != PadBind::NONE).then_some(secondary).flatten(),
+    );
 }
 
 /// Immediately hides all crib & furniture native bottom-right `CUiPrompt` slots (leaving Fappages `slot[2]` untouched).
@@ -1452,57 +1190,44 @@ pub fn has_visible_escort_prompts() -> bool {
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
 /// Returns `false` if `PROMPTS` mutex was transiently busy so the caller can retry next tick.
 pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel: Option<&str>) -> bool {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return true;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
+    let p = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortPrimary,
+        primary,
+    );
+    let s = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortSecondary,
+        secondary,
+    );
+    let c = crate::vise_bridge::set_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortCancel,
+        cancel,
+    );
+    if p.is_err() || s.is_err() || c.is_err() {
         return false;
-    };
-    if primary.is_none() && secondary.is_none() && cancel.is_none() {
-        if !mgr.init_attempted {
-            return true;
-        }
-        apply_slot(base, &mut mgr.slots[6], None);
-        apply_slot(base, &mut mgr.slots[7], None);
-        apply_slot(base, &mut mgr.slots[8], None);
-        return true;
     }
-    if !ensure_initialized(&mut mgr, base) {
-        return true;
-    }
-    apply_slot(base, &mut mgr.slots[6], primary);
-    apply_slot(base, &mut mgr.slots[7], secondary);
-    apply_slot(base, &mut mgr.slots[8], cancel);
     true
 }
 
 /// Polls the game's native `CStandardPromptMode` for the Escort / Dance prompts (`slot[6..9]`):
 /// returns `(primary_y, secondary_x, cancel_b)`.
 pub fn poll_escort_triggered() -> (bool, bool, bool) {
-    if !READY.load(Ordering::Acquire) {
-        return (false, false, false);
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return (false, false, false);
-    };
-    let p = poll_slot_triggered(&mut mgr.slots[6], "Escort Primary", false);
-    let s = poll_slot_triggered(&mut mgr.slots[7], "Escort Secondary", false);
-    let c = poll_slot_triggered(&mut mgr.slots[8], "Escort Cancel", false);
+    let p = crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortPrimary,
+    );
+    let s = crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortSecondary,
+    );
+    let c = crate::vise_bridge::take_managed_prompt(
+        crate::vise_bridge::ManagedPrompt::EscortCancel,
+    );
     (p, s, c)
 }
 
 /// Clears trigger latches on all Escort / Dance prompt slots (`slot[6..9]`).
 pub fn reset_escort_latches() {
-    if !READY.load(Ordering::Acquire) {
-        return;
-    }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        for slot in &mut mgr.slots[6..9] {
-            slot.prev_pressed = false;
-            slot.armed_release = false;
-        }
-    }
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::EscortPrimary);
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::EscortSecondary);
+    crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::EscortCancel);
 }
 
 #[cfg(test)]
@@ -1524,38 +1249,6 @@ mod tests {
     }
 
     #[test]
-    fn entry_prompt_requires_current_accepted_candidate() {
-        assert!(entry_prompt_accepted(true, true, Some(0)));
-        assert!(!entry_prompt_accepted(true, true, Some(3)));
-        assert!(!entry_prompt_accepted(true, true, Some(11)));
-        assert!(!entry_prompt_accepted(true, true, None));
-        assert!(!entry_prompt_accepted(false, true, Some(0)));
-        assert!(!entry_prompt_accepted(true, false, Some(0)));
-    }
-
-    #[test]
-    fn flirt_stays_visible_but_yields_input_to_native_context_prompt() {
-        assert!(targeted_prompt_trigger_allowed(false, true));
-        assert!(!targeted_prompt_trigger_allowed(true, true));
-        assert!(!targeted_prompt_trigger_allowed(false, false));
-        assert!(!targeted_prompt_trigger_allowed(true, false));
-    }
-
-    #[test]
-    fn targeted_prompt_trigger_combines_physical_and_native_edges() {
-        assert!(!TargetedPromptTrigger { physical: false, polled: false }.triggered());
-        assert!(TargetedPromptTrigger { physical: true, polled: false }.triggered());
-        assert!(TargetedPromptTrigger { physical: false, polled: true }.triggered());
-    }
-
-    #[test]
-    fn physical_flirt_gate_does_not_require_exclusive_bucket_ownership() {
-        assert!(entry_prompt_accepted(true, true, Some(0)));
-        assert!(!entry_prompt_accepted(true, true, Some(3)));
-        assert!(!entry_prompt_accepted(false, true, Some(0)));
-    }
-
-    #[test]
     fn prompt_params_is_16_byte_aligned() {
         assert_eq!(std::mem::align_of::<AlignedPromptParams>(), 16);
         assert!(std::mem::size_of::<AlignedPromptParams>() >= 0xB4);
@@ -1563,12 +1256,18 @@ mod tests {
 
     #[test]
     fn prompt_ids_are_disjoint_from_burglary() {
+        for (i, spec) in NATIVE_PROMPT_SPECS.iter().enumerate() {
+            assert!(spec.slot_index < 9);
+            assert!(spec.initial_label.len() > 0);
+            assert!(
+                NATIVE_PROMPT_SPECS[..i]
+                    .iter()
+                    .all(|other| other.slot_index != spec.slot_index && other.unique_id != spec.unique_id)
+            );
+        }
         assert_ne!(PROMPT_ID_SPEND_TIME, PROMPT_ID_SEND_HOME);
-        assert_ne!(PROMPT_ID_SPEND_TIME, PROMPT_ID_PHONE_BOOK);
-        assert_ne!(PROMPT_ID_SEND_HOME, PROMPT_ID_PHONE_BOOK);
         assert_ne!(PROMPT_ID_FURNITURE, PROMPT_ID_SPEND_TIME);
         assert_ne!(PROMPT_ID_FURNITURE, PROMPT_ID_SEND_HOME);
-        assert_ne!(PROMPT_ID_FURNITURE, PROMPT_ID_PHONE_BOOK);
         assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_FURNITURE);
         assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_SPEND_TIME);
         assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_SEND_HOME);
@@ -1576,7 +1275,6 @@ mod tests {
         assert_ne!(PROMPT_ID_CAR_SECONDARY, PROMPT_ID_FURNITURE);
         assert!(PROMPT_ID_SPEND_TIME > 0xBEBE_5000);
         assert!(PROMPT_ID_SEND_HOME > 0xBEBE_5000);
-        assert!(PROMPT_ID_PHONE_BOOK > 0xBEBE_5000);
         assert!(PROMPT_ID_FURNITURE > 0xBEBE_5000);
         assert!(PROMPT_ID_CAR_PRIMARY > 0xBEBE_5000);
         assert!(PROMPT_ID_CAR_SECONDARY > 0xBEBE_5000);

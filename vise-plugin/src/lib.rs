@@ -14,7 +14,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 compile_error!("the VISE plugin target requires Windows x86-64");
 
 const VISE_ABI_MAJOR: u16 = 1;
-const VISE_ABI_MINOR: u16 = 6;
+const VISE_ABI_MINOR: u16 = 10;
 const VISE_OK: i32 = 0;
 const VISE_ERR_INVALID_ARG: i32 = 1;
 const VISE_ERR_ABI_MISMATCH: i32 = 2;
@@ -751,6 +751,7 @@ unsafe extern "C" fn on_vise_tick(_user: *mut c_void, _dt_seconds: f64) {
     if !SETTINGS_READY.load(Ordering::Acquire) {
         return;
     }
+    intimacy::pump_vise_game_ui();
     process_menu_changes();
     if MENU_RETRY_TICKS.fetch_add(1, Ordering::Relaxed) % 120 == 0 {
         try_attach_menu();
@@ -959,6 +960,7 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const HostApi, info: *mut Plugi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
     SETTINGS_READY.store(false, Ordering::Release);
+    intimacy::shutdown();
     if let Err(status) = unregister_vise_tick() {
         let message = format!("VISF could not unregister its VISE tick (status {status})");
         tracing::error!("{message}");
@@ -984,7 +986,6 @@ pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
             rollback_menu(api, attachment.submenu, &attachment.items);
         }
     }
-    intimacy::shutdown();
     log_host(VISE_LOG_INFO, b"VISF VISE plugin session stopped");
 }
 

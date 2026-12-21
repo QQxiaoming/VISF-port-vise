@@ -27,8 +27,8 @@ use crate::rva::{
     RVA_UNLOCK, base, clear_ped_tasks_immediately_locked, dismiss_modal_dialog_locked, entity_world_pos,
     for_each_live_object, freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live,
     is_ped_live, is_valid_ptr, item_def_exists, ped_model_key64, ped_model_number,
-    dismiss_feed_toast_locked, post_feed_toast_locked, post_modal_dialog_locked,
-    preload_male_nude_files, preload_mandy_nude_files, rd, set_entity_collision_locked, set_entity_coords_locked,
+    post_modal_dialog_locked,
+    rd, set_entity_collision_locked, set_entity_coords_locked,
     set_object_visible_locked,
 };
 
@@ -76,10 +76,10 @@ static LAST_PRELOADED_FEMALE_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOADED_MALE_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOADED_MALE_MS: AtomicU64 = AtomicU64::new(0);
 static PRELOAD_LOOK_PENDING: AtomicBool = AtomicBool::new(false);
-static PRELOAD_LOOK: Mutex<Option<(u32, [u8; 12])>> = Mutex::new(None);
-/// Completed result `(model_idx, resolved_look12, has_loaded)` written by `hook_every_frame_stream`
-/// right after `RVA_LOAD_LOOK(..., 0x22)` finishes synchronously on the main thread.
-static PRELOAD_LOOK_DONE: Mutex<Option<(u32, [u8; 12], bool)>> = Mutex::new(None);
+static NEXT_PRELOAD_LOOK_ID: AtomicU64 = AtomicU64::new(1);
+static PRELOAD_LOOK: Mutex<VecDeque<(u64, u32, [u8; 12])>> = Mutex::new(VecDeque::new());
+static PRELOAD_LOOK_DONE: Mutex<VecDeque<(u64, u32, [u8; 12], bool)>> =
+    Mutex::new(VecDeque::new());
 static LAST_STEP_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_KEEP_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_LOCK_KEEP_MS: AtomicU64 = AtomicU64::new(0);
@@ -325,6 +325,16 @@ fn take_our_cloth_req(ped: usize, req_id: u32) -> bool {
     } else {
         false
     }
+}
+
+fn has_pending_our_cloth_req(ped: usize) -> bool {
+    let now_ms = crate::now_ms();
+    let Ok(mut list) = OUR_CLOTH_REQS.lock() else {
+        return true;
+    };
+    list.retain(|&(_, _, registered_ms)| now_ms.saturating_sub(registered_ms) < 15_000);
+    list.iter()
+        .any(|&(registered_ped, _, _)| registered_ped == ped)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -973,7 +983,11 @@ fn required_female_pieces(profile: FemaleNudeProfile, cur_worn: &[Piece], level:
             let var = if profile.genitals_variant != 0 { profile.genitals_variant } else { BASE_VARIANT };
             out.push(Piece { item: profile.genitals, variant: var, slot: SLOT_FEMALE_GENITALS });
         }
-        if profile.pubic_hair != 0 {
+        if profile.pubic_hair != 0
+            && !cur_worn
+                .iter()
+                .any(|w| w.slot == SLOT_BODYHAIR_GENITALS && w.item == profile.pubic_hair)
+        {
             out.push(Piece { item: profile.pubic_hair, variant: BASE_VARIANT, slot: SLOT_BODYHAIR_GENITALS });
         }
     };
@@ -1188,28 +1202,29 @@ pub fn request_preload_stage_lingerie(ped: usize) {
     PRELOAD_PED.store(ped, Ordering::Release);
 }
 
-/// Queues preloading a specific 12-byte look descriptor on the streaming-safe main-thread tick (`0x140C4CE10`).
-pub fn request_preload_look(model_idx: u32, look12: [u8; 12]) {
-    if let Ok(mut done) = PRELOAD_LOOK_DONE.lock() {
-        *done = None;
+/// Queues a residency check for a specific 12-byte look descriptor at the frame-boundary callback.
+/// `RVA_LOAD_LOOK` is intentionally never invoked there because it can deadlock title-main.
+pub fn request_preload_look(model_idx: u32, look12: [u8; 12]) -> u64 {
+    let id = NEXT_PRELOAD_LOOK_ID.fetch_add(1, Ordering::Relaxed);
+    let Ok(mut queue) = PRELOAD_LOOK.lock() else {
+        tracing::error!("intimacy[stream]: preload look queue mutex poisoned");
+        return 0;
+    };
+    queue.push_back((id, model_idx, look12));
+    if queue.len() > 64 {
+        let dropped = queue.pop_front();
+        tracing::warn!("intimacy[stream]: dropped stale preload look request {dropped:?}");
     }
-    if let Ok(mut slot) = PRELOAD_LOOK.lock() {
-        *slot = Some((model_idx, look12));
-        PRELOAD_LOOK_PENDING.store(true, Ordering::Release);
-    }
+    PRELOAD_LOOK_PENDING.store(true, Ordering::Release);
+    id
 }
 
-/// Consumes the completed `(resolved_look12, has_loaded)` result once `hook_every_frame_stream`
-/// finishes streaming `model_idx`'s look on the main thread.
-pub fn take_preloaded_look(model_idx: u32) -> Option<([u8; 12], bool)> {
+/// Consumes the matching residency-check result for `request_id`.
+pub fn take_preloaded_look(request_id: u64) -> Option<([u8; 12], bool)> {
     let mut done = PRELOAD_LOOK_DONE.lock().ok()?;
-    if let Some((m, look, loaded)) = *done {
-        if m == model_idx {
-            *done = None;
-            return Some((look, loaded));
-        }
-    }
-    None
+    let index = done.iter().position(|(id, _, _, _)| *id == request_id)?;
+    let (_, _, look, loaded) = done.remove(index)?;
+    Some((look, loaded))
 }
 
 /// Queues preloading Mandy's chest/nude clothing packs on the streaming-safe main-thread tick (`0x140C4CE10`).
@@ -1229,6 +1244,15 @@ pub fn request_preload_male_files(ped: usize) {
 /// Returns true if any entity, prop, modal, toast, or clothing-restore command is pending.
 pub(crate) fn has_work() -> bool {
     HAS_WORK.load(Ordering::Acquire)
+}
+
+pub fn outfit_transition_busy(ped: usize) -> bool {
+    if has_pending_our_cloth_req(ped) {
+        return true;
+    }
+    STATE
+        .lock()
+        .is_ok_and(|state| state.atomic_batches.iter().any(|batch| batch.ped == ped))
 }
 
 /// Freezes both actors in place (without teleporting) while the native Pipework choice dialog is open
@@ -1695,13 +1719,20 @@ pub fn request_restore_all() {
         || !st.entity_cmds.is_empty()
         || !st.prop_cmds.is_empty()
         || !st.hidden_objects.is_empty()
-        || !st.toasts.is_empty()
         || !st.modal_cmds.is_empty()
     {
         LAST_STEP_MS.store(0, Ordering::Relaxed);
         HAS_WORK.store(true, Ordering::Release);
     } else {
         HAS_WORK.store(false, Ordering::Release);
+    }
+}
+
+pub fn clear_strip_target(ped: usize) {
+    if let Ok(mut st) = STATE.lock() {
+        st.targets.retain(|target| target.ped != ped);
+        st.atomic_batches
+            .retain(|batch| batch.ped != ped || batch.label == "restore");
     }
 }
 
@@ -1932,6 +1963,9 @@ fn enforce_keep_stripped(now_ms: u64) {
         if !is_ped_live(t.ped) || t.level == StripLevel::None {
             continue;
         }
+        if has_pending_our_cloth_req(t.ped) {
+            continue;
+        }
         let cur = worn_pieces(t.ped);
         let mut re_strip: Vec<Piece> = cur
             .iter()
@@ -2111,8 +2145,8 @@ fn enforce_keep_locked(now_ms: u64) {
 /// an arbitrary `scrThread` owns TLS `+0x1478` (`tid != 0`), so entity freeze/unlock commands are
 /// deferred to the immediately following `hook_scr_update_all` tick (`tid == 0`).
 fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
-    // 1) Drain immediate entity freeze / collision / teleport, prop visibility, toast, and native modal commands.
-    let (cmds, prop_cmds, toasts, modal_cmds) = {
+    // 1) Drain immediate entity freeze / collision / teleport, prop visibility, and native modal commands.
+    let (cmds, prop_cmds, modal_cmds) = {
         let Ok(mut st) = STATE.lock() else { return };
         let cmds: Vec<EntityCmd> = if allow_entity_cmds {
             let pending_cmds: Vec<EntityCmd> = st.entity_cmds.drain(..).collect();
@@ -2136,9 +2170,8 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
             Vec::new()
         };
         let prop_cmds: Vec<PropCmd> = if allow_entity_cmds { st.prop_cmds.drain(..).collect() } else { Vec::new() };
-        let toasts: Vec<ToastMsg> = st.toasts.drain(..).collect();
         let modal_cmds: Vec<ModalCmd> = st.modal_cmds.drain(..).collect();
-        (cmds, prop_cmds, toasts, modal_cmds)
+        (cmds, prop_cmds, modal_cmds)
     };
     // Run prop hide/restore commands BEFORE entity teleports so `HideNearby` scans while Mandy is
     // still standing right next to her wooden cigar box on the counter.
@@ -2317,22 +2350,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         }
     }
 
-    // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
-    for msg in toasts {
-        if msg.replaces {
-            let old = LAST_REPLACING_TOAST.swap(0, Ordering::Relaxed);
-            if old != 0 {
-                unsafe { dismiss_feed_toast_locked(old) };
-            }
-        }
-        let handle = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
-        if msg.replaces {
-            LAST_REPLACING_TOAST.store(handle, Ordering::Relaxed);
-        }
-        if handle == 0 {
-            tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
-        }
-    }
+    // 2) Drain queued native modal choice dialogs.
     for mc in modal_cmds {
         match mc {
             ModalCmd::Open { title, body, accept, option, back } => {
@@ -2374,6 +2392,13 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
             submitted_peds[submitted_count] = batch.ped;
             submitted_count += 1;
             if is_ped_live(batch.ped) {
+                if has_pending_our_cloth_req(batch.ped) {
+                    if let Ok(mut st) = STATE.lock() {
+                        st.atomic_batches.push_front(batch);
+                    }
+                    HAS_WORK.store(true, Ordering::Release);
+                    break;
+                }
                 let (layers_before, req_mode_before) = ped_comp_diag(batch.ped).unwrap_or((u32::MAX, u8::MAX));
                 let res = unsafe { put_pieces_atomic_locked(batch.ped, &batch.steps) };
                 match res {
@@ -2417,6 +2442,36 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
             || !st.modal_cmds.is_empty()
     };
     HAS_WORK.store(still_busy, Ordering::Release);
+}
+
+pub(crate) fn pump_vise_toasts() {
+    let toasts: Vec<ToastMsg> = {
+        let Ok(mut st) = STATE.lock() else {
+            tracing::error!("intimacy[VISE]: toast queue mutex poisoned");
+            return;
+        };
+        st.toasts.drain(..).collect()
+    };
+    for msg in toasts {
+        if msg.replaces {
+            let old = LAST_REPLACING_TOAST.swap(0, Ordering::Relaxed);
+            if old != 0 {
+                if let Err(status) = crate::vise_bridge::cancel_notice(old) {
+                    tracing::warn!("intimacy[VISE]: notice_cancel({old}) failed status={status}");
+                }
+            }
+        }
+        let handle = match crate::vise_bridge::show_toast(&msg.title, &msg.body, msg.duration) {
+            Ok(id) => id,
+            Err(status) => {
+                tracing::error!("intimacy[VISE]: toast dropped after VISE error status={status}");
+                0
+            }
+        };
+        if msg.replaces {
+            LAST_REPLACING_TOAST.store(handle, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Runs `f` on the main script thread (`tid == 0`) while holding `RVA_NATIVES_LOCK` safely
@@ -2470,11 +2525,16 @@ pub(crate) fn pump_under_natives_lock() {
     });
 }
 
-/// Detour of the every-frame main-thread streaming-safe tick (`0x140C4CE10`, same frame site
-/// proven by `swap/wears.rs` `EVERY_FRAME_TARGET`). Requests Vicki's chest pack, Lucia's `fr1`
-/// nude pieces, and Mandy's bikini pack via `RVA_LOAD_LOOK` within 1 frame (<33ms) of scene start
-/// without racing the streaming scratch buffer `[0x14764B400 + 0x0C]`.
+/// Detour of the every-frame callback (`0x140C4CE10`). It runs the original first and only polls
+/// queued look residency; never submit `RVA_LOAD_LOOK` here because the callback may participate
+/// in a title-main streaming barrier.
 pub extern "win64" fn hook_every_frame_stream() {
+    let orig_addr = ORIG_EVERY_FRAME_STREAM.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: extern "win64" fn() = unsafe { std::mem::transmute(orig_addr) };
+        orig();
+    }
+
     let preload_ped = PRELOAD_PED.load(Ordering::Acquire);
     let preload_male_ped = PRELOAD_MALE_PED.load(Ordering::Acquire);
     let preload_look = PRELOAD_LOOK_PENDING.load(Ordering::Acquire);
@@ -2488,60 +2548,40 @@ pub extern "win64" fn hook_every_frame_stream() {
             }
         });
         if entered {
-            if preload_look && PRELOAD_LOOK_PENDING.swap(false, Ordering::AcqRel) {
-                let job = PRELOAD_LOOK.lock().ok().and_then(|mut g| g.take());
-                if let Some((model_idx, look12)) = job {
-                    let (resolved, loaded) = crate::rva::request_load_look_on_stream_thread(model_idx, look12);
+            if preload_look {
+                let job = PRELOAD_LOOK.lock().ok().and_then(|mut q| {
+                    let job = q.pop_front();
+                    PRELOAD_LOOK_PENDING.store(!q.is_empty(), Ordering::Release);
+                    job
+                });
+                if let Some((request_id, model_idx, look12)) = job {
+                    let loaded = crate::rva::has_look_loaded(model_idx, &look12);
                     if let Ok(mut done) = PRELOAD_LOOK_DONE.lock() {
-                        *done = Some((model_idx, resolved, loaded));
+                        done.push_back((request_id, model_idx, look12, loaded));
                     }
+                }
+                if !PRELOAD_LOOK_PENDING.load(Ordering::Acquire) {
+                    PRELOAD_LOOK_DONE.lock().map_or_else(
+                        |_| tracing::error!("intimacy[stream]: preload completion mutex poisoned"),
+                        |mut done| {
+                            while done.len() > 64 {
+                                done.pop_front();
+                            }
+                        },
+                    );
                 }
             }
             if preload_ped != 0 {
-                let ped = PRELOAD_PED.swap(0, Ordering::AcqRel);
-                let want_stage = PRELOAD_STAGE_PACK.swap(false, Ordering::AcqRel);
-                if ped != 0 && is_ped_live(ped) {
-                    let prof = resolve_female_profile(ped);
-                    let model_num = ped_model_number(ped).unwrap_or(u32::MAX);
-                    let stage_bit = if want_stage { 1u64 << 63 } else { 0 };
-                    let sig = stage_bit | (((model_num as u64) & 0x7FFF_FFFF) << 32) | (prof.genitals as u64);
-                    let prev_sig = if model_num != u32::MAX {
-                        LAST_PRELOADED_FEMALE_SIG.swap(sig, Ordering::AcqRel)
-                    } else {
-                        u64::MAX
-                    };
-                    if model_num == u32::MAX || prev_sig != sig {
-                        preload_mandy_nude_files(ped, prof.is_mandy, prof.genitals, want_stage);
-                    }
-                }
+                PRELOAD_PED.store(0, Ordering::Release);
+                PRELOAD_STAGE_PACK.store(false, Ordering::Release);
             }
             if preload_male_ped != 0 {
-                let ped = PRELOAD_MALE_PED.swap(0, Ordering::AcqRel);
-                if ped != 0 && is_ped_live(ped) && !is_jason_ped(ped) {
-                    let prof = resolve_male_profile(ped);
-                    let model_num = ped_model_number(ped).unwrap_or(u32::MAX);
-                    let sig = ((model_num as u64) << 32) | (prof.genitals as u64);
-                    let now = crate::now_ms();
-                    let prev_sig = LAST_PRELOADED_MALE_SIG.load(Ordering::Acquire);
-                    let age_ms = now.saturating_sub(LAST_PRELOADED_MALE_MS.load(Ordering::Acquire));
-                    if model_num == u32::MAX || prev_sig != sig || age_ms >= 15_000 {
-                        if model_num != u32::MAX {
-                            LAST_PRELOADED_MALE_SIG.store(sig, Ordering::Release);
-                        }
-                        LAST_PRELOADED_MALE_MS.store(now, Ordering::Release);
-                        preload_male_nude_files(ped, prof.genitals);
-                    }
-                }
+                PRELOAD_MALE_PED.store(0, Ordering::Release);
             }
             IN_STREAM_HOOK.with(|f| f.set(false));
         }
     }
 
-    let orig_addr = ORIG_EVERY_FRAME_STREAM.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: extern "win64" fn() = unsafe { std::mem::transmute(orig_addr) };
-        orig();
-    }
 }
 
 /// Detour of `CPed::SetMatrix(CPed*, const Mat34V*, u8 updPhys, u8 updBounds, u8 warp)` (`0x14506E300`).
@@ -2877,6 +2917,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_strip_does_not_readd_existing_pubic_hair() {
+        let profile = FemaleNudeProfile::lucia_default();
+        let worn = [Piece {
+            item: profile.pubic_hair,
+            variant: BASE_VARIANT,
+            slot: SLOT_BODYHAIR_GENITALS,
+        }];
+        let required = required_female_pieces(profile, &worn, StripLevel::Full);
+        assert!(!required
+            .iter()
+            .any(|piece| piece.slot == SLOT_BODYHAIR_GENITALS));
+    }
+
+    #[test]
     fn female_nude_profiles_select_exact_streamed_genital_variants() {
         let mandy = FemaleNudeProfile::mandy();
         assert_eq!(mandy.genitals, ITEM_MANDY_GENITALS);
@@ -2971,12 +3025,15 @@ mod tests {
     fn outfit_apply_guard_tracks_own_requests_and_nested_allow() {
         let ped_a = 0xDEAD_BEEF_0010usize;
         let ped_b = 0xDEAD_BEEF_0020usize;
-        register_our_cloth_req(ped_a, 0x0001_0042, 1_000);
+        register_our_cloth_req(ped_a, 0x0001_0042, crate::now_ms());
+        assert!(has_pending_our_cloth_req(ped_a));
+        assert!(!has_pending_our_cloth_req(ped_b));
         // Wrong ped or wrong req_id must never match or consume the entry
         assert!(!take_our_cloth_req(ped_b, 0x0001_0042));
         assert!(!take_our_cloth_req(ped_a, 0x0001_0043));
         // Exact match succeeds once and consumes the entry
         assert!(take_our_cloth_req(ped_a, 0x0001_0042));
+        assert!(!has_pending_our_cloth_req(ped_a));
         assert!(!take_our_cloth_req(ped_a, 0x0001_0042));
         // Drop-guarded nested allow always restores false on return
         assert!(!ALLOW_OUTFIT_APPLY.with(|c| c.get()));

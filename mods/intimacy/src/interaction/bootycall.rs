@@ -821,6 +821,7 @@ enum Phase {
         /// Resolved 12-byte Pipework look descriptor (`0x181B_1544`) once `cs_mandy` model_idx is ready.
         look_checked: bool,
         pipework_look: Option<[u8; 12]>,
+        look_request_id: u64,
         look_wait_start_ms: u64,
     },
     PickupWait {
@@ -2791,6 +2792,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     started_ms: now_ms,
                     look_checked: false,
                     pipework_look: None,
+                    look_request_id: 0,
                     look_wait_start_ms: 0,
                 };
                 tracing::info!(
@@ -3151,6 +3153,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         started_ms: now_ms,
                         look_checked: false,
                         pipework_look: None,
+                        look_request_id: 0,
                         look_wait_start_ms: 0,
                     };
                     tracing::info!(
@@ -3173,6 +3176,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     started_ms: now_ms,
                     look_checked: false,
                     pipework_look: None,
+                    look_request_id: 0,
                     look_wait_start_ms: 0,
                 };
                 tracing::info!(
@@ -3191,6 +3195,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             started_ms,
             mut look_checked,
             mut pipework_look,
+            mut look_request_id,
             mut look_wait_start_ms,
         } => {
             if now_ms.saturating_sub(started_ms) > MODEL_STREAM_TIMEOUT_MS {
@@ -3217,12 +3222,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 return;
             };
 
-            // Resolve & pre-stream the companion's exact 12-byte look descriptor on the streaming-safe
-            // main-thread window (`hook_every_frame_stream` calls `RVA_LOAD_LOOK(..., 0x22)` synchronously
-            // on the main thread and returns the mutated/resolved 12-byte descriptor!).
-            // Wait until the main-thread `RVA_LOAD_LOOK` completes (and up to 1.5s after if `has_look_loaded`
-            // is still transitioning) so `CreatePedDirect` NEVER hits an unloaded look on the script thread
-            // and NEVER times out waiting on a stale un-mutated look descriptor!
+            // Resolve the exact look and wait for independent model streaming to make it resident.
+            // Never call RVA_LOAD_LOOK from the frame callback; CPedFactory's 0x22 fallback can deadlock.
             if !look_checked {
                 look_checked = true;
                 pipework_look = spec
@@ -3231,8 +3232,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     .or_else(|| default_model_look(model_idx, 0));
                 if let Some(l) = pipework_look {
                     if !has_look_loaded(model_idx, &l) {
-                        crate::undress::request_preload_look(model_idx, l);
-                        // `look_wait_start_ms == 0` means still waiting for main-thread `RVA_LOAD_LOOK` to run.
+                        look_request_id =
+                            crate::undress::request_preload_look(model_idx, l);
+                        // `look_wait_start_ms == 0` means the queued residency check has not completed.
                         look_wait_start_ms = 0;
                         st.phase = Phase::StreamingModel {
                             mode,
@@ -3241,6 +3243,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             started_ms,
                             look_checked,
                             pipework_look,
+                            look_request_id,
                             look_wait_start_ms,
                         };
                         return;
@@ -3263,9 +3266,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
             } else if let Some(l) = pipework_look {
                 if look_wait_start_ms == 0 {
-                    // Waiting for `hook_every_frame_stream` to finish `RVA_LOAD_LOOK(..., 0x22)` on main thread.
+                    // Wait for the frame-boundary residency-check queue.
                     if let Some((resolved, loaded_now)) =
-                        crate::undress::take_preloaded_look(model_idx)
+                        crate::undress::take_preloaded_look(look_request_id)
                     {
                         pipework_look = Some(resolved);
                         if !loaded_now {
@@ -3277,6 +3280,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 started_ms,
                                 look_checked,
                                 pipework_look,
+                                look_request_id,
                                 look_wait_start_ms,
                             };
                             return;
@@ -3284,10 +3288,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     } else {
                         return;
                     }
-                } else if !has_look_loaded(model_idx, &l)
-                    && now_ms.saturating_sub(look_wait_start_ms) < 1500
-                {
-                    return;
+                } else if !has_look_loaded(model_idx, &l) {
+                    if now_ms.saturating_sub(look_wait_start_ms) < 1500 {
+                        return;
+                    }
+                    tracing::warn!(
+                        "intimacy/bootycall: exact look remained unloaded for 1.5s; using native stock look"
+                    );
+                    pipework_look = None;
                 }
             } else {
                 unsafe { cleanup_all_locked(&mut st, false, "missing look descriptor") };

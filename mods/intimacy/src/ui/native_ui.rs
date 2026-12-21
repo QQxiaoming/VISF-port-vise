@@ -200,7 +200,57 @@ pub(crate) fn map_feed_event_hash(hash: u32) -> Option<KitchenChoice> {
 
 /// Returns true if our native kitchen choice modal is currently open or queued to open.
 pub fn is_modal_open() -> bool {
-    MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire)
+    MODAL_HANDLE.load(Ordering::Acquire) != 0
+        || MODAL_PENDING_OPEN.load(Ordering::Acquire)
+        || crate::vise_bridge::page_busy()
+}
+
+fn translated(text: &str) -> String {
+    bbc_mods::i18n::translate_owned(text)
+}
+
+fn page_choice_code(slot: u8) -> u8 {
+    match slot {
+        1 => CHOICE_BIKINI,
+        2 => CHOICE_DECLINE,
+        3 => CHOICE_NUDE,
+        _ => CHOICE_NONE,
+    }
+}
+
+fn queue_vise_page(kind: u8, heading: &str, body: &str, buttons: [&str; 3]) {
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(kind, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    let heading = translated(heading);
+    let body = translated(body);
+    let translated_buttons = buttons.map(|text| translated(text));
+    let result = crate::vise_bridge::request_page(
+        &heading,
+        &body,
+        [&translated_buttons[0], &translated_buttons[2], &translated_buttons[1]],
+    );
+    if let Err(reason) = result {
+        MODAL_PENDING_OPEN.store(false, Ordering::Release);
+        tracing::error!("intimacy[VISE]: failed to queue choice page: {reason}");
+    }
+}
+
+pub(crate) fn pump_script_thread_locked() {
+    if let Some(choice) = crate::vise_bridge::pump_page() {
+        MODAL_PENDING_OPEN.store(false, Ordering::Release);
+        PENDING_CHOICE.store(page_choice_code(choice), Ordering::Release);
+    } else if MODAL_PENDING_OPEN.load(Ordering::Acquire)
+        && !crate::vise_bridge::page_busy()
+    {
+        MODAL_PENDING_OPEN.store(false, Ordering::Release);
+        tracing::error!("intimacy[VISE]: choice page failed before opening");
+    }
+}
+
+pub(crate) fn has_page_work() -> bool {
+    crate::vise_bridge::has_page_work()
 }
 
 /// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
@@ -211,6 +261,16 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(from_mission, Ordering::Release);
     MODAL_KIND.store(if from_mission { MODAL_KIND_MISSION } else { MODAL_KIND_CRIB }, Ordering::Release);
+    if !from_mission {
+        queue_vise_page(
+            MODAL_KIND_CRIB,
+            "MANDY",
+            "Mandy leans in close at your place. How do you want to spend time with her?",
+            ["Have Sex (Her Bikini)", "Have Sex (Completely Nude)", "Not Now"],
+        );
+        tracing::info!("intimacy[VISE]: queued companion crib page");
+        return;
+    }
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     crate::undress::request_open_modal(
         TXT_KITCHEN_TITLE,
@@ -239,23 +299,24 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
         "{display_name} leans in close at your place. How do you want to spend time with {pronoun}?"
     );
     let body = bbc_mods::i18n::translate_owned(&body);
-    let body = std::ffi::CString::new(body).expect("native prompt body must not contain NUL bytes");
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_BODY, Some(Box::leak(body.into_boxed_c_str())));
-    let accept_lbl = if is_male_partner { TXT_CHOICE_KEEP_OUTFITS_MALE } else { TXT_CHOICE_KEEP_OUTFIT };
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_ESCORT_TITLE,
+    let body_cstr =
+        std::ffi::CString::new(body.clone()).expect("native prompt body must not contain NUL bytes");
+    bbc_mods::pause_entries::set_label(
         TXT_ESCORT_BODY,
-        accept_lbl,
-        TXT_CHOICE_NUDE,
-        TXT_CHOICE_DECLINE,
+        Some(Box::leak(body_cstr.into_boxed_c_str())),
     );
-    tracing::info!(
-        "intimacy: queued native in-game companion crib modal choice dialog ({display_name}, male={is_male_partner})"
+    let accept = if is_male_partner {
+        "Have Sex (Keep Outfits)"
+    } else {
+        "Have Sex (Her Outfit)"
+    };
+    queue_vise_page(
+        MODAL_KIND_CRIB,
+        display_name,
+        &body,
+        [accept, "Have Sex (Completely Nude)", "Not Now"],
     );
+    tracing::info!("intimacy[VISE]: queued companion crib page ({display_name}, male={is_male_partner})");
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Street Escort client negotiation.
@@ -269,16 +330,15 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
     if let Ok(o) = std::ffi::CString::new(bbc_mods::i18n::translate("Car Session (Naked) - ${amount}").replace("{amount}", &naked_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(Box::leak(o.into_boxed_c_str())));
     }
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_STREET, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_STREET_TITLE,
-        TXT_STREET_BODY,
-        TXT_STREET_KEEP_OUTFIT,
-        TXT_STREET_NAKED,
-        TXT_STREET_DECLINE,
+    queue_vise_page(
+        MODAL_KIND_STREET,
+        "STREET CLIENT",
+        "The driver rolls down his window and asks what you're offering. Set your rate:",
+        [
+            &format!("Car Session (Keep Outfit) - ${keep_outfit_usd}"),
+            &format!("Car Session (Naked) - ${naked_usd}"),
+            "Wave Him Off",
+        ],
     );
     tracing::info!(
         "intimacy: queued native in-game street escort negotiation modal (${keep_outfit_usd} / ${naked_usd})"
@@ -290,25 +350,15 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     if is_modal_open() {
         return;
     }
-    let title_cstr: &'static std::ffi::CStr = match (is_club, club_name) {
-        (true, Some("Jack of Hearts")) => c"JACK OF HEARTS",
-        (true, Some("Delights Cabaret")) => c"DELIGHTS CABARET",
-        (true, Some("NINE1NINE")) => c"NINE1NINE",
-        (true, Some("The Vault")) => c"THE VAULT",
-        (true, Some("Doigt d'Or")) => c"DOIGT D'OR",
-        (true, Some("Malibu Club")) => c"MALIBU CLUB",
-        (true, Some("Vice Strip Club")) => c"VICE STRIP CLUB",
-        (true, Some("Shore Club")) => c"SHORE CLUB",
-        (true, Some("The Rusty Anchor")) => c"THE RUSTY ANCHOR",
-        (true, Some("Thirty Wolf")) => c"THIRTY WOLF",
-        (true, Some("Jacob's Tavern")) => c"JACOB'S TAVERN",
-        (true, _) => c"CLUB FLIRT",
-        (false, _) => c"VICE CITY FLIRT",
+    let title: String = match (is_club, club_name) {
+        (true, Some(club)) => club.to_uppercase(),
+        (true, _) => "CLUB FLIRT".to_owned(),
+        (false, _) => "VICE CITY FLIRT".to_owned(),
     };
-    let body_cstr: &'static std::ffi::CStr = if is_club {
-        c"She catches your eye across the club floor. How do you make your move?"
+    let body = if is_club {
+        "She catches your eye across the club floor. How do you make your move?"
     } else {
-        c"You catch her eye on the street. Shoot your shot:"
+        "You catch her eye on the street. Shoot your shot:"
     };
     let smooth_cstr: &'static std::ffi::CStr = if is_club {
         c"Smooth Line — Offer a Drink & Invite Her Out"
@@ -320,20 +370,17 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     } else {
         c"Bold Move — Invite Her Straight Back to Yours"
     };
-    bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title_cstr));
-    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(body_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(smooth_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(bold_cstr));
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_FLIRT, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_FLIRT_TITLE,
-        TXT_FLIRT_BODY,
-        TXT_FLIRT_SMOOTH,
-        TXT_FLIRT_BOLD,
-        TXT_FLIRT_BACK,
+    queue_vise_page(
+        MODAL_KIND_FLIRT,
+        &title,
+        body,
+        [
+            smooth_cstr.to_str().unwrap_or("Smooth Flirt (Safer)"),
+            bold_cstr.to_str().unwrap_or("Bold Invite Home (Riskier)"),
+            "Walk Away",
+        ],
     );
     tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
 }
@@ -352,16 +399,15 @@ pub fn open_flirt_chat_modal(
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(her_line));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(accept));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(option));
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_FLIRT, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_FLIRT_TITLE,
-        TXT_FLIRT_BODY,
-        TXT_FLIRT_SMOOTH,
-        TXT_FLIRT_BOLD,
-        TXT_FLIRT_BACK,
+    queue_vise_page(
+        MODAL_KIND_FLIRT,
+        title.to_str().unwrap_or("FLIRT"),
+        her_line.to_str().unwrap_or(""),
+        [
+            accept.to_str().unwrap_or(""),
+            option.to_str().unwrap_or(""),
+            "Walk Away",
+        ],
     );
 }
 
@@ -373,16 +419,15 @@ pub fn open_club_clockin_modal(club_name: &str) {
     let title = bbc_mods::i18n::translate_owned(club_name).to_uppercase();
     let title = std::ffi::CString::new(title).expect("native prompt title must not contain NUL bytes");
     bbc_mods::pause_entries::set_label(TXT_CLUB_CLOCKIN_TITLE, Some(Box::leak(title.into_boxed_c_str())));
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_CLUB_CLOCKIN, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_CLUB_CLOCKIN_TITLE,
-        TXT_CLUB_CLOCKIN_BODY,
-        TXT_CLUB_CLOCKIN_LINGERIE,
-        TXT_CLUB_CLOCKIN_KEEP,
-        TXT_CLUB_CLOCKIN_CANCEL,
+    queue_vise_page(
+        MODAL_KIND_CLUB_CLOCKIN,
+        club_name,
+        "Ready to clock in for your stripper shift? Choose your stage outfit:",
+        [
+            "Clock In (Stage Lingerie)",
+            "Clock In (Keep Current Outfit)",
+            "Not Now",
+        ],
     );
     tracing::info!("intimacy[club]: queued native clock-in modal for '{club_name}'");
 }
@@ -398,16 +443,15 @@ pub fn open_club_offer_modal(lap_usd: u32, vip_usd: u32) {
     if let Ok(o) = std::ffi::CString::new(bbc_mods::i18n::translate("VIP Happy Ending - ${amount}").replace("{amount}", &vip_usd.to_string())) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_OFFER_VIP, Some(Box::leak(o.into_boxed_c_str())));
     }
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_CLUB_OFFER, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_CLUB_OFFER_TITLE,
-        TXT_CLUB_OFFER_BODY,
-        TXT_CLUB_OFFER_LAP,
-        TXT_CLUB_OFFER_VIP,
-        TXT_CLUB_OFFER_CANCEL,
+    queue_vise_page(
+        MODAL_KIND_CLUB_OFFER,
+        "PRIVATE DANCE",
+        "Invite this patron to a VIP booth? Set your offer:",
+        [
+            &format!("Standard Lap Dance - ${lap_usd}"),
+            &format!("VIP Happy Ending - ${vip_usd}"),
+            "Never Mind",
+        ],
     );
     tracing::info!("intimacy[club]: queued native private dance offer modal (${lap_usd} / ${vip_usd})");
 }
@@ -421,16 +465,15 @@ pub fn open_club_upsell_modal(bonus_usd: u32, strip_label: &str) {
         bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(Box::leak(a.into_boxed_c_str())));
     }
     set_localized_label(TXT_CLUB_UPSELL_STRIP, strip_label);
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_CLUB_UPSELL, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_CLUB_UPSELL_TITLE,
-        TXT_CLUB_UPSELL_BODY,
-        TXT_CLUB_UPSELL_HAPPY,
-        TXT_CLUB_UPSELL_STRIP,
-        TXT_CLUB_UPSELL_CANCEL,
+    queue_vise_page(
+        MODAL_KIND_CLUB_UPSELL,
+        "VIP BOOTH",
+        "He's hooked on your dance. Take it further right here in the VIP booth?",
+        [
+            &format!("Offer Happy Ending (+${bonus_usd})"),
+            strip_label,
+            "Keep Dancing",
+        ],
     );
     tracing::info!("intimacy[club]: queued native VIP booth upsell modal (+${bonus_usd}, strip='{strip_label}')");
 }
@@ -444,16 +487,15 @@ pub fn open_lucia_listing_modal(status_summary: &str) {
         "Current status: {status_summary}. Choose your Fappages incall rates or pause incoming requests:"
     );
     set_localized_label(TXT_LUCIA_LISTING_BODY, &body);
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_LUCIA_LISTING, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_LUCIA_LISTING_TITLE,
-        TXT_LUCIA_LISTING_BODY,
-        TXT_LUCIA_LISTING_STD,
-        TXT_LUCIA_LISTING_VIP,
-        TXT_LUCIA_LISTING_PAUSE,
+    queue_vise_page(
+        MODAL_KIND_LUCIA_LISTING,
+        "FAPPAGES — MY ESCORT LISTING",
+        &body,
+        [
+            "Go Online — Standard Rates ($250-$450)",
+            "Go Online — VIP Rates ($400-$750)",
+            "Pause My Listing (Offline)",
+        ],
     );
     tracing::info!("intimacy/fappages: queued native Lucia listing modal ({status_summary})");
 }
@@ -483,16 +525,11 @@ pub fn open_incall_couch_modal(client_name: &str, rate_usd: u32, already_paid_ba
     };
     set_localized_label(TXT_INCALL_COUCH_LAP, &lap_str);
     set_localized_label(TXT_INCALL_COUCH_VIP, &vip_str);
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_INCALL_COUCH, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_INCALL_COUCH_TITLE,
-        TXT_INCALL_COUCH_BODY,
-        TXT_INCALL_COUCH_LAP,
-        TXT_INCALL_COUCH_VIP,
-        TXT_INCALL_COUCH_CANCEL,
+    queue_vise_page(
+        MODAL_KIND_INCALL_COUCH,
+        client_name,
+        &body,
+        [&lap_str, &vip_str, "Not Now"],
     );
     tracing::info!(
         "intimacy[incall]: queued apartment couch modal for '{client_name}' (rate=${rate_usd}, paid_base={already_paid_base})"
@@ -525,16 +562,11 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
     };
     set_localized_label(TXT_INCALL_STAND_DANCE, &dance_str);
     set_localized_label(TXT_INCALL_STAND_VIP, &vip_str);
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_INCALL_STANDING, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_INCALL_STAND_TITLE,
-        TXT_INCALL_STAND_BODY,
-        TXT_INCALL_STAND_DANCE,
-        TXT_INCALL_STAND_VIP,
-        TXT_INCALL_STAND_CANCEL,
+    queue_vise_page(
+        MODAL_KIND_INCALL_STANDING,
+        client_name,
+        &body,
+        [&dance_str, &vip_str, "Not Now"],
     );
     tracing::info!(
         "intimacy[incall]: queued apartment standing show modal for '{client_name}' (rate=${rate_usd}, paid_base={already_paid_base})"
@@ -546,16 +578,11 @@ pub fn open_crib_choice_modal() {
     if is_modal_open() {
         return;
     }
-    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    MODAL_FROM_MISSION.store(false, Ordering::Release);
-    MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_KITCHEN_TITLE,
-        TXT_CRIB_BODY,
-        TXT_CHOICE_BIKINI,
-        TXT_CHOICE_NUDE,
-        TXT_CHOICE_DECLINE,
+    queue_vise_page(
+        MODAL_KIND_CRIB,
+        "MANDY",
+        "Mandy leans in close at your place. How do you want to spend time with her?",
+        ["Have Sex (Her Bikini)", "Have Sex (Completely Nude)", "Not Now"],
     );
     tracing::info!("intimacy: queued native in-game crib hangout modal choice dialog");
 }
@@ -578,6 +605,10 @@ pub(crate) fn on_modal_posted(handle: u32) {
 pub fn dismiss_kitchen_choice_modal() {
     MODAL_PENDING_OPEN.store(false, Ordering::Release);
     crate::mandy_sink::release_modal_pause_token();
+    if crate::vise_bridge::page_busy() {
+        crate::vise_bridge::request_close_page();
+        return;
+    }
     let handle = MODAL_HANDLE.swap(0, Ordering::AcqRel);
     if handle != 0 {
         crate::undress::request_dismiss_modal(handle);
@@ -669,7 +700,10 @@ pub fn take_incall_standing_choice() -> Option<KitchenChoice> {
 /// choice modal is open, records the chosen option, dismisses the modal cleanly, and swallows the
 /// event so no vanilla feed handler reacts to our custom modal.
 pub extern "system" fn hook_ui_event_dispatch(bus: usize, event: usize) {
-    if is_modal_open() && is_valid_ptr(event) {
+    if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_MISSION
+        && is_modal_open()
+        && is_valid_ptr(event)
+    {
         let channel = unsafe { rd::<u32>(event + 0x08) }.unwrap_or(u32::MAX);
         if channel == UI_CHANNEL_FEED {
             let data = unsafe { rd::<usize>(event + 0x18) }.unwrap_or(0);
@@ -707,6 +741,13 @@ mod tests {
         assert_eq!(map_feed_event_hash(HASH_FEED_OPTION), Some(KitchenChoice::Nude));
         assert_eq!(map_feed_event_hash(HASH_FEED_BACK), Some(KitchenChoice::Decline));
         assert_eq!(map_feed_event_hash(0xDEAD_BEEF), None);
+    }
+
+    #[test]
+    fn maps_vise_page_slots_to_accept_cancel_option() {
+        assert_eq!(page_choice_code(1), CHOICE_BIKINI);
+        assert_eq!(page_choice_code(2), CHOICE_DECLINE);
+        assert_eq!(page_choice_code(3), CHOICE_NUDE);
     }
 
     #[test]

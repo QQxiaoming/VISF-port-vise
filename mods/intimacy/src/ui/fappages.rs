@@ -1160,7 +1160,6 @@ static PENDING_DETAILS_NOTIFY: AtomicBool = AtomicBool::new(false);
 static FAPPAGES_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 static AD_OPENED_AT_MS: AtomicU64 = AtomicU64::new(0);
 static BACK_RETURNED_AT_MS: AtomicU64 = AtomicU64::new(0);
-static BOOK_INPUT_ARMED: AtomicBool = AtomicBool::new(false);
 static LOGGED_REDIRECTS: AtomicU32 = AtomicU32::new(0);
 
 // =================================================================================================
@@ -1855,26 +1854,16 @@ pub fn pump_prompt_script_thread_locked() {
     }
 }
 
-/// Release-armed latch for booking on `app_news_article` (works on Xbox, DualSense, and KB+M).
-/// Ensures the `A`/`Enter`/click that opened the ad from the feed never immediately double-triggers
-/// booking; once all book inputs are released and >= 220ms have elapsed, the next press triggers booking.
-pub fn step_book_input(now_ms: u64, any_book_held: bool, any_book_pressed: bool, prompt_triggered: bool) -> bool {
+/// Accepts the native phone booking prompt after the feed-open transition has settled.
+pub fn step_book_input(now_ms: u64, prompt_triggered: bool) -> bool {
     if !wants_book_prompt() {
-        BOOK_INPUT_ARMED.store(false, Ordering::Release);
         return false;
     }
     let opened_at = AD_OPENED_AT_MS.load(Ordering::Acquire);
     if now_ms.saturating_sub(opened_at) < 220 {
         return false;
     }
-    if !BOOK_INPUT_ARMED.load(Ordering::Acquire) {
-        if !any_book_held {
-            BOOK_INPUT_ARMED.store(true, Ordering::Release);
-        }
-        return false;
-    }
-    if any_book_pressed || prompt_triggered {
-        BOOK_INPUT_ARMED.store(false, Ordering::Release);
+    if prompt_triggered {
         return true;
     }
     false
@@ -2671,7 +2660,6 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 }
                 load_ad_into_details(idx);
                 AD_OPENED_AT_MS.store(now, Ordering::Release);
-                BOOK_INPUT_ARMED.store(false, Ordering::Release);
                 VIEW_STATE.store(FappagesView::AdDetail as u8, Ordering::Release);
                 let ok = request_cellphone_transition(TRANS_TO_NEWS_ARTICLE);
                 tracing::info!(
@@ -2688,7 +2676,6 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
     // 3. Inside Fappages Ad Detail (`app_news_article`)
     if view == FappagesView::AdDetail as u8 {
         if is_exit_event_hash(hash_param) || is_exit_event_hash(event_hash) {
-            BOOK_INPUT_ARMED.store(false, Ordering::Release);
             BACK_RETURNED_AT_MS.store(crate::now_ms(), Ordering::Release);
             VIEW_STATE.store(FappagesView::Feed as u8, Ordering::Release);
             let ok = request_cellphone_transition(TRANS_ARTICLE_BACK);

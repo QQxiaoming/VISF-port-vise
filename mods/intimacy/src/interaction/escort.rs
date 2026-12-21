@@ -690,6 +690,7 @@ struct EscortState {
     spawn_model_req: Option<Box<PinnedPedModelReq>>,
     spawn_look_checked: bool,
     spawn_look12: Option<[u8; 12]>,
+    spawn_look_request_id: u64,
     spawn_look_wait_ms: u64,
     pending_release_model_req: bool,
     pullup_pos: Vec3,
@@ -790,6 +791,7 @@ impl EscortState {
             spawn_target_veh: 0,
             spawn_model_req: None,
             spawn_look_checked: false,
+            spawn_look_request_id: 0,
             spawn_look12: None,
             spawn_look_wait_ms: 0,
             pending_release_model_req: false,
@@ -2313,6 +2315,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.spawn_target_veh = 0;
     st.spawn_look_checked = false;
     st.spawn_look12 = None;
+    st.spawn_look_request_id = 0;
     st.spawn_look_wait_ms = 0;
     if st.spawn_model_req.is_some() {
         st.pending_release_model_req = true;
@@ -2644,13 +2647,11 @@ pub fn on_scene_stopped(user_exit: bool) {
 // ============================================================================
 
 /// Runs once per frame from `lib.rs::tick_frame`.
-/// `twerk_toggle_pressed`: `true` when the player presses the interaction control while holding aim.
 /// `twerk_aim_held`: `true` while the aim / target-lock control is held, showing the street-twerk prompt.
 pub fn tick_frame(
     game_foreground: bool,
     game_paused: bool,
     scene_active: bool,
-    twerk_toggle_pressed: bool,
     twerk_aim_held: bool,
 ) {
     let now = crate::now_ms();
@@ -2811,7 +2812,7 @@ pub fn tick_frame(
     // Poll native CUiPrompt slots [6..9] ONLY when `strip_club` does not own them this frame.
     let (p_primary, p_secondary, p_cancel) = if club_owns_prompts {
         (false, false, false)
-    } else if followup_blocked || twerk_toggle_pressed {
+    } else if followup_blocked {
         crate::prompt::reset_escort_latches();
         (false, false, false)
     } else {
@@ -2865,7 +2866,7 @@ pub fn tick_frame(
 
     // 2) Start Street Twerk (`RMB + F` on KB or `LT + Y` on Controller)
     let mut just_started_twerk = false;
-    if twerk_toggle_pressed
+    if p_primary
         && in_veh.is_none()
         && !companion_active
         && st.nearby_pole.is_none()
@@ -2897,7 +2898,7 @@ pub fn tick_frame(
             "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
             st.solicit
         );
-    } else if twerk_toggle_pressed
+    } else if p_cancel
         && in_veh.is_none()
         && !companion_active
         && st.nearby_pole.is_none()
@@ -3190,6 +3191,7 @@ pub fn tick_frame(
                         st.spawn_target_veh = veh;
                         st.spawn_look_checked = false;
                         st.spawn_look12 = None;
+                        st.spawn_look_request_id = 0;
                         st.spawn_look_wait_ms = 0;
                         if st.spawn_model_req.is_none() {
                             st.spawn_model_req = Some(PinnedPedModelReq::new_boxed());
@@ -4026,6 +4028,13 @@ fn can_start_street_twerk(st: &EscortState, indoors: bool) -> bool {
 }
 
 fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
+    if undress::outfit_transition_busy(player) {
+        tracing::info!(
+            "intimacy[outfit]: ignored transition request while clothing request is pending ped={player:#x}"
+        );
+        return;
+    }
+    let previous = st.solo_outfit;
     st.solo_outfit = match st.solo_outfit {
         SoloOutfitStage::Clothed => SoloOutfitStage::TopOff,
         SoloOutfitStage::TopOff => SoloOutfitStage::FullNude,
@@ -4033,6 +4042,7 @@ fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
     };
     match st.solo_outfit {
         SoloOutfitStage::Clothed => {
+            undress::clear_strip_target(player);
             if crate::strip_club::is_on_shift() {
                 crate::strip_club::reapply_shift_outfit(player);
                 undress::request_toast("OUTFIT", "Stage outfit restored", 2.0);
@@ -4050,6 +4060,11 @@ fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
             undress::request_toast("OUTFIT", "Full nude", 2.0);
         }
     }
+    tracing::info!(
+        "intimacy[outfit]: solo cycle ped={player:#x} {:?} -> {:?}",
+        previous,
+        st.solo_outfit
+    );
 }
 
 fn solo_outfit_action_label(stage: SoloOutfitStage) -> &'static str {
@@ -4061,7 +4076,9 @@ fn solo_outfit_action_label(stage: SoloOutfitStage) -> &'static str {
 }
 
 fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
-    lock_blocked && (st.dance_mode == DanceMode::StreetTwerk || st.solicit != SolicitPhase::Idle)
+    lock_blocked
+        && st.dance_mode == DanceMode::None
+        && st.solicit != SolicitPhase::Idle
 }
 
 fn compute_desired_prompts(
@@ -4350,7 +4367,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         if has_look_loaded(model_idx, &l) {
                             look_ready = true;
                         } else {
-                            undress::request_preload_look(model_idx, l);
+                            st.spawn_look_request_id =
+                                undress::request_preload_look(model_idx, l);
                             st.spawn_look_wait_ms = 0;
                         }
                     } else {
@@ -4359,7 +4377,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 } else if let Some(l) = st.spawn_look12 {
                     if st.spawn_look_wait_ms == 0 {
                         if let Some((resolved, loaded_now)) =
-                            undress::take_preloaded_look(model_idx)
+                            undress::take_preloaded_look(st.spawn_look_request_id)
                         {
                             st.spawn_look12 = Some(resolved);
                             if loaded_now {
@@ -4368,9 +4386,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 st.spawn_look_wait_ms = now_ms.max(1);
                             }
                         }
-                    } else if has_look_loaded(model_idx, &l)
-                        || now_ms.saturating_sub(st.spawn_look_wait_ms) >= 1_500
-                    {
+                    } else if has_look_loaded(model_idx, &l) {
+                        look_ready = true;
+                    } else if now_ms.saturating_sub(st.spawn_look_wait_ms) >= 1_500 {
+                        tracing::warn!(
+                            "intimacy[escort]: exact look remained unloaded for 1.5s; using native stock look"
+                        );
+                        st.spawn_look12 = None;
                         look_ready = true;
                     }
                 } else {
@@ -5745,13 +5767,13 @@ mod tests {
         let mut state = EscortState::new();
         state.solicit = SolicitPhase::FollowToCar;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
 
         state.deal_cancelled = true;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
             (None, None, None)
         );
     }
@@ -5762,22 +5784,26 @@ mod tests {
         assert!(can_start_street_twerk(&state, false));
         assert!(!can_start_street_twerk(&state, true));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, true, false),
             (Some("Start Street Twerk"), None, Some("Strip Top"))
         );
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, true),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, true, true),
             (None, None, None)
         );
 
         state.dance_mode = DanceMode::StreetTwerk;
         assert!(!can_start_street_twerk(&state, false));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
-            (None, None, None)
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, true, false),
+            (
+                Some("Next Twerk Style"),
+                Some("Strip Top"),
+                Some("Stop Twerking")
+            )
         );
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false).0,
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false).0,
             Some("Next Twerk Style")
         );
 
@@ -5785,11 +5811,11 @@ mod tests {
         state.solicit = SolicitPhase::FollowToCar;
         assert!(!can_start_street_twerk(&state, false));
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, true, false),
             (None, None, None)
         );
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
     }
@@ -5804,7 +5830,7 @@ mod tests {
         ] {
             state.solo_outfit = stage;
             assert_eq!(
-                compute_desired_prompts(&state, Vec3::ZERO, None, false, true, false, false,),
+                compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, false, false),
                 (Some("Start Street Twerk"), None, Some(label),)
             );
         }

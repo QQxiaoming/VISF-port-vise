@@ -3,7 +3,7 @@ name = "visf-vise-plugin"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Experimental VISE plugin entry point for VISF"
+description = "VISE-native entry point for VISF"
 
 [lib]
 name = "visf_vise"

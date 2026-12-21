@@ -217,12 +217,6 @@ impl PadState {
                 || self.cur.right_trigger > 30)
     }
 
-    /// True on the frame `btn` transitions up -> down with neither `LB` nor `RB` held.
-    #[inline]
-    pub fn pressed(&self, btn: u32) -> bool {
-        self.bind_pressed_ex(0, btn, BTN_LB | BTN_RB)
-    }
-
     /// True on the frame the full `(modifier | btn)` combo transitions into the held state
     /// (works whether `modifier` or `btn` lands first, and re-fires cleanly when tapping `btn`
     /// while keeping `modifier` held). For singular binds (`modifier == 0`), excludes `LB | RB`.

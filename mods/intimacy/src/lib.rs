@@ -16,37 +16,79 @@
 //! - `Numpad 1` / `Numpad 3`: Adjust Jason's erection angle down / up (`-35..+45 deg`)
 //! - `F10` or `Backspace`: End scene cleanly, restore outfits & camera, hand mission back cleanly
 
+#[path = "animation/audio.rs"]
 mod audio;
-mod bootycall;
+#[path = "animation/camera.rs"]
 mod camera;
-mod dualsense;
-mod escort;
+#[path = "animation/face.rs"]
 mod face;
-mod fappages;
-mod female_skin_table;
-mod flirt;
-mod furniture;
-mod furniture_catalog;
-mod gamepad;
-mod haptics;
-mod keybinds;
-mod male_skin_table;
-mod mandy_sink;
-mod math;
-mod mouse;
-mod native_ui;
+#[path = "animation/pack.rs"]
 mod pack;
-mod pester;
-mod phone;
-mod prompt;
-mod rva;
+#[path = "animation/skeleton.rs"]
 mod skeleton;
-mod strangers;
 mod strangers_frame;
-mod strangers_photo;
 mod strangers_textures;
+
+#[path = "input/dualsense.rs"]
+mod dualsense;
+#[path = "input/action_map.rs"]
+mod action_map;
+#[path = "input/gamepad.rs"]
+mod gamepad;
+#[path = "input/haptics.rs"]
+mod haptics;
+#[path = "input/keybinds.rs"]
+mod keybinds;
+#[path = "input/mouse.rs"]
+mod mouse;
+
+#[path = "interaction/bootycall.rs"]
+mod bootycall;
+#[path = "interaction/escort.rs"]
+mod escort;
+#[path = "interaction/flirt.rs"]
+mod flirt;
+#[path = "interaction/strip_club.rs"]
 mod strip_club;
+#[path = "interaction/targeted_interaction.rs"]
+mod targeted_interaction;
+
+#[path = "people/female_skin_table.rs"]
+mod female_skin_table;
+#[path = "people/male_skin_table.rs"]
+mod male_skin_table;
+#[path = "people/strangers.rs"]
+mod strangers;
+#[path = "people/strangers_photo.rs"]
+mod strangers_photo;
+#[path = "people/undress.rs"]
 mod undress;
+
+#[path = "runtime/mandy_sink.rs"]
+mod mandy_sink;
+#[path = "runtime/rva.rs"]
+mod rva;
+
+#[path = "ui/fappages.rs"]
+mod fappages;
+#[path = "ui/native_ui.rs"]
+mod native_ui;
+#[path = "ui/vise_bridge.rs"]
+mod vise_bridge;
+#[path = "ui/pester.rs"]
+mod pester;
+#[path = "ui/phone.rs"]
+mod phone;
+#[path = "ui/prompt.rs"]
+mod prompt;
+
+#[path = "util/math.rs"]
+mod math;
+
+#[path = "world/furniture.rs"]
+mod furniture;
+#[path = "world/furniture_catalog.rs"]
+mod furniture_catalog;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -54,12 +96,13 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_E, VK_F, VK_RETURN, VK_SHIFT, VK_SPACE,
+    GetAsyncKeyState, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use crate::math::Vec3;
 use crate::pack::{AnimPack, StripLevel};
+use crate::action_map::{SceneAction, SceneActionMap};
 use crate::rva::{
     BASE, ENTRY_AI_TASK_UPDATE, ENTRY_ANIM_DIR_UPDATE_MOTION, ENTRY_ANIM_SCENE_ENTITY_STAGE,
     ENTRY_ANIM_SCENE_EVENTS_STAGE, ENTRY_ANIM_SCENE_MGR_UPDATE, ENTRY_ANIM_SCENE_UPDATE_STAGE, ENTRY_AUD_SPEECH_PLAY,
@@ -398,17 +441,6 @@ impl KeyLatch {
         self.prev[vk as usize]
     }
 
-    #[inline]
-    fn pressed(&self, vk: i32) -> bool {
-        if vk == keybinds::VK_WHEEL_UP {
-            return self.wheel > 0;
-        }
-        if vk == keybinds::VK_WHEEL_DOWN {
-            return self.wheel < 0;
-        }
-        self.held(vk) && !self.prev_held(vk)
-    }
-
     /// Modifier-aware KB+M chord rising-edge check (exact mirror of `PadState::bind_pressed_ex`):
     /// - 2-input combo (`modifier != 0`): fires on rising edge when BOTH are held (or on wheel tick while modifier is held).
     /// - Singular key/mouse/wheel (`modifier == 0`): fires ONLY when no colliding modifier in `exclude_mods` is held.
@@ -541,16 +573,81 @@ fn is_kb_prompt_active(
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
 }
 
-fn followup_lock_input_blocked(keys: &KeyLatch, pad: &gamepad::PadState) -> bool {
-    keys.held(keybinds::VK_RBUTTON)
-        || keys.prev_held(keybinds::VK_RBUTTON)
-        || pad.any_held(gamepad::BTN_LT)
-        || pad.prev_any_held(gamepad::BTN_LT)
-}
-
 #[inline]
 fn should_suppress_iopad(foreground: bool, kb_any: bool, now_ms: u64, last_kb_ms: u64) -> bool {
     foreground && (kb_any || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) < 80))
+}
+
+fn followup_lock_input_blocked(current: bool, previous: bool) -> bool {
+    current || previous
+}
+
+fn resolve_native_aim(
+    native_held: bool,
+    physical_held: bool,
+    native_suppressed: bool,
+    was_ready: bool,
+) -> (bool, bool) {
+    if native_suppressed {
+        (physical_held, false)
+    } else if !native_held {
+        (false, true)
+    } else if was_ready {
+        (true, true)
+    } else {
+        (physical_held, false)
+    }
+}
+
+fn sample_scene_action_map(
+    binds: &keybinds::Bindings,
+    keys: &KeyLatch,
+    pad: &gamepad::PadState,
+    kb_mods: &keybinds::KbModSet,
+    pad_mods: u32,
+) -> SceneActionMap {
+    const ACTIONS: &[(SceneAction, keybinds::Action, Option<keybinds::PadAction>)] = &[
+        (SceneAction::EndScene, keybinds::Action::EndScene, Some(keybinds::PadAction::EndScene)),
+        (SceneAction::NextStage, keybinds::Action::NextStage, Some(keybinds::PadAction::NextStage)),
+        (SceneAction::PrevStage, keybinds::Action::PrevStage, Some(keybinds::PadAction::PrevStage)),
+        (SceneAction::NextPack, keybinds::Action::NextPack, Some(keybinds::PadAction::NextPack)),
+        (SceneAction::PrevPack, keybinds::Action::PrevPack, Some(keybinds::PadAction::PrevPack)),
+        (SceneAction::SpeedUp, keybinds::Action::SpeedUp, Some(keybinds::PadAction::SpeedUp)),
+        (SceneAction::SpeedDown, keybinds::Action::SpeedDown, Some(keybinds::PadAction::SpeedDown)),
+        (SceneAction::CycleCamera, keybinds::Action::CycleCamera, Some(keybinds::PadAction::CycleCamera)),
+        (SceneAction::CycleOutfit, keybinds::Action::CycleOutfit, Some(keybinds::PadAction::CycleOutfit)),
+        (SceneAction::ErectDown, keybinds::Action::ErectDown, Some(keybinds::PadAction::ErectDown)),
+        (SceneAction::ErectUp, keybinds::Action::ErectUp, Some(keybinds::PadAction::ErectUp)),
+        (SceneAction::NudgeTarget, keybinds::Action::NudgeTarget, None),
+        (SceneAction::NudgeLeft, keybinds::Action::NudgeLeft, None),
+        (SceneAction::NudgeRight, keybinds::Action::NudgeRight, None),
+        (SceneAction::NudgeForward, keybinds::Action::NudgeForward, None),
+        (SceneAction::NudgeBack, keybinds::Action::NudgeBack, None),
+        (SceneAction::NudgeDown, keybinds::Action::NudgeDown, None),
+        (SceneAction::NudgeUp, keybinds::Action::NudgeUp, None),
+        (SceneAction::NudgeRotLeft, keybinds::Action::NudgeRotLeft, None),
+        (SceneAction::NudgeRotRight, keybinds::Action::NudgeRotRight, None),
+        (SceneAction::NudgeReset, keybinds::Action::NudgeReset, None),
+        (SceneAction::ResetPos, keybinds::Action::MoveMod, Some(keybinds::PadAction::ResetPos)),
+    ];
+
+    let mut map = SceneActionMap::none();
+    for &(scene_action, kb_action, pad_action) in ACTIONS {
+        let kb_pressed = if scene_action == SceneAction::ResetPos {
+            false
+        } else {
+            keys.action_pressed_ex(binds, kb_action, kb_mods.as_slice())
+        };
+        let pad_pressed = pad_action.is_some_and(|action| {
+            let bind = binds.get_pad(action);
+            pad.bind_pressed_ex(bind.modifier, bind.button, pad_mods)
+        });
+        map.set(scene_action, kb_pressed || pad_pressed);
+        if kb_pressed && binds.get(kb_action).uses_wheel() {
+            map.mark_wheel_consumed();
+        }
+    }
+    map
 }
 
 /// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
@@ -1492,23 +1589,26 @@ fn tick_frame() {
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
-    if foreground && !active && !game_paused && pester::is_strangers_deck_open()
-        && (pad.pressed(gamepad::BTN_Y) || keys.pressed(0x2E)) {
-        pester::on_remove_pressed(now);
-    }
-
     static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+    static NATIVE_AIM_HELD: AtomicBool = AtomicBool::new(false);
+    static NATIVE_AIM_READY: AtomicBool = AtomicBool::new(true);
     let rmb_held = keys.held(keybinds::VK_RBUTTON);
     let lt_held = pad.held(gamepad::BTN_LT);
-    let entry_kb_pressed = rmb_held && keys.pressed(VK_F as i32);
-    let entry_pad_pressed = lt_held && pad.pressed(gamepad::BTN_Y);
-    let followup_blocked = !active && followup_lock_input_blocked(&keys, &pad);
+    let physical_aim_held = rmb_held || lt_held;
+    let native_aim_input_suppressed = rva::native_aim_input_suppressed();
+    let native_aim_held = unsafe { rva::native_control_down("INPUT_AIM") };
+    let (aim_held, native_aim_ready) = resolve_native_aim(
+        native_aim_held,
+        physical_aim_held,
+        native_aim_input_suppressed,
+        NATIVE_AIM_READY.load(Ordering::Acquire),
+    );
+    NATIVE_AIM_READY.store(native_aim_ready, Ordering::Release);
+    let aim_prev = NATIVE_AIM_HELD.swap(aim_held, Ordering::AcqRel);
+    let followup_blocked = !active && followup_lock_input_blocked(aim_held, aim_prev);
     FOLLOWUP_LOCK_BLOCKED.store(followup_blocked, Ordering::Release);
-    if (rmb_held || lt_held)
-        && (keys.pressed(keybinds::VK_RBUTTON)
-            || pad.pressed(gamepad::BTN_LT)
-            || entry_kb_pressed
-            || entry_pad_pressed
+    if aim_held
+        && ((aim_held && !aim_prev)
             || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 1_000)
     {
         LAST_LOCK_INPUT_DIAG_MS.store(now, Ordering::Relaxed);
@@ -1524,7 +1624,7 @@ fn tick_frame() {
         let visible_slots = prompt::diagnostic_visible_slots();
         let entry_arbitration = prompt::diagnostic_entry_arbitration();
         tracing::info!(
-            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} f_pressed={entry_kb_pressed} y_pressed={entry_pad_pressed} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            "intimacy[lock-diag]: character={character} native_raw={native_aim_held} native_suppressed={native_aim_input_suppressed} native_aim={aim_held} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
             is_kbm_input_active(),
             binds.crib_used_pad_modifiers(),
             binds.crib_used_kb_modifiers().as_slice(),
@@ -1536,21 +1636,9 @@ fn tick_frame() {
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
     if fappages_book_visible || pester_match_visible {
         let prompt_fired = prompt::poll_phone_book_triggered();
-        let any_held = pad.held(gamepad::BTN_A)
-            || pad.held(gamepad::BTN_Y)
-            || keys.held(VK_RETURN as i32)
-            || keys.held(VK_SPACE as i32)
-            || keys.held(VK_E as i32)
-            || keys.held(VK_F as i32);
-        let any_pressed = pad.pressed(gamepad::BTN_A)
-            || pad.pressed(gamepad::BTN_Y)
-            || keys.pressed(VK_RETURN as i32)
-            || keys.pressed(VK_SPACE as i32)
-            || keys.pressed(VK_E as i32)
-            || keys.pressed(VK_F as i32);
-        if fappages_book_visible && fappages::step_book_input(now, any_held, any_pressed, prompt_fired) {
+        if fappages_book_visible && fappages::step_book_input(now, prompt_fired) {
             fappages::on_book_prompt_triggered();
-        } else if pester_match_visible && pester::step_match_message_input(now, any_held, any_pressed, prompt_fired) {
+        } else if pester_match_visible && pester::step_match_message_input(now, prompt_fired) {
             pester::on_match_message_triggered();
         }
     } else {
@@ -1579,16 +1667,30 @@ fn tick_frame() {
     let dismiss_kb_is_combo = dismiss_k.0.modifier != 0 || dismiss_k.1.modifier != 0;
     let dismiss_p = binds.get_pad(keybinds::PadAction::SendHome);
 
-    let spend_custom = !followup_blocked && crib_vis
-        && (kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods)
-            || pad_act_ex(keybinds::PadAction::SpendTime, crib_mods));
-    let dismiss_kb_pressed = !followup_blocked && !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
+    let spend_kb_pressed = !followup_blocked
+        && crib_vis
+        && spend_kb_custom
+        && kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods);
+    let spend_pad_fallback = !followup_blocked
+        && crib_vis
+        && spend_p != keybinds::PadBind::NONE
+        && !prompt::slot_pad_matched(0)
+        && pad_act_ex(keybinds::PadAction::SpendTime, crib_mods);
+    let spend_custom = spend_kb_pressed || spend_pad_fallback;
+    let dismiss_kb_pressed = !followup_blocked
+        && !active
+        && !game_paused
+        && dismiss_kb_custom
+        && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
     let dismiss_pad_pressed =
         !followup_blocked && !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
+    let dismiss_pad_fallback = dismiss_p != keybinds::PadBind::NONE
+        && !prompt::slot_pad_matched(1)
+        && dismiss_pad_pressed;
     // Singular binds (e.g. `R`/`V`/`C` on KB or `Y`/`X` on pad) only dismiss at the crib while the
     // prompt is shown so reloading, entering cars, or jumping outside the crib never accidentally
     // dismisses Mandy/escorts; 2-input combos (e.g. `Ctrl+R`, `LB+X`, `LT+X`) dismiss anytime.
-    let dismiss_crib = crib_vis && (dismiss_kb_pressed || dismiss_pad_pressed);
+    let dismiss_crib = crib_vis && (dismiss_kb_pressed || dismiss_pad_fallback);
     let dismiss_anytime = !active
         && !game_paused
         && bootycall::active_companion_ped().is_some()
@@ -1648,23 +1750,17 @@ fn tick_frame() {
         dismiss_anytime,
     );
 
-    let twerk_aim_held = !active
-        && !game_paused
-        && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
-    let kb_twerk_toggle = twerk_aim_held && entry_kb_pressed;
-    let pad_twerk_toggle = twerk_aim_held && entry_pad_pressed;
+    let twerk_aim_held = !active && !game_paused && aim_held;
     strip_club::tick_frame(
         true,
         game_paused,
         active,
         twerk_aim_held,
-        entry_kb_pressed || entry_pad_pressed,
     );
     escort::tick_frame(
         true,
         game_paused,
         active,
-        kb_twerk_toggle || pad_twerk_toggle,
         twerk_aim_held,
     );
     flirt::tick_frame(
@@ -1672,18 +1768,7 @@ fn tick_frame() {
         game_paused,
         active,
         twerk_aim_held,
-        entry_kb_pressed || entry_pad_pressed,
     );
-    if entry_kb_pressed || entry_pad_pressed {
-        tracing::info!(
-            "intimacy[flirt-input]: physical frame source kb={} pad={} rmb={} lt={} kbm={}",
-            entry_kb_pressed,
-            entry_pad_pressed,
-            rmb_held,
-            lt_held,
-            is_kbm_input_active(),
-        );
-    }
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
@@ -1954,16 +2039,9 @@ fn tick_frame() {
         mute_dualsense_outputs();
         return;
     }
-    let mut wheel_consumed = false;
-    let check_kb_scene = |a: keybinds::Action, wc: &mut bool| -> bool {
-        let hit = kb_act_ex(a, &scene_kb_mods);
-        if hit && binds.get(a).uses_wheel() {
-            *wc = true;
-        }
-        hit
-    };
-    let exit_pressed = check_kb_scene(keybinds::Action::EndScene, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::EndScene, scene_mods);
+    let scene_actions = sample_scene_action_map(&binds, &keys, &pad, &scene_kb_mods, scene_mods);
+    let wheel_consumed = scene_actions.wheel_consumed();
+    let exit_pressed = scene_actions.pressed(SceneAction::EndScene);
     match step_pending_user_exit(
         now,
         PENDING_USER_EXIT_AT_MS.load(Ordering::Acquire),
@@ -1983,27 +2061,17 @@ fn tick_frame() {
         }
         PendingExitStep::Waiting | PendingExitStep::Idle => {}
     }
-    if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::NextStage, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::NextStage) {
         switch_stage(1);
-    } else if check_kb_scene(keybinds::Action::PrevStage, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::PrevStage, scene_mods)
-    {
+    } else if scene_actions.pressed(SceneAction::PrevStage) {
         switch_stage(-1);
     }
-    if check_kb_scene(keybinds::Action::NextPack, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::NextPack, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::NextPack) {
         switch_pack_delta(1);
-    } else if check_kb_scene(keybinds::Action::PrevPack, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::PrevPack, scene_mods)
-    {
+    } else if scene_actions.pressed(SceneAction::PrevPack) {
         switch_pack_delta(-1);
     }
-    if check_kb_scene(keybinds::Action::SpeedUp, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::SpeedUp) {
         if let Ok(mut s) = SESSION.lock() {
             s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
             USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
@@ -2012,9 +2080,7 @@ fn tick_frame() {
             scene_toast("INTIMACY", &bbc_mods::i18n::translate("Speed: {speed}x").replace("{speed}", &format!("{:.1}", s.speed)), 2.0);
             tracing::info!("intimacy: speed -> {:.2}x", s.speed);
         }
-    } else if check_kb_scene(keybinds::Action::SpeedDown, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::SpeedDown, scene_mods)
-    {
+    } else if scene_actions.pressed(SceneAction::SpeedDown) {
         if let Ok(mut s) = SESSION.lock() {
             s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
             USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
@@ -2024,17 +2090,13 @@ fn tick_frame() {
             tracing::info!("intimacy: speed -> {:.2}x", s.speed);
         }
     }
-    if check_kb_scene(keybinds::Action::CycleCamera, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::CycleCamera, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::CycleCamera) {
         let m = camera::cycle_mode();
         let lbl = m.label();
         scene_toast("CAMERA", &lbl, 2.5);
         tracing::info!("intimacy: camera -> {lbl}");
     }
-    if check_kb_scene(keybinds::Action::CycleOutfit, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::CycleOutfit, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::CycleOutfit) {
         let (next, bikini_mode, player_is_actor1) = {
             let Ok(mut s) = SESSION.lock() else { return };
             let (nl, bm) = match s.strip_level {
@@ -2227,7 +2289,7 @@ fn tick_frame() {
     {
         cycle_nudge_target();
     }
-    if pad_act_ex(keybinds::PadAction::ResetPos, scene_mods) {
+    if scene_actions.pressed(SceneAction::ResetPos) {
         let cur_mode = NUDGE_MODE.load(Ordering::Relaxed);
         if cur_mode == 2 {
             if apply_scene_nudge(Vec3::ZERO, 0.0, true, true) {
@@ -2284,20 +2346,16 @@ fn tick_frame() {
     }
 
     // Live erection angle adjustment (KB default Numpad 1/3 + optional KB+M combo or controller binds)
-    if check_kb_scene(keybinds::Action::ErectDown, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::ErectDown, scene_mods)
-    {
+    if scene_actions.pressed(SceneAction::ErectDown) {
         let deg = skeleton::adjust_penis_bend(-5.0);
         tracing::info!("intimacy: penis bend -> {deg:+.0} deg");
-    } else if check_kb_scene(keybinds::Action::ErectUp, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::ErectUp, scene_mods)
-    {
+    } else if scene_actions.pressed(SceneAction::ErectUp) {
         let deg = skeleton::adjust_penis_bend(5.0);
         tracing::info!("intimacy: penis bend -> {deg:+.0} deg");
     }
 
     // Live scene & actor alignment nudge (default Numpad, or Arrow/TKL preset, or custom intimacy-keys.ini)
-    if check_kb_scene(keybinds::Action::NudgeTarget, &mut wheel_consumed) {
+    if scene_actions.pressed(SceneAction::NudgeTarget) {
         cycle_nudge_target();
     }
     let shift_scene = keys.held(VK_SHIFT as i32)
@@ -2305,16 +2363,16 @@ fn tick_frame() {
     let mode = if shift_scene { 2 } else { NUDGE_MODE.load(Ordering::Relaxed) };
     let step = if mode == 2 { 0.05f32 } else { 0.02f32 };
     let mut n = Vec3::ZERO;
-    if check_kb_scene(keybinds::Action::NudgeLeft, &mut wheel_consumed) { n.x -= step; }
-    if check_kb_scene(keybinds::Action::NudgeRight, &mut wheel_consumed) { n.x += step; }
-    if check_kb_scene(keybinds::Action::NudgeForward, &mut wheel_consumed) { n.y += step; }
-    if check_kb_scene(keybinds::Action::NudgeBack, &mut wheel_consumed) { n.y -= step; }
-    if check_kb_scene(keybinds::Action::NudgeDown, &mut wheel_consumed) { n.z -= step; }
-    if check_kb_scene(keybinds::Action::NudgeUp, &mut wheel_consumed) { n.z += step; }
+    if scene_actions.pressed(SceneAction::NudgeLeft) { n.x -= step; }
+    if scene_actions.pressed(SceneAction::NudgeRight) { n.x += step; }
+    if scene_actions.pressed(SceneAction::NudgeForward) { n.y += step; }
+    if scene_actions.pressed(SceneAction::NudgeBack) { n.y -= step; }
+    if scene_actions.pressed(SceneAction::NudgeDown) { n.z -= step; }
+    if scene_actions.pressed(SceneAction::NudgeUp) { n.z += step; }
     let mut rot_step = 0.0f32;
-    if check_kb_scene(keybinds::Action::NudgeRotLeft, &mut wheel_consumed) { rot_step += 15.0f32.to_radians(); }
-    if check_kb_scene(keybinds::Action::NudgeRotRight, &mut wheel_consumed) { rot_step -= 15.0f32.to_radians(); }
-    let reset = check_kb_scene(keybinds::Action::NudgeReset, &mut wheel_consumed);
+    if scene_actions.pressed(SceneAction::NudgeRotLeft) { rot_step += 15.0f32.to_radians(); }
+    if scene_actions.pressed(SceneAction::NudgeRotRight) { rot_step -= 15.0f32.to_radians(); }
+    let reset = scene_actions.pressed(SceneAction::NudgeReset);
     if reset || n != Vec3::ZERO || rot_step != 0.0 {
         if mode == 2 {
             let (cam_right, cam_fwd) = camera::horizontal_basis();
@@ -2998,8 +3056,33 @@ pub struct InstallReport {
 }
 
 /// Installs the Intimacy Framework hooks before the title starts.
+fn initialize_vise() -> Result<(), &'static str> {
+    vise_bridge::initialize()
+}
+
+pub fn pump_vise_game_ui() {
+    undress::pump_vise_toasts();
+    vise_bridge::pump_queued_phone_book_prompt();
+    vise_bridge::pump_managed_prompts();
+    if targeted_interaction::has_script_work() {
+        targeted_interaction::pump_script_thread_locked();
+    }
+    if native_ui::has_page_work() {
+        native_ui::pump_script_thread_locked();
+    }
+}
+
 pub fn install(base: usize) -> InstallReport {
     let _ = START_INSTANT.set(Instant::now());
+    if let Err(error) = initialize_vise() {
+        tracing::error!("intimacy: VISE Game UI bridge is required: {error}");
+        return InstallReport {
+            placed: 0,
+            total: 0,
+            failures: vec![format!("VISE Game UI bridge unavailable: {error}")],
+            disabled: false,
+        };
+    }
     keybinds::init();
     if env_on("BBC_MOD_INTIMACY") == Some(false) {
         tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
@@ -3423,6 +3506,19 @@ pub fn install(base: usize) -> InstallReport {
 
 /// Stops process-owned input resources before a managed plugin module unloads.
 pub fn shutdown() {
+    if is_scene_active() {
+        stop_scene("VISE plugin shutdown");
+    }
+    bootycall::request_abort();
+    escort::request_abort("VISE plugin shutdown");
+    flirt::request_abort("VISE plugin shutdown");
+    strip_club::request_abort("VISE plugin shutdown");
+    prompt::hide_all();
+    prompt::set_phone_book_prompt(None);
+    targeted_interaction::release_entry(targeted_interaction::TargetedOwner::StreetFlirt);
+    targeted_interaction::release_entry(targeted_interaction::TargetedOwner::ClubPrivateDance);
+    vise_bridge::request_close_page();
+    undress::request_restore_all();
     mouse::shutdown();
     bbc_mods::switches::shutdown_saver();
 }
@@ -3542,8 +3638,8 @@ mod device_view_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        followup_lock_input_blocked, is_kb_prompt_active, scene_has_bootycall_partner,
-        should_allow_native_crib_slot, should_suppress_iopad, KeyLatch,
+        followup_lock_input_blocked, is_kb_prompt_active, resolve_native_aim,
+        scene_has_bootycall_partner, should_allow_native_crib_slot, should_suppress_iopad,
     };
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
@@ -3568,14 +3664,18 @@ mod tests {
 
     #[test]
     fn followup_controls_wait_until_lock_release_frame_passes() {
-        let idle = KeyLatch::from_test_state(&[], &[], 0);
-        let no_pad = PadState::from_masks(0, 0);
-        let rmb = crate::keybinds::VK_RBUTTON;
-        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[], &[rmb], 0), &no_pad));
-        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[rmb], &[], 0), &no_pad));
-        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(0, BTN_LT)));
-        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(BTN_LT, 0)));
-        assert!(!followup_lock_input_blocked(&idle, &no_pad));
+        assert!(followup_lock_input_blocked(true, false));
+        assert!(followup_lock_input_blocked(false, true));
+        assert!(!followup_lock_input_blocked(false, false));
+    }
+
+    #[test]
+    fn native_aim_recovers_only_after_stale_value_clears() {
+        assert_eq!(resolve_native_aim(true, false, true, true), (false, false));
+        assert_eq!(resolve_native_aim(true, false, false, false), (false, false));
+        assert_eq!(resolve_native_aim(false, false, false, false), (false, true));
+        assert_eq!(resolve_native_aim(true, false, false, true), (true, true));
+        assert_eq!(resolve_native_aim(true, true, false, false), (true, false));
     }
 
     #[test]
