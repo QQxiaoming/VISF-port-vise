@@ -23,8 +23,9 @@ pub const ENTRY_CR_SKELETON_UPDATE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28
 /// Main per-frame ped animation worker entry (`0x142BB4390` & `0x1448AB3F0`) that writes BOTH
 /// local (`pose_buf + slot*0x30`) and object (`pose_buf + N*0x30 + 0x30 + slot*0x30`) transforms.
 pub const RVA_CR_SKELETON_POSE_UPDATE: usize = 0x04DA_5740;
-pub const ENTRY_CR_SKELETON_POSE_UPDATE: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_CR_SKELETON_POSE_UPDATE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 
 /// `crExpressions::ProcessAll(crExpressions*, crFrameProxy*, expr_ctx*, scratch*, u32, usize)` (`0x14011B580`).
 /// Evaluates Rockstar's `FaceEngine` facial rig expressions & GPU `MorphShape` weights from `crFrame`
@@ -42,18 +43,22 @@ pub const ENTRY_COMPUTE_BONE_OBJ: &[u8] = &[0x56, 0x57, 0x48, 0x81, 0xEC, 0xA8, 
 /// Sole per-frame updater of `groom[+0x60..+0x6B]` (packed FP16 quantization AABB used by
 /// `smh_pose_0CS_UpdatePosePosition` and `smh_draw_64CS_VisHair`).
 pub const RVA_SMH_UPDATE_BBOX: usize = 0x04ED_DD90;
-pub const ENTRY_SMH_UPDATE_BBOX: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00];
+pub const ENTRY_SMH_UPDATE_BBOX: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00,
+    0x00,
+];
 
 /// `smhGroomInstance::PackBBox(groom, min_vec4, max_vec4)` (`0x144EDE010`).
 pub const RVA_SMH_PACK_BBOX: usize = 0x04ED_E010;
-pub const ENTRY_SMH_PACK_BBOX: &[u8] =
-    &[0xC5, 0xF8, 0x28, 0x02, 0xC5, 0xE8, 0x57, 0xD2, 0xC4, 0xC1, 0x78, 0x28, 0x08];
+pub const ENTRY_SMH_PACK_BBOX: &[u8] = &[
+    0xC5, 0xF8, 0x28, 0x02, 0xC5, 0xE8, 0x57, 0xD2, 0xC4, 0xC1, 0x78, 0x28, 0x08,
+];
 
 /// `smhGroom::ComputeSkinnedBBox(out_bbox, asset, skel, out_sec, out_scale, has_extra)` (`0x144EDE150`).
 pub const RVA_SMH_COMPUTE_BBOX: usize = 0x04ED_E150;
-pub const ENTRY_SMH_COMPUTE_BBOX: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_SMH_COMPUTE_BBOX: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 
 /// `smhGroomInstance::BuildSimDispatch(groom, out_dispatch)` (`0x1451FC540`, sole caller `0x142BD4920`).
 /// Populates the per-frame GPU strand-hair simulation dispatch struct:
@@ -61,8 +66,9 @@ pub const ENTRY_SMH_COMPUTE_BBOX: &[u8] =
 /// - `[out_dispatch + 0xEA] & 0x40`: continue simulation state (when clear, resets hair simulation cleanly).
 /// Exact 14-byte RIP-free prologue (`push r15..rbx; sub rsp, 0x60`).
 pub const RVA_SMH_BUILD_SIM_DISPATCH: usize = 0x051F_C540;
-pub const ENTRY_SMH_BUILD_SIM_DISPATCH: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60];
+pub const ENTRY_SMH_BUILD_SIM_DISPATCH: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
+];
 
 /// `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x142BA5D80`, called every frame via `0x142B9A8F0`).
 /// Reads `[comp + 0x184/0x188]` (cloth/secmo LOD), `[comp + 0x18C]` (weight), and `[comp + 0x1F0]` bits `2..6`
@@ -70,15 +76,17 @@ pub const ENTRY_SMH_BUILD_SIM_DISPATCH: &[u8] =
 /// Exact 17-byte RIP-free prologue (`push rsi..rbx; sub rsp, 0x30; mov rdi, rcx; mov rsi, rdx; mov rcx, [rdx+0x40]`).
 pub const RVA_SECMO_SYNC_NODE_FLAGS: usize = 0x02BA_5D80;
 pub const ENTRY_SECMO_SYNC_NODE_FLAGS: &[u8] = &[
-    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x4A, 0x40,
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x4A,
+    0x40,
 ];
 
 /// `CAnimDirectorComponentSecMo::InitNodeFlags(ctx, node)` (`0x142BA64C0`, called on cloth/outfit rebuild via `0x142B98FD0`).
 /// Reads `[comp + 0x1F0]` bits `2..6` to initialize `crmtNodeCloth` / `crmtNodeSecondaryMotion` enable bits.
 /// Exact 14-byte RIP-free prologue (`push rsi..rbx; sub rsp, 0x28; mov rbx, [rcx]; mov rsi, rdx`).
 pub const RVA_SECMO_INIT_NODE_FLAGS: usize = 0x02BA_64C0;
-pub const ENTRY_SECMO_INIT_NODE_FLAGS: &[u8] =
-    &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x19, 0x48, 0x89, 0xD6];
+pub const ENTRY_SECMO_INIT_NODE_FLAGS: &[u8] = &[
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x19, 0x48, 0x89, 0xD6,
+];
 
 /// `camManager::PropagateFrame(camFrame*)` (`0x140F51CB0`).
 /// (`first-person` patches the call site at `0x00C6_CB20`, NOT this function's entry.)
@@ -89,8 +97,9 @@ pub const ENTRY_PROPAGATE_FRAME: &[u8] = &[0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0
 /// `[ctl + 0x98]` (`u32`) = cam mode (`0` third person, `1` cinematic, `2` native first person);
 /// `[ctl + 0xD9]` (`u8`) = `1` when 4th-slot `first-person` mod view is active.
 pub const RVA_TRY_GET_VIEW_MODE_CTL: usize = 0x0507_3C20;
-pub const ENTRY_TRY_GET_VIEW_MODE_CTL: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0xA7, 0x00, 0x00, 0x00, 0x84, 0xC0];
+pub const ENTRY_TRY_GET_VIEW_MODE_CTL: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0xE8, 0xA7, 0x00, 0x00, 0x00, 0x84, 0xC0,
+];
 
 /// Native `camGameplayDirector*` global (`0x1499FECE8`, verified in `first-person/src/lib.rs` & `chainsaw/src/rva.rs`).
 pub const RVA_CAM_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
@@ -134,8 +143,9 @@ pub const ENTRY_ANIM_SCENE_MGR_UPDATE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0
 /// Skipping while `is_engine_paused()` stops Pipework's `CAnimScene` from pulling Mandy away from the anchor.
 /// Exact 11-byte prologue stops before `lea rcx, [rip + 0x4EAA6F6]` (zero RIP-rel).
 pub const RVA_ANIM_SCENE_UPDATE_STAGE: usize = 0x0315_8910;
-pub const ENTRY_ANIM_SCENE_UPDATE_STAGE: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xCB];
+pub const ENTRY_ANIM_SCENE_UPDATE_STAGE: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xCB,
+];
 
 /// `CAnimSceneManager::UpdateEventsStage(u32 stage)` (`0x140BB47E0`, verified against 1.0.2.1).
 /// Called 17 times per frame across phases 0..8 (`0x140BB47C0`, `0x14209FDB0`, `0x143F6AED0`,
@@ -177,8 +187,9 @@ pub const ENTRY_ANIM_SCENE_DRAIN_CMDS: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
 /// racing parallel worker threads.
 /// Exact 12-byte prologue (8 register pushes, zero RIP-rel).
 pub const RVA_AI_TASK_UPDATE: usize = 0x0044_BE70;
-pub const ENTRY_AI_TASK_UPDATE: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_AI_TASK_UPDATE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 
 /// `fwAnimDirector::UpdateSecondaryMotion(fwAnimDirector*, f32 dt, void*)` (`0x144EECDC0`, verified
 /// against 1.0.2.1). Only 2 callers (`0x142BA92C2` and `0x142BB457B` right AFTER
@@ -188,7 +199,8 @@ pub const ENTRY_AI_TASK_UPDATE: &[u8] =
 /// which zeroes `[secmo + 0xC4] = 0` so stale colliders are never uploaded to `smh_pose`/`smh_sim`.
 /// Exact 9-byte RIP-free prologue.
 pub const RVA_ANIM_DIR_UPDATE_MOTION: usize = 0x04EE_CDC0;
-pub const ENTRY_ANIM_DIR_UPDATE_MOTION: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78];
+pub const ENTRY_ANIM_DIR_UPDATE_MOTION: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78];
 
 /// Global `u8` component-type index for `CAnimDirectorComponentSecMo` (`0x14AB83D80`, verified at
 /// `0x1403B0D13`, `0x144EECDEC`, and `0x144EECFA4`). Used with `fwAnimDirector`'s 6-slot type table
@@ -199,7 +211,8 @@ pub const RVA_SECMO_COMP_TYPE: usize = 0x0AB8_3D80;
 /// `CPed::SetMatrix(CPed*, const Mat34V*, u8 updPhys, u8 updBounds, u8 warp)` (`0x14506E300`,
 /// `CPed` vtable `+0x170`, verified against 1.0.2.1). Exact 10-byte RIP-free prologue.
 pub const RVA_PED_SET_MATRIX: usize = 0x0506_E300;
-pub const ENTRY_PED_SET_MATRIX: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30];
+pub const ENTRY_PED_SET_MATRIX: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30];
 
 /// `CEntity::SetPosition(CEntity*, const Vec3V*, u8 updPhys, u8 updBounds, u8 warp)` (`0x1452AE150`,
 /// `CPed` vtable `+0x178`, verified against 1.0.2.1). Exact 16-byte RIP-free prologue.
@@ -214,7 +227,9 @@ pub const ENTRY_ENTITY_SET_POSITION: &[u8] = &[
 /// Safe window for `RVA_LOAD_LOOK` (`0x145BAFA20`) with zero `[0x14764B400 + 0x0C]` worker race.
 /// 11-byte entry (`sub rsp, 0x28; mov rax, [rip + 0x08D5DF15]`), RIP-relative disp32 at offset 7.
 pub const RVA_EVERY_FRAME_STREAM: usize = 0x00C4_CE10;
-pub const ENTRY_EVERY_FRAME_STREAM: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x15, 0xDF, 0xD5, 0x08];
+pub const ENTRY_EVERY_FRAME_STREAM: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x15, 0xDF, 0xD5, 0x08,
+];
 pub const RIP_REL_EVERY_FRAME_STREAM: &[usize] = &[7];
 
 /// Pure RAGE script timer native wrappers (verified against 1.0.2.1):
@@ -229,11 +244,13 @@ pub const RIP_REL_EVERY_FRAME_STREAM: &[usize] = &[7];
 pub const RVA_NATIVE_GET_GAME_TIMER: usize = 0x03E8_5810;
 pub const RVA_NATIVE_GET_UNSCALED_TIMER: usize = 0x03E8_57D0;
 pub const RVA_NATIVE_GET_FRAME_COUNT: usize = 0x03E8_5700;
-pub const ENTRY_NATIVE_SIMPLE_TIMER: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE];
+pub const ENTRY_NATIVE_SIMPLE_TIMER: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE,
+];
 pub const RVA_NATIVE_GET_GAME_TIMER_SECS: usize = 0x03E8_7170;
-pub const ENTRY_NATIVE_GET_GAME_TIMER_SECS: &[u8] =
-    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE];
+pub const ENTRY_NATIVE_GET_GAME_TIMER_SECS: &[u8] = &[
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE,
+];
 
 /// `audNorthAudioEngine::UnPause()` (`0x140A78620`, verified against 1.0.2.1).
 /// Sole caller `0x140A7830D` runs every frame whenever `fwTimer` is unpaused, clearing all gameplay
@@ -277,9 +294,11 @@ pub const ENTRY_COMPUTE_SPEECH_TIMER_ID: &[u8] = &[
 /// - `fwTimer::RemovePauseRequest(PauseToken** token_ptr)` (`0x1459A31D0`): releases the token and
 ///   zeroes `*token_ptr`.
 pub const RVA_TIMER_ADD_PAUSE_REQ: usize = 0x0222_69B0;
-pub const ENTRY_TIMER_ADD_PAUSE_REQ: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xCB];
+pub const ENTRY_TIMER_ADD_PAUSE_REQ: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xCB];
 pub const RVA_TIMER_REMOVE_PAUSE_REQ: usize = 0x059A_31D0;
-pub const ENTRY_TIMER_REMOVE_PAUSE_REQ: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3D];
+pub const ENTRY_TIMER_REMOVE_PAUSE_REQ: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3D];
 
 /// `audNorthAudioEngine` timer group flags & clocks (`0x14AA31A68 + g*0x20`, verified in
 /// `audSoundManager::UpdateTimers` `0x14043CD60` & `audNorthAudioEngine::UnPause` `0x140A78620`).
@@ -369,7 +388,8 @@ pub const ENTRY_UI_ITEM_CREATOR_COLL_CHANGED: &[u8] = &[
 /// Exact 19-byte RIP-free prologue (`push r15..rbx; sub rsp, 0x288`).
 pub const RVA_UI_OBJ_TEMPLATE_FULL_REFRESH: usize = 0x0100_CF90;
 pub const ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x02, 0x00, 0x00,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88,
+    0x02, 0x00, 0x00,
 ];
 /// `UIDataModelPath::Canonicalize(path_buf: *mut UiDataModelPathBuf)` (`0x141911CB0`).
 /// Called by `fwuiDataBinding::Activate` (`0x14059B7C0`) & `fwuiPathDataContext` (`0x14530EE30`) right before
@@ -382,28 +402,34 @@ pub const ENTRY_UI_DATAMODEL_PATH_CANONICALIZE: &[u8] = &[
 ];
 /// `CreateAndInsertUIItem(creator, target_container, item_desc, insert_idx)` (`0x141998390`).
 pub const RVA_UI_ITEM_CREATOR_CREATE_ITEM: usize = 0x0199_8390;
-pub const ENTRY_UI_ITEM_CREATOR_CREATE_ITEM: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x41, 0x8A, 0x58, 0x28];
+pub const ENTRY_UI_ITEM_CREATOR_CREATE_ITEM: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x41, 0x8A, 0x58, 0x28,
+];
 /// `ClearUIItems(creator, target_container)` (`0x14100C610`).
 pub const RVA_UI_ITEM_CREATOR_CLEAR_ITEMS: usize = 0x0100_C610;
-pub const ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48];
+pub const ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48];
 /// `GetUIContainerInterfaceId(out_hash: *mut u32)` (`0x14066A3D0`).
 pub const RVA_UI_GET_CONTAINER_IFACE_ID: usize = 0x0066_A3D0;
-pub const ENTRY_UI_GET_CONTAINER_IFACE_ID: &[u8] = &[0x8B, 0x05, 0x12, 0xA7, 0x30, 0x06, 0x89, 0x01, 0xC3];
+pub const ENTRY_UI_GET_CONTAINER_IFACE_ID: &[u8] =
+    &[0x8B, 0x05, 0x12, 0xA7, 0x30, 0x06, 0x89, 0x01, 0xC3];
 /// `fwuiPathDataContext` vtable (`0x146318D70`, verified in `0x14100CD02` & `0x14105BC35`).
 pub const RVA_UI_PATH_DATA_CONTEXT_VTABLE: usize = 0x0631_8D70;
 /// `UIScriptEventMgr::PushEvent(mgr, channel_hash, event_ptr) -> u32` (`0x141B96760`).
 /// Exact 19-byte RIP-free prologue.
 pub const RVA_UI_SCRIPT_EVENT_PUSH: usize = 0x01B9_6760;
 pub const ENTRY_UI_SCRIPT_EVENT_PUSH: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x78, 0x01, 0x00, 0x00,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x78,
+    0x01, 0x00, 0x00,
 ];
 /// `parStructure::RegisterStatic(static_data, 0) -> parStructure*` (`0x140C884B0`).
 pub const RVA_PAR_REGISTER_STATIC: usize = 0x00C8_84B0;
-pub const ENTRY_PAR_REGISTER_STATIC: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCB];
+pub const ENTRY_PAR_REGISTER_STATIC: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCB];
 /// `CreateParDataModelNode(out_sp16, root_hash_ptr)` (`0x1414E7310`).
 pub const RVA_CREATE_PAR_DATAMODEL_NODE: usize = 0x014E_7310;
-pub const ENTRY_CREATE_PAR_DATAMODEL_NODE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28];
+pub const ENTRY_CREATE_PAR_DATAMODEL_NODE: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28];
 /// `CParDataModelNode::Bind(node_base, cpp_struct, par_struct, 0)` (`0x141B18240`).
 pub const RVA_PAR_DATAMODEL_BIND: usize = 0x01B1_8240;
 pub const ENTRY_PAR_DATAMODEL_BIND: &[u8] = &[
@@ -411,12 +437,14 @@ pub const ENTRY_PAR_DATAMODEL_BIND: &[u8] = &[
 ];
 /// `UIDataModelMgr::RegisterRoot(ui_mgr, sp16_iface_ptr)` (`0x141B18260`).
 pub const RVA_UI_DATAMODEL_REGISTER_ROOT: usize = 0x01B1_8260;
-pub const ENTRY_UI_DATAMODEL_REGISTER_ROOT: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x83, 0x3A, 0x00];
+pub const ENTRY_UI_DATAMODEL_REGISTER_ROOT: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x83, 0x3A, 0x00,
+];
 /// `UIDataModel::BuildPropertyPathKey(out_pair, path_ptr, path_len)` (`0x1403877D0`).
 pub const RVA_UI_DATAMODEL_BUILD_PATH: usize = 0x0038_77D0;
-pub const ENTRY_UI_DATAMODEL_BUILD_PATH: &[u8] =
-    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE];
+pub const ENTRY_UI_DATAMODEL_BUILD_PATH: &[u8] = &[
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE,
+];
 /// `UIDataModelMgr::NotifyPropertyChanged(ui_mgr, pair_ptr)` (`0x140787A70`).
 pub const RVA_UI_DATAMODEL_NOTIFY_PROP: usize = 0x0078_7A70;
 pub const ENTRY_UI_DATAMODEL_NOTIFY_PROP: &[u8] = &[
@@ -440,21 +468,26 @@ pub const RVA_HASH64_NS: usize = 0x04F6_6800;
 pub const ENTRY_HASH64_NS: &[u8] = &[0x89, 0xC8, 0x48, 0x8B, 0x0D, 0x27, 0x85, 0xA9, 0x04];
 /// `UIAPPS::REQUEST_UIAPP_TRANSITION_BY_HASH(app_hash, trans_hash) -> u8` (`0x1444D0A50`).
 pub const RVA_REQUEST_UIAPP_TRANSITION: usize = 0x044D_0A50;
-pub const ENTRY_REQUEST_UIAPP_TRANSITION: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x89, 0xD6, 0x89, 0xCF];
+pub const ENTRY_REQUEST_UIAPP_TRANSITION: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x89, 0xD6, 0x89, 0xCF,
+];
 /// `PlaySoundFrontend(sound_hash32, soundset_cstr, arg2=0)` (`0x1443DD870`).
 pub const RVA_PLAY_SOUND_FRONTEND: usize = 0x043D_D870;
-pub const ENTRY_PLAY_SOUND_FRONTEND: &[u8] = &[0x56, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xCE, 0x31, 0xC9];
+pub const ENTRY_PLAY_SOUND_FRONTEND: &[u8] =
+    &[0x56, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xCE, 0x31, 0xC9];
 /// `uiUnlockEvaluatorMission::Evaluate(0, mission_hash) -> u8` (`0x14238E4C0`, vtable `0x1461CC040`,
 /// `parStructure` static data `0x146874388`, `CS_JOAAT("uiUnlockEvaluatorMission") = 0xE32D_E0EB`).
 /// Ignores `rcx`; builds stat key `{0x88B7A27F, 0, mission_hash}` via `0x1401807D0` and queries
 /// `CProgressionMgr` completion bool via `0x14332FAD0`.
 pub const RVA_MISSION_UNLOCK_EVAL: usize = 0x0238_E4C0;
-pub const ENTRY_MISSION_UNLOCK_EVAL: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x85, 0xD2, 0x74, 0x27, 0x48, 0x8D, 0x74];
+pub const ENTRY_MISSION_UNLOCK_EVAL: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x30, 0x85, 0xD2, 0x74, 0x27, 0x48, 0x8D, 0x74,
+];
 /// `GetMissionProgressionMgr() -> CProgressionMgr*` (`0x140203E00`).
 pub const RVA_GET_PROGRESSION_MGR: usize = 0x0020_3E00;
-pub const ENTRY_GET_PROGRESSION_MGR: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x0D, 0x8D, 0xF1, 0x71, 0x0A];
+pub const ENTRY_GET_PROGRESSION_MGR: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x0D, 0x8D, 0xF1, 0x71, 0x0A,
+];
 pub const RVA_PROGRESSION_ROOT_PTR: usize = 0x0A92_2F98;
 pub const RVA_UI_DATAMODEL_MGR_PTR: usize = 0x09E2_4DA8;
 pub const RVA_PAR_MANAGER_PTR: usize = 0x0ABC_D240;
@@ -463,7 +496,8 @@ pub const RVA_PAR_ATTR_BINDING_RW_VTABLE: usize = 0x061B_5A60;
 pub const RVA_UIAPP_MGR_PTR: usize = 0x0999_ABD8;
 /// Native `rage::fwuiDynamicList` ABI verified in `game_scarlett_master.exe` (1.0.2.1) & `sixm-client/src/phone_ui.rs`.
 pub const RVA_DYNAMIC_LIST_GET_PAR_STRUCT: usize = 0x058B_30C0;
-pub const ENTRY_DYNAMIC_LIST_GET_PAR_STRUCT: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05];
+pub const ENTRY_DYNAMIC_LIST_GET_PAR_STRUCT: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05];
 pub const RVA_DYNAMIC_LIST_CTOR: usize = 0x05BD_CD10;
 pub const ENTRY_DYNAMIC_LIST_CTOR: &[u8] = &[0x48, 0x89, 0xC8, 0x4C, 0x8D, 0x05, 0xF6, 0x8A];
 pub const RVA_DYNAMIC_LIST_VTABLE: usize = 0x0662_5810;
@@ -497,7 +531,8 @@ pub const RVA_AUDIO_PAUSE_GROUPS_COUNT: usize = 0x0764_E780;
 /// `0x143850C70`). Returns `1` for player peds (async `req_alloc -> req_submit`) and `0` for
 /// NPCs like Mandy (`cs_mandy`, direct NPC path `0x1419E50C0` remove / `0x142797AE0` add).
 pub const RVA_PED_COMP_IS_REQ_MODE: usize = 0x00AB_F950;
-pub const ENTRY_PED_COMP_IS_REQ_MODE: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x47, 0x80, 0xB0, 0xFF];
+pub const ENTRY_PED_COMP_IS_REQ_MODE: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x47, 0x80, 0xB0, 0xFF];
 
 /// `rage::scrFiberScheduler::DrainPending() -> u8` (`0x141D608B0`, verified against 1.0.2.1).
 /// Has 8 callers across pre-/post-physics and worker frame pumps (`0x142BC132C`, `0x143D960FE`,
@@ -506,8 +541,9 @@ pub const ENTRY_PED_COMP_IS_REQ_MODE: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x
 /// prevents Pipework's async mission fibers from advancing and teleporting Mandy mid-scene.
 /// Exact 12-byte prologue (8 register pushes, zero RIP-rel, stops before `mov eax, 0x3048`).
 pub const RVA_SCR_FIBER_DRAIN: usize = 0x01D6_08B0;
-pub const ENTRY_SCR_FIBER_DRAIN: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_SCR_FIBER_DRAIN: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 
 /// `rage::scrThread::UpdateAll(u32 insCount)` (`0x143DEC110`) & verified `sm_Threads` offsets
 /// (`0x143DEC159..0x143DEC1E7`, `0x1429D5E60`).
@@ -528,21 +564,27 @@ pub const SCR_THREAD_CAN_PAUSE_OFF: usize = 0x39E;
 
 // --- Verified game functions called directly (prologue checked before calling) ---
 pub const RVA_GET_ENTITY_SKELETON: usize = 0x04E2_58A0;
-pub const ENTRY_GET_ENTITY_SKELETON: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xE8, 0x43, 0x00, 0x00];
+pub const ENTRY_GET_ENTITY_SKELETON: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xE8, 0x43, 0x00, 0x00,
+];
 
 pub const RVA_GET_BONE_IDX_FROM_TAG: usize = 0x0007_46E0;
-pub const ENTRY_GET_BONE_IDX_FROM_TAG: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_GET_BONE_IDX_FROM_TAG: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 
 pub const RVA_GET_ENTITY_BONE_POS: usize = 0x00AA_A700;
-pub const ENTRY_GET_ENTITY_BONE_POS: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x4C, 0x89, 0xC6];
+pub const ENTRY_GET_ENTITY_BONE_POS: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x4C, 0x89, 0xC6,
+];
 
 pub const RVA_PUT_PIECE: usize = 0x0385_0C10;
 pub const ENTRY_PUT_PIECE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
 
 pub const RVA_ITEM_DEF: usize = 0x0006_5FB0;
-pub const ENTRY_ITEM_DEF: &[u8] = &[0x0F, 0xB6, 0xC1, 0x48, 0x8D, 0x0C, 0x40, 0xC1, 0xE1, 0x04, 0x48, 0x03];
+pub const ENTRY_ITEM_DEF: &[u8] = &[
+    0x0F, 0xB6, 0xC1, 0x48, 0x8D, 0x0C, 0x40, 0xC1, 0xE1, 0x04, 0x48, 0x03,
+];
 
 pub const RVA_LOCK: usize = 0x0000_4B40;
 pub const RVA_UNLOCK: usize = 0x04D9_DAB0;
@@ -569,7 +611,8 @@ pub const ENTRY_GET_PLAYER_INTERACTION_TARGET_ENTITY: &[u8] = &[
 
 /// `FREEZE_ENTITY_POSITION` inner (`0x143C32630`, called under `RVA_NATIVES_LOCK`).
 pub const RVA_FREEZE_ENTITY: usize = 0x03C3_2630;
-pub const ENTRY_FREEZE_ENTITY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30];
+pub const ENTRY_FREEZE_ENTITY: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30];
 
 /// `SET_ENTITY_COLLISION` direct `CEntity*` inner (`0x1420833E0`).
 pub const RVA_SET_ENTITY_COLLISION: usize = 0x0208_33E0;
@@ -625,12 +668,15 @@ const DOOR_LOCK_MASK: u32 = 0x01B8_0441;
 /// (`0x1409AD580`) & render-thread visibility (`0x1402E5B80`), and when `update_attached = 1`
 /// propagates cleanly to attached children (e.g. the cigar box's hinged lid).
 pub const RVA_SET_ENTITY_VISIBLE_MODULE: usize = 0x00B1_9CC0;
-pub const ENTRY_SET_ENTITY_VISIBLE_MODULE: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x45, 0x89];
+pub const ENTRY_SET_ENTITY_VISIBLE_MODULE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x45, 0x89,
+];
 
 /// `SET_ENTITY_COORDS` inner (`0x141B74350`, heading in radians, called under `RVA_NATIVES_LOCK`).
 pub const RVA_SET_ENTITY_COORDS: usize = 0x01B7_4350;
-pub const ENTRY_SET_ENTITY_COORDS: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00];
+pub const ENTRY_SET_ENTITY_COORDS: &[u8] = &[
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00,
+];
 
 /// Native `camInterface::FadeOut(duration_ms: u32, hold_black: u8)` (`0x143DDC280`):
 /// fades the viewport smoothly to solid ARGB black (`0xFF000000`) and holds black at the end
@@ -662,29 +708,33 @@ pub const ENTRY_CLEAR_PED_TASKS_IMM: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xE
 /// freeing `CTask*` mid-update), optionally clears non-temp events (`0x1409C4A90`) and resets locomotion
 /// desired speed (`0x145419180`), and clears event group (`0x141C97AE0`).
 pub const RVA_CLEAR_PED_TASKS_PRIMARY: usize = 0x044F_74C0;
-pub const ENTRY_CLEAR_PED_TASKS_PRIMARY: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B];
+pub const ENTRY_CLEAR_PED_TASKS_PRIMARY: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B,
+];
 
 /// `TASK::CLEAR_PED_SECONDARY_TASK` inner (`0x1444F75D0`, wrapper `0x1444BD4D0`, hash `0x06DF28F8E8931309`,
 /// takes `CPed*` directly): calls `0x145C79E80(ped, 0, 1)` (secondary task tree only) + `0x141C97AE0(eventGroup, -1)`.
 pub const RVA_CLEAR_PED_TASKS: usize = 0x044F_75D0;
-pub const ENTRY_CLEAR_PED_TASKS: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x3E, 0x48, 0x89];
+pub const ENTRY_CLEAR_PED_TASKS: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x3E, 0x48, 0x89,
+];
 
 /// Real `TASK::CLEAR_PED_TASKS_IMMEDIATELY` inner (`0x141C97670`, wrapper `0x1444BD5C0`):
 /// `(ped_ref16: *const EntityRef16, keep_secondary: u8, force_idle_motion: u8)`
 /// resolves `CPed*` (`0x14526E340`), zeroes physics velocity, invokes `CPed::ClearTasksImmediately`
 /// (`0x141C97B40`), and when `force_idle_motion == 1` forces `MOTIONSTATE_IDLE` (`0x9072A713`).
 pub const RVA_CLEAR_PED_TASKS_IMM_REAL: usize = 0x01C9_7670;
-pub const ENTRY_CLEAR_PED_TASKS_IMM_REAL: &[u8] =
-    &[0x56, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49];
+pub const ENTRY_CLEAR_PED_TASKS_IMM_REAL: &[u8] = &[
+    0x56, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49,
+];
 
 /// Real `TASK::STOP_ANIM_TASK` inner (`0x1444EC5A0`, wrapper `0x1444C41A0`):
 /// `(entity_ref16: *const EntityRef16, dict_hash: u32, clip_hash: u32, blend_out_delta: f32)`
 /// finds the active `CTaskScriptedAnimation` matching `(dict_hash, clip_hash)` and blends it out cleanly.
 pub const RVA_STOP_ANIM_TASK: usize = 0x044E_C5A0;
-pub const ENTRY_STOP_ANIM_TASK: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60];
+pub const ENTRY_STOP_ANIM_TASK: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60,
+];
 
 /// the Xbox title native Type 1 Feed Toast (`0x14225C6F0`, guard `0x1474F6B00`, feed ptr `0x1478AEF28`).
 pub const RVA_FEED_POST_TYPE1: usize = 0x0225_C6F0;
@@ -699,17 +749,21 @@ pub const RVA_FEED_OBJ_PTR: usize = 0x078A_EF28;
 /// - `UIEventBus::Dispatch(bus, uiEvent*)` (`0x14224CD60`): delivers `UI_EVENT_CHANNEL_FEED` (`channel == 0`)
 ///   button presses (`FeedAccept`, `FeedOption`, `FeedBack`, `FeedOptionAlt`) from keyboard/mouse & controller.
 pub const RVA_MODAL_ITEM_CTOR: usize = 0x0237_F610;
-pub const ENTRY_MODAL_ITEM_CTOR: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0xBA, 0x07, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE];
+pub const ENTRY_MODAL_ITEM_CTOR: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0xBA, 0x07, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE,
+];
 pub const RVA_FEED_POST_MODAL: usize = 0x0225_CCB0;
-pub const ENTRY_FEED_POST_MODAL: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xB9, 0xF8, 0x00, 0x00, 0x00];
+pub const ENTRY_FEED_POST_MODAL: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xB9, 0xF8, 0x00, 0x00, 0x00,
+];
 pub const RVA_FEED_DISMISS: usize = 0x0225_D290;
-pub const ENTRY_FEED_DISMISS: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x38, 0x48, 0x8D, 0x44, 0x24, 0x20, 0x48, 0x81, 0xC1, 0x18, 0x14, 0x00, 0x00];
+pub const ENTRY_FEED_DISMISS: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x38, 0x48, 0x8D, 0x44, 0x24, 0x20, 0x48, 0x81, 0xC1, 0x18, 0x14, 0x00, 0x00,
+];
 pub const RVA_UI_EVENT_BUS_DISPATCH: usize = 0x0224_CD60;
-pub const ENTRY_UI_EVENT_BUS_DISPATCH: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCB];
+pub const ENTRY_UI_EVENT_BUS_DISPATCH: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCB,
+];
 
 // --- Verified Milestone 3: 2-Stage Ped Model Streaming, World-Space Ped Spawning, AI Tasks, Blips & GPS ---
 /// `rage::sysMemAllocator::Allocate` (`0x144F97130`, live-verified in `mod-burglary`).
@@ -721,17 +775,23 @@ pub const ENTRY_GAME_ALLOC: &[u8] = &[0xBA, 0x10, 0x00, 0x00, 0x00, 0xE9, 0x36, 
 /// Stage 2: `strModelRequest::Request` (`0x007A_0F90`, flags=`0x16`) / `IsRequested` (`0x0530_80E0`) /
 ///          `Release` (`0x052D_56F0`), plus `CModelInfo::HasLoaded(model_idx)` (`0x04F1_6110`, works directly for peds `type==5`).
 pub const RVA_MODEL_REQ_REQUEST: usize = 0x016F_74F0;
-pub const ENTRY_MODEL_REQ_REQUEST: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x89, 0xD3];
+pub const ENTRY_MODEL_REQ_REQUEST: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x89, 0xD3];
 pub const RVA_MODEL_REQ_HAS_LOADED: usize = 0x0207_8B00;
-pub const ENTRY_MODEL_REQ_HAS_LOADED: &[u8] = &[0x0F, 0xB6, 0x41, 0x14, 0x83, 0xF8, 0x01, 0x75, 0x09, 0x48];
+pub const ENTRY_MODEL_REQ_HAS_LOADED: &[u8] =
+    &[0x0F, 0xB6, 0x41, 0x14, 0x83, 0xF8, 0x01, 0x75, 0x09, 0x48];
 pub const RVA_MODEL_REQ_RELEASE: usize = 0x0161_1D80;
-pub const ENTRY_MODEL_REQ_RELEASE: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB6, 0x41, 0x14, 0x83];
+pub const ENTRY_MODEL_REQ_RELEASE: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB6, 0x41, 0x14, 0x83];
 pub const RVA_STR_REQ_MODEL: usize = 0x007A_0F90;
-pub const ENTRY_STR_REQ_MODEL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
+pub const ENTRY_STR_REQ_MODEL: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
 pub const RVA_STR_REQ_HAS_LOADED: usize = 0x0530_80E0;
-pub const ENTRY_STR_REQ_HAS_LOADED: &[u8] = &[0x0F, 0xB7, 0x01, 0xA9, 0xFF, 0x3F, 0x00, 0x00, 0x0F, 0x85];
+pub const ENTRY_STR_REQ_HAS_LOADED: &[u8] =
+    &[0x0F, 0xB7, 0x01, 0xA9, 0xFF, 0x3F, 0x00, 0x00, 0x0F, 0x85];
 pub const RVA_STR_REQ_RELEASE: usize = 0x052D_56F0;
-pub const ENTRY_STR_REQ_RELEASE: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x01, 0xA9, 0xFF];
+pub const ENTRY_STR_REQ_RELEASE: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x01, 0xA9, 0xFF];
 pub const RVA_MODEL_HAS_LOADED: usize = 0x04F1_6110;
 pub const ENTRY_MODEL_HAS_LOADED: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 pub const RVA_STR_REQ_TAG: usize = 0x0AAE_B6EC;
@@ -743,11 +803,13 @@ pub const RVA_STR_REQ_TAG: usize = 0x0AAE_B6EC;
 /// - `MANDY_PIPEWORK_OUTFIT_ID` (`0x181B_1544`): Mandy's authentic Pipework Character (bikini top `0x662D_9BF7`,
 ///   g-string `0x191C_995C`, flip-flops `0x9690_A6D0`, necklace `0xBCB9_EEF9`, plus Pipework hair/head/body).
 pub const RVA_GET_MODEL_LOOK_ENTRY: usize = 0x05B5_6120;
-pub const ENTRY_GET_MODEL_LOOK_ENTRY: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0xE8, 0xA4, 0xC8, 0x33, 0xFF];
+pub const ENTRY_GET_MODEL_LOOK_ENTRY: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0xE8, 0xA4, 0xC8, 0x33, 0xFF,
+];
 pub const RVA_HAS_LOOK_LOADED: usize = 0x0032_AC60;
-pub const ENTRY_HAS_LOOK_LOADED: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xC8, 0xF7];
+pub const ENTRY_HAS_LOOK_LOADED: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x89, 0xC8, 0xF7,
+];
 pub const MANDY_PIPEWORK_OUTFIT_ID: u32 = 0x181B_1544;
 
 /// Native in-game `CEntityPromptNameComponent` (ECS slot `0x6a`, pool `0x1499AB020`, manager `0x14993C290`):
@@ -755,11 +817,13 @@ pub const MANDY_PIPEWORK_OUTFIT_ID: u32 = 0x181B_1544;
 /// and formatted through `CTheText` (`0x1436FA1C5` -> `0x1422DB5B0` -> `0x141816DD0`) so locking onto
 /// Mandy displays `"MANDY"` (`0x2CF6_1041`) instead of ambient `"LOCAL"`.
 pub const RVA_GET_ENTITY_PROMPT_NAME_COMP: usize = 0x0275_1110;
-pub const ENTRY_GET_ENTITY_PROMPT_NAME_COMP: &[u8] =
-    &[0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x94, 0xE2, 0x46, 0x08];
+pub const ENTRY_GET_ENTITY_PROMPT_NAME_COMP: &[u8] = &[
+    0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x94, 0xE2, 0x46, 0x08,
+];
 pub const RVA_ADD_ENTITY_PROMPT_NAME_COMP: usize = 0x01A5_CAE0;
-pub const ENTRY_ADD_ENTITY_PROMPT_NAME_COMP: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xB8];
+pub const ENTRY_ADD_ENTITY_PROMPT_NAME_COMP: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0xB8,
+];
 pub const RVA_ENTITY_PROMPT_NAME_MGR: usize = 0x0993_C290;
 pub const RVA_ENTITY_PROMPT_NAME_POOL: usize = 0x099A_B020;
 /// Verified stock `CTheText` label hash for `"Mandy"` (proven live in Contacts & WhatUp! chat header).
@@ -770,11 +834,14 @@ pub const MANDY_PROMPT_NAME_HASH: u32 = 0x2CF6_1041;
 /// and applies the ped's stock default outfit (`0x14075F0E0` + `0x14032AC60` + `0x145BAFA20`), constructs `CPed`,
 /// and adds it to `CGameWorld` (`0x141081000`).
 pub const RVA_PED_CREATE_PARAMS_INIT: usize = 0x009A_C2E0;
-pub const ENTRY_PED_CREATE_PARAMS_INIT: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74];
+pub const ENTRY_PED_CREATE_PARAMS_INIT: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74];
 pub const RVA_PED_CREATE_DIRECT: usize = 0x03B6_A750;
-pub const ENTRY_PED_CREATE_DIRECT: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x80, 0x79, 0x08];
+pub const ENTRY_PED_CREATE_DIRECT: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x80, 0x79, 0x08];
 pub const RVA_PED_POST_SPAWN_INIT: usize = 0x0128_AC60;
-pub const ENTRY_PED_POST_SPAWN_INIT: &[u8] = &[0x56, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x44, 0x89, 0xC3, 0x41];
+pub const ENTRY_PED_POST_SPAWN_INIT: &[u8] =
+    &[0x56, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x44, 0x89, 0xC3, 0x41];
 /// Universal lock-free, double-delete-safe `CEntity::QueueDestroy(CEntity*) -> u8` (`0x1409EA7E0`,
 /// reads `[entity + 0x30]` entity kind so it works on `CPed`, `CVehicle`, and `CObject`).
 /// Exact 8-byte RIP-free instruction-boundary prologue (`push rsi; sub rsp, 0x20; mov rsi, rcx`).
@@ -790,7 +857,8 @@ pub const ENTRY_DESTROY_PED: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89,
 /// destruction sites including `QueueDestroy` drain `0x14138BC1D`).
 /// Exact 10-byte RIP-free instruction-boundary prologue (`push r15; push r14; push r12; push rsi; push rdi; push rbp; push rbx`).
 pub const RVA_DESTROY_VEHICLE: usize = 0x0236_3D20;
-pub const ENTRY_DESTROY_VEHICLE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_DESTROY_VEHICLE: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
 /// Population/scenario ped-deletion gate `CanPedBeDeleted(CPed*, u8 allow_flag) -> u8` (`0x1450C1070`,
 /// 8 callers across `CPedPopulation` and scenario cleanup at `0x144A7xxxx`).
 /// Exact 7-byte RIP-free instruction-boundary prologue (`push rsi; push rdi; push rbx; sub rsp, 0x20`).
@@ -802,7 +870,9 @@ pub const ENTRY_CAN_PED_BE_DELETED: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC
 /// completes streaming; synchronously calls `DRESS` (`0x1419E4E60`) -> `APPLY_OUTFIT` (`0x142778520`).
 /// Exact 13-byte RIP-free instruction-boundary prologue (`push r14..rbx; sub rsp, 0x80`).
 pub const RVA_REQ_APPLY: usize = 0x0277_82F0;
-pub const ENTRY_REQ_APPLY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00];
+pub const ENTRY_REQ_APPLY: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00,
+];
 
 /// `APPLY_OUTFIT(CPed*, const Look12*, u8 mode, ...) -> u8` (`0x142778520`, verified against 1.0.2.1).
 /// Single engine funnel for all 6 outfit-application call sites (`0x1406E8535`, `DRESS` `0x1419E4EC8`,
@@ -813,14 +883,16 @@ pub const ENTRY_REQ_APPLY: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0
 /// cleanly ahead of it via `ExternalDetour::Rel32`.
 pub const RVA_APPLY_OUTFIT: usize = 0x0277_8520;
 pub const ENTRY_APPLY_OUTFIT: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08,
+    0x01, 0x00, 0x00,
 ];
 
 /// Read-only ped state queries (100% TLS-free):
 /// - `IsPedDeadOrDying(ped_ref: u32) -> u8` (`0x144E23920`: checks `death_state in {5, 6}`).
 /// - `GetPedVehicle(ped_ref: u32) -> CVehicle*` (`0x144EB3750` -> `0x144EB3780` -> `0x144EB37F0`).
 pub const RVA_IS_PED_DEAD_OR_DYING: usize = 0x04E2_3920;
-pub const ENTRY_IS_PED_DEAD_OR_DYING: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x83];
+pub const ENTRY_IS_PED_DEAD_OR_DYING: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x83];
 pub const RVA_GET_PED_VEHICLE: usize = 0x04DD_7510;
 pub const ENTRY_GET_PED_VEHICLE: &[u8] = &[
     0x48, 0x83, 0xEC, 0x28, 0xE8, 0x27, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0F, 0xF6, 0x40,
@@ -848,13 +920,15 @@ pub const ENTRY_GET_PED_VEHICLE: &[u8] = &[
 pub const RVA_GET_PED_GROUP_INDEX: usize = 0x05E8_F3B0;
 pub const ENTRY_GET_PED_GROUP_INDEX: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0xC5];
 pub const RVA_SET_GROUP_SEPARATION_RANGE: usize = 0x04BE_2E40;
-pub const ENTRY_SET_GROUP_SEPARATION_RANGE: &[u8] = &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x74];
+pub const ENTRY_SET_GROUP_SEPARATION_RANGE: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x74];
 pub const RVA_SET_GROUP_FORMATION: usize = 0x04BE_2E90;
 pub const ENTRY_SET_GROUP_FORMATION: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8];
 pub const RVA_SET_PED_AS_GROUP_MEMBER: usize = 0x04BE_21E0;
 pub const ENTRY_SET_PED_AS_GROUP_MEMBER: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
 pub const RVA_SET_PED_NEVER_LEAVES_GROUP: usize = 0x04BE_1A70;
-pub const ENTRY_SET_PED_NEVER_LEAVES_GROUP: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC];
+pub const ENTRY_SET_PED_NEVER_LEAVES_GROUP: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC];
 pub const RVA_IS_PED_IN_GROUP_OF: usize = 0x04BE_7A90;
 pub const ENTRY_IS_PED_IN_GROUP_OF: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38];
 pub const RVA_REMOVE_PED_FROM_GROUP: usize = 0x04BE_5690;
@@ -887,9 +961,11 @@ pub const ENTRY_SET_PED_CONFIG_FLAG: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x8
 pub const RVA_GET_PED_INTEL_EVENTS: usize = 0x04D9_F7C0;
 pub const ENTRY_GET_PED_INTEL_EVENTS: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D];
 pub const RVA_CLEAR_PED_NON_TEMP_EVENTS: usize = 0x009C_4A90;
-pub const ENTRY_CLEAR_PED_NON_TEMP_EVENTS: &[u8] = &[0x45, 0x89, 0xC1, 0x41, 0x89, 0xD0, 0x31, 0xD2];
+pub const ENTRY_CLEAR_PED_NON_TEMP_EVENTS: &[u8] =
+    &[0x45, 0x89, 0xC1, 0x41, 0x89, 0xD0, 0x31, 0xD2];
 pub const RVA_GET_PED_EVENT_BLOCKING_COMP: usize = 0x04ED_A820;
-pub const ENTRY_GET_PED_EVENT_BLOCKING_COMP: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D];
+pub const ENTRY_GET_PED_EVENT_BLOCKING_COMP: &[u8] =
+    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D];
 pub const RVA_SET_PED_EVENT_BLOCKING: usize = 0x0043_9150;
 pub const ENTRY_SET_PED_EVENT_BLOCKING: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
 
@@ -905,22 +981,25 @@ pub const ENTRY_SET_PED_EVENT_BLOCKING: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 
 /// - `GetPedIntelligence` (`0x144DA10F0`) + `FindTaskActiveByType` (`0x144F3EA60`, verified via `0x144A980C0`):
 ///   read-only check whether a primary `aiTask` (e.g. `TASK_ID_CONTROL_MOVEMENT = 0x108`) is still active on `ped`.
 pub const RVA_TASK_FOLLOW_NAV_MESH_TO_COORD: usize = 0x044E_80A0;
-pub const ENTRY_TASK_FOLLOW_NAV_MESH_TO_COORD: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x05, 0x00];
+pub const ENTRY_TASK_FOLLOW_NAV_MESH_TO_COORD: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x05, 0x00,
+];
 pub const RVA_TASK_WANDER_STANDARD: usize = 0x044D_4DC0;
-pub const ENTRY_TASK_WANDER_STANDARD: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00];
+pub const ENTRY_TASK_WANDER_STANDARD: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,
+];
 pub const RVA_GET_PED_INTELLIGENCE: usize = 0x04DA_10F0;
-pub const ENTRY_GET_PED_INTELLIGENCE: &[u8] =
-    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const ENTRY_GET_PED_INTELLIGENCE: &[u8] = &[
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
+];
 /// TLS-free ped clothing/body instance component lookup (`GetReqInfo(handle)` `0x144E59150`,
 /// verified in `0x141D25A40` & `0x140F21D7A` where `byte [req_info + 0x2B] & 0x08` is `is_male`).
 pub const RVA_GET_REQ_INFO: usize = 0x04E5_9150;
-pub const ENTRY_GET_REQ_INFO: &[u8] =
-    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
+pub const ENTRY_GET_REQ_INFO: &[u8] = &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
 pub const RVA_FIND_TASK_ACTIVE_BY_TYPE: usize = 0x04F3_EA60;
-pub const ENTRY_FIND_TASK_ACTIVE_BY_TYPE: &[u8] =
-    &[0x8B, 0x05, 0xF2, 0x57, 0xCF, 0x02, 0x4C, 0x8D, 0x0D, 0xA3, 0x65, 0xA1];
+pub const ENTRY_FIND_TASK_ACTIVE_BY_TYPE: &[u8] = &[
+    0x8B, 0x05, 0xF2, 0x57, 0xCF, 0x02, 0x4C, 0x8D, 0x0D, 0xA3, 0x65, 0xA1,
+];
 pub const TASK_ID_CONTROL_MOVEMENT: u32 = 0x108;
 /// Verified `TASK_TURN_PED_TO_FACE_ENTITY` script task ID (`0x1444EC41C: mov r8d, 5`).
 pub const TASK_ID_TURN_TO_FACE_ENTITY: u32 = 0x05;
@@ -940,17 +1019,20 @@ pub const TASK_ID_SCRIPTED_ANIM: u32 = 0x97;
 /// Returns `0` (Waiting) or `1` (Performing) while active, `7` when finished/not running.
 /// Automatically handles both ped tasks (`0x05`, `0x30`, `0x35`, `0x41`) and vehicle tasks (`0xCD`).
 pub const RVA_GET_SCRIPT_TASK_STATUS: usize = 0x044F_5070;
-pub const ENTRY_GET_SCRIPT_TASK_STATUS: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x89, 0xD1, 0xE8, 0xDF];
+pub const ENTRY_GET_SCRIPT_TASK_STATUS: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x89, 0xD1, 0xE8, 0xDF,
+];
 /// Verified `TASK::TASK_TURN_PED_TO_FACE_ENTITY(const EntityRef16* ped_ref, CEntity* target, i32 duration_ms)`
 /// (`0x1444EC280`, wrapper `0x1444C4340`, hash `0xD0373A9A68626CC8`, `tid = 0x05`).
 pub const RVA_TASK_TURN_PED_TO_FACE_ENTITY: usize = 0x044E_C280;
-pub const ENTRY_TASK_TURN_PED_TO_FACE_ENTITY: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00];
+pub const ENTRY_TASK_TURN_PED_TO_FACE_ENTITY: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00,
+];
 /// `TASK::TASK_COMBAT_PED` inner (`0x1444EA980`), called with 16-byte script refs.
 pub const RVA_TASK_COMBAT_PED: usize = 0x044E_A980;
-pub const ENTRY_TASK_COMBAT_PED: &[u8] =
-    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00];
+pub const ENTRY_TASK_COMBAT_PED: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00,
+];
 
 /// Native PTFX streaming & non-looped coordinate playback RVAs (1.0.2.1).
 /// Disassembly verified: `0x03C2_22E0` -> `0x03C2_20E0` (`START_PARTICLE_FX_NON_LOOPED_AT_COORD`),
@@ -965,8 +1047,9 @@ pub const RVA_USE_PTFX_ASSET: usize = 0x03C2_1790;
 pub const ENTRY_USE_PTFX_ASSET: &[u8] =
     &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0xE8, 0xD4, 0x8B];
 pub const RVA_START_PTFX_NL_COORD: usize = 0x03C2_22E0;
-pub const ENTRY_START_PTFX_NL_COORD: &[u8] =
-    &[0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28];
+pub const ENTRY_START_PTFX_NL_COORD: &[u8] = &[
+    0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28,
+];
 
 /// Verified native jump/climb stage-blocking detours & club shift staff/trespass RVAs (1.0.2.1).
 /// - `RVA_IS_JUMP_OR_CLIMB_BLOCKED` (`0x009F_5140`, 7-byte RIP-free prologue): checks the 96-bit
@@ -979,54 +1062,67 @@ pub const ENTRY_START_PTFX_NL_COORD: &[u8] =
 pub const RVA_IS_JUMP_OR_CLIMB_BLOCKED: usize = 0x009F_5140;
 pub const ENTRY_IS_JUMP_OR_CLIMB_BLOCKED: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 pub const RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE: usize = 0x0541_4F10;
-pub const ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE: &[u8] =
-    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53];
+pub const ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
 pub const RVA_PROCESS_PED_BLOCKING_PUSH_OUT: usize = 0x00BF_8E50;
-pub const ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT: &[u8] =
-    &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00];
+pub const ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT: &[u8] = &[
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00,
+];
 
 /// Native shift worker clearing, scenario blocking & trespass authorization RVAs (1.0.2.1).
 pub const RVA_STOP_CURRENT_PLAYING_SPEECH: usize = 0x03CE_A820;
-pub const ENTRY_STOP_CURRENT_PLAYING_SPEECH: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x24, 0x8B, 0x89, 0x9C];
+pub const ENTRY_STOP_CURRENT_PLAYING_SPEECH: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x74, 0x24, 0x8B, 0x89, 0x9C,
+];
 pub const RVA_SAFE_DESTROY_PED_CORE: usize = 0x01A2_3380;
-pub const ENTRY_SAFE_DESTROY_PED_CORE: &[u8] =
-    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0xB9, 0x9C, 0x00, 0x00, 0x00];
+pub const ENTRY_SAFE_DESTROY_PED_CORE: &[u8] = &[
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0xB9, 0x9C, 0x00, 0x00, 0x00,
+];
 pub const RVA_ADD_SCENARIO_BLOCKING_AABB: usize = 0x02CE_FA90;
-pub const ENTRY_ADD_SCENARIO_BLOCKING_AABB: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x80, 0x3D, 0x06, 0x79, 0xF3];
+pub const ENTRY_ADD_SCENARIO_BLOCKING_AABB: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x80, 0x3D, 0x06, 0x79, 0xF3,
+];
 pub const RVA_REMOVE_SCENARIO_BLOCKING_AREA: usize = 0x058C_A8C0;
-pub const ENTRY_REMOVE_SCENARIO_BLOCKING_AREA: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x28, 0x83, 0xF9, 0xFF, 0x74, 0x38, 0x89, 0xC8, 0x25];
+pub const ENTRY_REMOVE_SCENARIO_BLOCKING_AREA: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0x83, 0xF9, 0xFF, 0x74, 0x38, 0x89, 0xC8, 0x25,
+];
 pub const RVA_GET_COMP_33: usize = 0x04DA_6540;
-pub const ENTRY_GET_COMP_33: &[u8] =
-    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const ENTRY_GET_COMP_33: &[u8] = &[
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
+];
 pub const RVA_GET_WANTED_COMP: usize = 0x04F6_8B80;
 pub const ENTRY_GET_WANTED_COMP: &[u8] =
     &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
 pub const RVA_RESET_TRESPASS_SUBTRACKER: usize = 0x0583_5130;
-pub const ENTRY_RESET_TRESPASS_SUBTRACKER: &[u8] =
-    &[0xC5, 0xFA, 0x10, 0x0D, 0xF0, 0x73, 0x92, 0x00, 0x31, 0xC0, 0xC5, 0xF8];
+pub const ENTRY_RESET_TRESPASS_SUBTRACKER: &[u8] = &[
+    0xC5, 0xFA, 0x10, 0x0D, 0xF0, 0x73, 0x92, 0x00, 0x31, 0xC0, 0xC5, 0xF8,
+];
 pub const RVA_GET_PED_FLAGS: usize = 0x04EF_6280;
 pub const ENTRY_GET_PED_FLAGS: &[u8] =
     &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00];
 /// Verified ECS ped component `0x13` getter (`0x1450BD950`), checked for `+0x11 bit 7` in both
 /// `JumpDisabledCheck` (`0x0433_DD50`) and `ClimbDisabledCheck` (`0x0433_DD10`).
 pub const RVA_GET_COMP_13_JUMP_CLIMB: usize = 0x050B_D950;
-pub const ENTRY_GET_COMP_13_JUMP_CLIMB: &[u8] =
-    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const ENTRY_GET_COMP_13_JUMP_CLIMB: &[u8] = &[
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
+];
 pub const RVA_IS_PED_IN_CZ_ROSTER: usize = 0x04BE_87A0;
-pub const ENTRY_IS_PED_IN_CZ_ROSTER: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xAD, 0x08, 0xE0, 0x05, 0x44];
+pub const ENTRY_IS_PED_IN_CZ_ROSTER: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xAD, 0x08, 0xE0, 0x05, 0x44,
+];
 pub const RVA_GET_COMP_3B_PED_CZ: usize = 0x04EF_6110;
-pub const ENTRY_GET_COMP_3B_PED_CZ: &[u8] =
-    &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00];
+pub const ENTRY_GET_COMP_3B_PED_CZ: &[u8] = &[
+    0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
+];
 pub const RVA_GET_PED_CZ_HASH: usize = 0x0214_5130;
-pub const ENTRY_GET_PED_CZ_HASH: &[u8] =
-    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x31, 0xF6, 0x48, 0x85, 0xC9, 0x74, 0x25];
+pub const ENTRY_GET_PED_CZ_HASH: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x30, 0x31, 0xF6, 0x48, 0x85, 0xC9, 0x74, 0x25,
+];
 pub const RVA_SET_CZ_GROUP_ALERTED: usize = 0x04BD_F660;
-pub const ENTRY_SET_CZ_GROUP_ALERTED: &[u8] =
-    &[0x48, 0x8B, 0x05, 0xF1, 0x99, 0xE0, 0x05, 0x44, 0x8B, 0x88, 0x80, 0x00];
+pub const ENTRY_SET_CZ_GROUP_ALERTED: &[u8] = &[
+    0x48, 0x8B, 0x05, 0xF1, 0x99, 0xE0, 0x05, 0x44, 0x8B, 0x88, 0x80, 0x00,
+];
 pub const DEFAULT_NAVMESH_FINAL_HEADING: f32 = 40_000.0;
 pub const RVA_TASK_GO_STRAIGHT_TO_COORD: usize = 0x044E_8930;
 pub const ENTRY_TASK_GO_STRAIGHT_TO_COORD: &[u8] = &[
@@ -1036,11 +1132,13 @@ pub const ENTRY_TASK_GO_STRAIGHT_TO_COORD: &[u8] = &[
 /// hash `0xB92F63573DF1AF55`, `tid = 0x30`) used by the game's Taxi/RydeMe scripts (`d2601e252151e04b`).
 /// Translates script seat indices directly (`inc ebp`: `-1` driver -> `0`, `0` front passenger -> `1`).
 pub const RVA_TASK_ENTER_VEHICLE: usize = 0x0580_3700;
-pub const ENTRY_TASK_ENTER_VEHICLE: &[u8] =
-    &[0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x28, 0x01, 0xC5];
+pub const ENTRY_TASK_ENTER_VEHICLE: &[u8] = &[
+    0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x28, 0x01, 0xC5,
+];
 pub const RVA_TASK_LEAVE_VEHICLE: usize = 0x044E_1EA0;
-pub const ENTRY_TASK_LEAVE_VEHICLE: &[u8] =
-    &[0x48, 0x83, 0xEC, 0x68, 0xC4, 0xC1, 0x78, 0x10, 0x01, 0x4C, 0x8D, 0x4C, 0x24, 0x50];
+pub const ENTRY_TASK_LEAVE_VEHICLE: &[u8] = &[
+    0x48, 0x83, 0xEC, 0x68, 0xC4, 0xC1, 0x78, 0x10, 0x01, 0x4C, 0x8D, 0x4C, 0x24, 0x50,
+];
 /// Verified `PED::SET_PED_INTO_VEHICLE(CPed* ped, const EntityRef16* veh_ref, i32 seat)`
 /// (`0x144C03010`, wrapped by `0x144BF8EA0`, hash `0x61e3f9c208a4f29d`). `seat = -1` driver, `0` front passenger.
 pub const RVA_SET_PED_INTO_VEHICLE: usize = 0x04C0_3010;
@@ -1066,17 +1164,21 @@ pub const RVA_SET_VEHICLE_LOCK_STATE: usize = 0x00FC_5030;
 /// - `RVA_SET_PED_PASSENGER_OPT` (`0x0214_46D0`, wrapper `0x4bd8e60`, hash `0x1ea21dd31bb8ea95`):
 ///   player passenger-ride flag `(player, 3, 1, 1)` used in `d2601e252151e04b` `0x3d4dff`.
 pub const RVA_SET_VEH_LOCK_FLAG: usize = 0x0214_6120;
-pub const ENTRY_SET_VEH_LOCK_FLAG: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B];
+pub const ENTRY_SET_VEH_LOCK_FLAG: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B,
+];
 pub const RVA_SET_VEH_EXCLUSIVE_DRIVER: usize = 0x04A9_D860;
-pub const ENTRY_SET_VEH_EXCLUSIVE_DRIVER: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x41, 0x83, 0xF8, 0x01, 0x77];
+pub const ENTRY_SET_VEH_EXCLUSIVE_DRIVER: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x41, 0x83, 0xF8, 0x01, 0x77,
+];
 pub const RVA_SET_VEH_INDIVIDUAL_DOOR_LOCK: usize = 0x05E8_B5C0;
-pub const ENTRY_SET_VEH_INDIVIDUAL_DOOR_LOCK: &[u8] =
-    &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x01, 0x48];
+pub const ENTRY_SET_VEH_INDIVIDUAL_DOOR_LOCK: &[u8] = &[
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x01, 0x48,
+];
 pub const RVA_SET_PED_PASSENGER_OPT: usize = 0x0214_46D0;
-pub const ENTRY_SET_PED_PASSENGER_OPT: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B];
+pub const ENTRY_SET_PED_PASSENGER_OPT: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B,
+];
 /// Verified Taxi/RydeMe driver relationship group hash (`d2601e252151e04b` `0x3d429a` & `0x4463dd`).
 pub const REL_GROUP_TAXI_DRIVER: u32 = 0x52F3_C299;
 
@@ -1088,8 +1190,9 @@ pub const REL_GROUP_TAXI_DRIVER: u32 = 0x52F3_C299;
 /// - `TASK_VEHICLE_PARK` (`0x044D_8670`, wrapper `0x1444C9C00`)
 /// - `TASK_VEHICLE_DRIVE_WANDER` (`0x01B7_E0E0`, wrapper `0x1444C9430`)
 pub const RVA_TASK_VEH_DRIVE_TO_COORD_TAXI: usize = 0x05C3_A530;
-pub const ENTRY_TASK_VEH_DRIVE_TO_COORD_TAXI: &[u8] =
-    &[0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28, 0x10];
+pub const ENTRY_TASK_VEH_DRIVE_TO_COORD_TAXI: &[u8] = &[
+    0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28, 0x10,
+];
 pub const RVA_TASK_VEH_DRIVE_TO_COORD: usize = 0x044D_A330;
 pub const ENTRY_TASK_VEH_DRIVE_TO_COORD: &[u8] =
     &[0x48, 0x83, 0xEC, 0x78, 0xC4, 0xC1, 0x78, 0x28, 0x08, 0x4C];
@@ -1150,15 +1253,18 @@ pub const ANIM_FLAG_USE_KINEMATIC_PHYSICS: u64 = 1 << 15;
 pub const RVA_OBJ_PROVIDER_PTR: usize = 0x09E2_4DE8;
 pub const RVA_UIFEED_TYPE4_AUX_PTR: usize = 0x09E2_4DC8;
 pub const RVA_OBJ_SET_STRING: usize = 0x0150_4870;
-pub const ENTRY_OBJ_SET_STRING: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x44, 0x24];
+pub const ENTRY_OBJ_SET_STRING: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x44, 0x24];
 pub const RVA_OBJ_SHOW: usize = 0x0150_3450;
 pub const ENTRY_OBJ_SHOW: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x8A];
 pub const RVA_OBJ_HIDE: usize = 0x0239_6E80;
 pub const ENTRY_OBJ_HIDE: &[u8] = &[0x80, 0xB9, 0x35, 0x05, 0x00, 0x00, 0x01, 0x75, 0x1B, 0xC7];
 pub const RVA_OBJ_SET_CACHED: usize = 0x0239_6E20;
-pub const ENTRY_OBJ_SET_CACHED: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8D];
+pub const ENTRY_OBJ_SET_CACHED: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8D];
 pub const RVA_OBJ_CLEAR_CACHED: usize = 0x0239_6E60;
-pub const ENTRY_OBJ_CLEAR_CACHED: &[u8] = &[0x80, 0xB9, 0x30, 0x03, 0x00, 0x00, 0x00, 0x74, 0x0F, 0x48];
+pub const ENTRY_OBJ_CLEAR_CACHED: &[u8] =
+    &[0x80, 0xB9, 0x30, 0x03, 0x00, 0x00, 0x00, 0x74, 0x0F, 0x48];
 
 /// Verified native in-game `CBlipManager` + `CGpsManager` (live-verified in `mod-burglary/src/rva.rs`).
 pub const RVA_BLIP_GET_MGR: usize = 0x00C1_A840;
@@ -1168,25 +1274,34 @@ pub const ENTRY_BLIP_CREATE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83,
 pub const RVA_BLIP_DESTROY: usize = 0x001F_13D0;
 pub const ENTRY_BLIP_DESTROY: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x85, 0xD2, 0x74, 0x1D, 0x48];
 pub const RVA_BLIP_FROM_HANDLE: usize = 0x0154_46D0;
-pub const ENTRY_BLIP_FROM_HANDLE: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0xE8, 0x64, 0x44];
+pub const ENTRY_BLIP_FROM_HANDLE: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0xE8, 0x64, 0x44];
 pub const RVA_BLIP_SET_SPRITE: usize = 0x00C1_BA00;
-pub const ENTRY_BLIP_SET_SPRITE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x85, 0xD2, 0x0F];
+pub const ENTRY_BLIP_SET_SPRITE: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x85, 0xD2, 0x0F];
 pub const RVA_BLIP_ADD_MODIFIER: usize = 0x00C1_BB10;
-pub const ENTRY_BLIP_ADD_MODIFIER: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8A, 0x81, 0x4B, 0x01];
+pub const ENTRY_BLIP_ADD_MODIFIER: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8A, 0x81, 0x4B, 0x01];
 pub const RVA_BLIP_SET_NAME: usize = 0x00C1_B770;
-pub const ENTRY_BLIP_SET_NAME: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8A, 0x81, 0x4B];
+pub const ENTRY_BLIP_SET_NAME: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8A, 0x81, 0x4B];
 pub const RVA_BLIP_MAKE_STR: usize = 0x0375_E010;
-pub const ENTRY_BLIP_MAKE_STR: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
+pub const ENTRY_BLIP_MAKE_STR: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
 pub const RVA_BLIP_FREE_STR: usize = 0x00C1_B950;
-pub const ENTRY_BLIP_FREE_STR: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x31, 0xD2, 0x48, 0x89, 0xCE];
+pub const ENTRY_BLIP_FREE_STR: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x31, 0xD2, 0x48, 0x89, 0xCE];
 pub const RVA_BLIP_SET_COORDS: usize = 0x044E_F2D0;
-pub const ENTRY_BLIP_SET_COORDS: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xD6, 0xE8, 0xF3];
+pub const ENTRY_BLIP_SET_COORDS: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xD6, 0xE8, 0xF3];
 pub const RVA_GPS_SET_BLIP: usize = 0x022D_DFD0;
 pub const ENTRY_GPS_SET_BLIP: &[u8] = &[0x89, 0x91, 0xBC, 0x04, 0x00, 0x00, 0x48, 0x8B, 0x89, 0xF0];
 pub const RVA_MAP_SET_BLIP_ROUTE: usize = 0x02D1_EC70;
-pub const ENTRY_MAP_SET_BLIP_ROUTE: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00];
+pub const ENTRY_MAP_SET_BLIP_ROUTE: &[u8] =
+    &[0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00];
 pub const RVA_GPS_CLEAR_ROUTE: usize = 0x02A7_8F40;
-pub const ENTRY_GPS_CLEAR_ROUTE: &[u8] = &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC];
+pub const ENTRY_GPS_CLEAR_ROUTE: &[u8] =
+    &[0xE9, 0x0B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC];
 const RVA_BLIP_COORD_SRC_VTABLE: usize = 0x066E_0090;
 const RVA_GPS_MGR_PTR: usize = 0x074F_C260;
 const RVA_GPS_ROUTE_MGR_PTR: usize = 0x07BC_7E88;
@@ -1195,29 +1310,39 @@ pub const GPS_ROUTE_COLOR_MISSION: u32 = 0x0490_DEB3;
 /// Verified native in-game `CInventory` cash removal & HUD refresh RVAs (`game_scarlett_master.exe` 1.0.2.1,
 /// cross-verified with `mod-burglary/src/rva.rs` and `0x142EC18F0` / `0x142ED7155` / `0x142FA05C7`).
 pub const RVA_GET_LOCAL_INVENTORY: usize = 0x00D0_C870;
-pub const ENTRY_GET_LOCAL_INVENTORY: &[u8] = &[0x48, 0x8B, 0x05, 0xC1, 0xA5, 0xE4, 0x09, 0x48, 0x85, 0xC0];
+pub const ENTRY_GET_LOCAL_INVENTORY: &[u8] =
+    &[0x48, 0x8B, 0x05, 0xC1, 0xA5, 0xE4, 0x09, 0x48, 0x85, 0xC0];
 pub const RVA_GET_PED_INVENTORY: usize = 0x004D_D470;
-pub const ENTRY_GET_PED_INVENTORY: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48];
+pub const ENTRY_GET_PED_INVENTORY: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48];
 pub const RVA_ITEM_DEF_DB_PTR: usize = 0x0ABB_75A0;
 pub const RVA_ITEM_DEF_MGR_FIND: usize = 0x00B1_ED80;
-pub const ENTRY_ITEM_DEF_MGR_FIND: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD6, 0x48, 0x89];
+pub const ENTRY_ITEM_DEF_MGR_FIND: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD6, 0x48, 0x89];
 pub const RVA_GET_CURRENCY_BALANCE: usize = 0x00B1_EF00;
-pub const ENTRY_GET_CURRENCY_BALANCE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00];
+pub const ENTRY_GET_CURRENCY_BALANCE: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00];
 pub const RVA_GET_TOTAL_CASH: usize = 0x00B7_CA30;
-pub const ENTRY_GET_TOTAL_CASH: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xFD, 0xA3, 0xFD];
+pub const ENTRY_GET_TOTAL_CASH: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0xFD, 0xA3, 0xFD];
 pub const RVA_IS_SP_CURRENCY_INV: usize = 0x00B7_CB20;
-pub const ENTRY_IS_SP_CURRENCY_INV: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x08];
+pub const ENTRY_IS_SP_CURRENCY_INV: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x08];
 pub const RVA_HUD_REFRESH_ALL_CASH: usize = 0x05B7_6B10;
-pub const ENTRY_HUD_REFRESH_ALL_CASH: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0xE8, 0xF4, 0x5D];
+pub const ENTRY_HUD_REFRESH_ALL_CASH: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0xE8, 0xF4, 0x5D];
 pub const RVA_HUD_SYNC_CASH: usize = 0x05A8_20C0;
-pub const ENTRY_HUD_SYNC_CASH: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0xBA, 0x83, 0x70, 0x40];
+pub const ENTRY_HUD_SYNC_CASH: &[u8] =
+    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0xBA, 0x83, 0x70, 0x40];
 /// `CInventory::RemoveItemAutoResolve(inv, out_op_id, item_hash, qty, container_filter, reason_hash, flag_ptr, extra_u32)`.
 pub const RVA_INV_REMOVE_ITEM_AUTO: usize = 0x02EC_18F0;
-pub const ENTRY_INV_REMOVE_ITEM_AUTO: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
+pub const ENTRY_INV_REMOVE_ITEM_AUTO: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
 /// `CInventory::AddItemAutoResolve(inv, out_op_id, item_hash, qty, reason_hash, flag_ptr)` (`0x142EC47E0`,
 /// live-verified in `mod-burglary` to credit persisted spendable Green Wallet cash `0x96F2_DE61`).
 pub const RVA_INV_ADD_ITEM_AUTO: usize = 0x02EC_47E0;
-pub const ENTRY_INV_ADD_ITEM_AUTO: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
+pub const ENTRY_INV_ADD_ITEM_AUTO: &[u8] =
+    &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
 
 pub const HASH_CURRENCY_CAT: u32 = 0x7C40_7083;
 pub const HASH_SP_CASH_96F2: u32 = 0x96F2_DE61;
@@ -1234,15 +1359,18 @@ pub const RVA_VEHICLE_POOL: usize = 0x0ABB_E8C8;
 /// `CVehicle::GetNumSeats(CVehicle*) -> u32` (`0x1450E1770`, verified from `TASK_ENTER_VEHICLE`
 /// `0x144BFD0F0` -> `0x141CA78DF` -> `0x1450E1770`, reads `[CVehicleModelInfo + 0x83C]`).
 pub const RVA_VEH_GET_NUM_SEATS: usize = 0x050E_1770;
-pub const ENTRY_VEH_GET_NUM_SEATS: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x4B, 0xCD, 0xFF, 0x48];
+pub const ENTRY_VEH_GET_NUM_SEATS: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x4B, 0xCD, 0xFF, 0x48];
 /// `GetSeatManager(veh_entity_id: u32) -> usize` (`0x144EB3780`) + `GetPedInSeat(seat_mgr + 0x40, seat + 1) -> CPed*`
 /// (`0x144DB6390`), verified directly inside `VEHICLE::GET_PED_IN_VEHICLE_SEAT` (`0x144AAE900`).
 pub const RVA_GET_SEAT_MANAGER: usize = 0x04EB_3780;
-pub const ENTRY_GET_SEAT_MANAGER: &[u8] =
-    &[0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x24, 0xBC, 0xD0, 0x05];
+pub const ENTRY_GET_SEAT_MANAGER: &[u8] = &[
+    0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x24, 0xBC, 0xD0, 0x05,
+];
 pub const RVA_GET_PED_IN_SEAT: usize = 0x04DB_6390;
-pub const ENTRY_GET_PED_IN_SEAT: &[u8] =
-    &[0x83, 0xFA, 0x0F, 0x77, 0x5F, 0x89, 0xD0, 0x8B, 0x54, 0x81, 0x44, 0x48];
+pub const ENTRY_GET_PED_IN_SEAT: &[u8] = &[
+    0x83, 0xFA, 0x0F, 0x77, 0x5F, 0x89, 0xD0, 0x8B, 0x54, 0x81, 0x44, 0x48,
+];
 /// `CObjectPool` (`0x14ABBE2E8`, verified at `0x145AD8EC0`: `joaat("Object") == 0x39958261`, stride `0x110`,
 /// `[obj + 0x30] == 4`, same `fwBasePool` layout as `RVA_PED_POOL`).
 pub const RVA_OBJECT_POOL: usize = 0x0ABB_E2E8;
@@ -1532,60 +1660,240 @@ pub fn detect_external_detour_kind(addr: usize) -> Option<(&'static str, usize)>
 /// (`aud_speech_line_play_q` is checked separately because diagnostics builds of `apps/larp` may hook it.)
 pub fn verify_all_entries(b: usize) -> Result<(), String> {
     let table: &[(&str, usize, &[u8])] = &[
-        ("crSkeleton::Update", RVA_CR_SKELETON_UPDATE, ENTRY_CR_SKELETON_UPDATE),
-        ("crSkeleton::PoseAndUpdateFused", RVA_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_POSE_UPDATE),
-        ("crExpressions::ProcessAll", RVA_CR_EXPR_PROCESS_ALL, ENTRY_CR_EXPR_PROCESS_ALL),
-        ("crSkeleton::ComputeBoneObj", RVA_COMPUTE_BONE_OBJ, ENTRY_COMPUTE_BONE_OBJ),
-        ("smhGroomInstance::UpdateBBox", RVA_SMH_UPDATE_BBOX, ENTRY_SMH_UPDATE_BBOX),
-        ("smhGroomInstance::PackBBox", RVA_SMH_PACK_BBOX, ENTRY_SMH_PACK_BBOX),
-        ("smhGroom::ComputeSkinnedBBox", RVA_SMH_COMPUTE_BBOX, ENTRY_SMH_COMPUTE_BBOX),
-        ("smhGroomInstance::BuildSimDispatch", RVA_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_BUILD_SIM_DISPATCH),
-        ("CAnimDirectorComponentSecMo::SyncNodeFlags", RVA_SECMO_SYNC_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS),
-        ("CAnimDirectorComponentSecMo::InitNodeFlags", RVA_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_INIT_NODE_FLAGS),
-        ("camManager::PropagateFrame", RVA_PROPAGATE_FRAME, ENTRY_PROPAGATE_FRAME),
-        ("TryGetViewModeController", RVA_TRY_GET_VIEW_MODE_CTL, ENTRY_TRY_GET_VIEW_MODE_CTL),
-        ("scrThread::UpdateAll", RVA_SCR_UPDATE_ALL, ENTRY_SCR_UPDATE_ALL),
-        ("scrFiberScheduler::DrainPending", RVA_SCR_FIBER_DRAIN, ENTRY_SCR_FIBER_DRAIN),
-        ("CConversationDirector::Update", RVA_CONV_DIR_UPDATE, ENTRY_CONV_DIR_UPDATE),
-        ("audNorthAudioEngine::UnPause", RVA_AUDIO_UNPAUSE, ENTRY_AUDIO_UNPAUSE),
-        ("audNorthAudioEngine::PauseStreams", RVA_AUDIO_PAUSE_STREAMS, ENTRY_AUDIO_PAUSE_STREAMS),
-        ("audNorthAudioEngine::UnPauseStreams", RVA_AUDIO_UNPAUSE_STREAMS, ENTRY_AUDIO_PAUSE_STREAMS),
-        ("ComputeSpeechTimerId", RVA_COMPUTE_SPEECH_TIMER_ID, ENTRY_COMPUTE_SPEECH_TIMER_ID),
-        ("GetAudioEngine", RVA_GET_AUDIO_ENGINE, ENTRY_GET_AUDIO_ENGINE),
-        ("fwTimer::AddPauseRequest", RVA_TIMER_ADD_PAUSE_REQ, ENTRY_TIMER_ADD_PAUSE_REQ),
-        ("fwTimer::RemovePauseRequest", RVA_TIMER_REMOVE_PAUSE_REQ, ENTRY_TIMER_REMOVE_PAUSE_REQ),
-        ("CAnimSceneManager::Update", RVA_ANIM_SCENE_MGR_UPDATE, ENTRY_ANIM_SCENE_MGR_UPDATE),
-        ("CAnimSceneManager::UpdateStage", RVA_ANIM_SCENE_UPDATE_STAGE, ENTRY_ANIM_SCENE_UPDATE_STAGE),
-        ("CAnimSceneManager::UpdateEventsStage", RVA_ANIM_SCENE_EVENTS_STAGE, ENTRY_ANIM_SCENE_EVENTS_STAGE),
-        ("CAnimSceneEntity::UpdateAllStages", RVA_ANIM_SCENE_ENTITY_STAGE, ENTRY_ANIM_SCENE_ENTITY_STAGE),
-        ("CAnimSceneManager::DrainDeferredCommands", RVA_ANIM_SCENE_DRAIN_CMDS, ENTRY_ANIM_SCENE_DRAIN_CMDS),
-        ("aiTaskTree::UpdateTask", RVA_AI_TASK_UPDATE, ENTRY_AI_TASK_UPDATE),
-        ("fwAnimDirector::UpdateMotionTree", RVA_ANIM_DIR_UPDATE_MOTION, ENTRY_ANIM_DIR_UPDATE_MOTION),
+        (
+            "crSkeleton::Update",
+            RVA_CR_SKELETON_UPDATE,
+            ENTRY_CR_SKELETON_UPDATE,
+        ),
+        (
+            "crSkeleton::PoseAndUpdateFused",
+            RVA_CR_SKELETON_POSE_UPDATE,
+            ENTRY_CR_SKELETON_POSE_UPDATE,
+        ),
+        (
+            "crExpressions::ProcessAll",
+            RVA_CR_EXPR_PROCESS_ALL,
+            ENTRY_CR_EXPR_PROCESS_ALL,
+        ),
+        (
+            "crSkeleton::ComputeBoneObj",
+            RVA_COMPUTE_BONE_OBJ,
+            ENTRY_COMPUTE_BONE_OBJ,
+        ),
+        (
+            "smhGroomInstance::UpdateBBox",
+            RVA_SMH_UPDATE_BBOX,
+            ENTRY_SMH_UPDATE_BBOX,
+        ),
+        (
+            "smhGroomInstance::PackBBox",
+            RVA_SMH_PACK_BBOX,
+            ENTRY_SMH_PACK_BBOX,
+        ),
+        (
+            "smhGroom::ComputeSkinnedBBox",
+            RVA_SMH_COMPUTE_BBOX,
+            ENTRY_SMH_COMPUTE_BBOX,
+        ),
+        (
+            "smhGroomInstance::BuildSimDispatch",
+            RVA_SMH_BUILD_SIM_DISPATCH,
+            ENTRY_SMH_BUILD_SIM_DISPATCH,
+        ),
+        (
+            "CAnimDirectorComponentSecMo::SyncNodeFlags",
+            RVA_SECMO_SYNC_NODE_FLAGS,
+            ENTRY_SECMO_SYNC_NODE_FLAGS,
+        ),
+        (
+            "CAnimDirectorComponentSecMo::InitNodeFlags",
+            RVA_SECMO_INIT_NODE_FLAGS,
+            ENTRY_SECMO_INIT_NODE_FLAGS,
+        ),
+        (
+            "camManager::PropagateFrame",
+            RVA_PROPAGATE_FRAME,
+            ENTRY_PROPAGATE_FRAME,
+        ),
+        (
+            "TryGetViewModeController",
+            RVA_TRY_GET_VIEW_MODE_CTL,
+            ENTRY_TRY_GET_VIEW_MODE_CTL,
+        ),
+        (
+            "scrThread::UpdateAll",
+            RVA_SCR_UPDATE_ALL,
+            ENTRY_SCR_UPDATE_ALL,
+        ),
+        (
+            "scrFiberScheduler::DrainPending",
+            RVA_SCR_FIBER_DRAIN,
+            ENTRY_SCR_FIBER_DRAIN,
+        ),
+        (
+            "CConversationDirector::Update",
+            RVA_CONV_DIR_UPDATE,
+            ENTRY_CONV_DIR_UPDATE,
+        ),
+        (
+            "audNorthAudioEngine::UnPause",
+            RVA_AUDIO_UNPAUSE,
+            ENTRY_AUDIO_UNPAUSE,
+        ),
+        (
+            "audNorthAudioEngine::PauseStreams",
+            RVA_AUDIO_PAUSE_STREAMS,
+            ENTRY_AUDIO_PAUSE_STREAMS,
+        ),
+        (
+            "audNorthAudioEngine::UnPauseStreams",
+            RVA_AUDIO_UNPAUSE_STREAMS,
+            ENTRY_AUDIO_PAUSE_STREAMS,
+        ),
+        (
+            "ComputeSpeechTimerId",
+            RVA_COMPUTE_SPEECH_TIMER_ID,
+            ENTRY_COMPUTE_SPEECH_TIMER_ID,
+        ),
+        (
+            "GetAudioEngine",
+            RVA_GET_AUDIO_ENGINE,
+            ENTRY_GET_AUDIO_ENGINE,
+        ),
+        (
+            "fwTimer::AddPauseRequest",
+            RVA_TIMER_ADD_PAUSE_REQ,
+            ENTRY_TIMER_ADD_PAUSE_REQ,
+        ),
+        (
+            "fwTimer::RemovePauseRequest",
+            RVA_TIMER_REMOVE_PAUSE_REQ,
+            ENTRY_TIMER_REMOVE_PAUSE_REQ,
+        ),
+        (
+            "CAnimSceneManager::Update",
+            RVA_ANIM_SCENE_MGR_UPDATE,
+            ENTRY_ANIM_SCENE_MGR_UPDATE,
+        ),
+        (
+            "CAnimSceneManager::UpdateStage",
+            RVA_ANIM_SCENE_UPDATE_STAGE,
+            ENTRY_ANIM_SCENE_UPDATE_STAGE,
+        ),
+        (
+            "CAnimSceneManager::UpdateEventsStage",
+            RVA_ANIM_SCENE_EVENTS_STAGE,
+            ENTRY_ANIM_SCENE_EVENTS_STAGE,
+        ),
+        (
+            "CAnimSceneEntity::UpdateAllStages",
+            RVA_ANIM_SCENE_ENTITY_STAGE,
+            ENTRY_ANIM_SCENE_ENTITY_STAGE,
+        ),
+        (
+            "CAnimSceneManager::DrainDeferredCommands",
+            RVA_ANIM_SCENE_DRAIN_CMDS,
+            ENTRY_ANIM_SCENE_DRAIN_CMDS,
+        ),
+        (
+            "aiTaskTree::UpdateTask",
+            RVA_AI_TASK_UPDATE,
+            ENTRY_AI_TASK_UPDATE,
+        ),
+        (
+            "fwAnimDirector::UpdateMotionTree",
+            RVA_ANIM_DIR_UPDATE_MOTION,
+            ENTRY_ANIM_DIR_UPDATE_MOTION,
+        ),
         ("CPed::SetMatrix", RVA_PED_SET_MATRIX, ENTRY_PED_SET_MATRIX),
         ("ReqNamedPtfx", RVA_REQ_NAMED_PTFX, ENTRY_REQ_NAMED_PTFX),
         ("HasNamedPtfx", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
         ("UsePtfxAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
-        ("StartPtfxNonLoopedCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
-        ("CEntity::SetPosition", RVA_ENTITY_SET_POSITION, ENTRY_ENTITY_SET_POSITION),
-        ("EveryFrameStreamTick", RVA_EVERY_FRAME_STREAM, ENTRY_EVERY_FRAME_STREAM),
-        ("Native::GET_GAME_TIMER", RVA_NATIVE_GET_GAME_TIMER, ENTRY_NATIVE_SIMPLE_TIMER),
-        ("Native::GET_UNSCALED_TIMER", RVA_NATIVE_GET_UNSCALED_TIMER, ENTRY_NATIVE_SIMPLE_TIMER),
-        ("Native::GET_FRAME_COUNT", RVA_NATIVE_GET_FRAME_COUNT, ENTRY_NATIVE_SIMPLE_TIMER),
-        ("Native::GET_GAME_TIMER_SECS", RVA_NATIVE_GET_GAME_TIMER_SECS, ENTRY_NATIVE_GET_GAME_TIMER_SECS),
-        ("PedCompIsReqMode", RVA_PED_COMP_IS_REQ_MODE, ENTRY_PED_COMP_IS_REQ_MODE),
-        ("GetEntitySkeleton", RVA_GET_ENTITY_SKELETON, ENTRY_GET_ENTITY_SKELETON),
-        ("GetBoneIndexFromTag", RVA_GET_BONE_IDX_FROM_TAG, ENTRY_GET_BONE_IDX_FROM_TAG),
-        ("GetEntityBonePosition", RVA_GET_ENTITY_BONE_POS, ENTRY_GET_ENTITY_BONE_POS),
+        (
+            "StartPtfxNonLoopedCoord",
+            RVA_START_PTFX_NL_COORD,
+            ENTRY_START_PTFX_NL_COORD,
+        ),
+        (
+            "CEntity::SetPosition",
+            RVA_ENTITY_SET_POSITION,
+            ENTRY_ENTITY_SET_POSITION,
+        ),
+        (
+            "EveryFrameStreamTick",
+            RVA_EVERY_FRAME_STREAM,
+            ENTRY_EVERY_FRAME_STREAM,
+        ),
+        (
+            "Native::GET_GAME_TIMER",
+            RVA_NATIVE_GET_GAME_TIMER,
+            ENTRY_NATIVE_SIMPLE_TIMER,
+        ),
+        (
+            "Native::GET_UNSCALED_TIMER",
+            RVA_NATIVE_GET_UNSCALED_TIMER,
+            ENTRY_NATIVE_SIMPLE_TIMER,
+        ),
+        (
+            "Native::GET_FRAME_COUNT",
+            RVA_NATIVE_GET_FRAME_COUNT,
+            ENTRY_NATIVE_SIMPLE_TIMER,
+        ),
+        (
+            "Native::GET_GAME_TIMER_SECS",
+            RVA_NATIVE_GET_GAME_TIMER_SECS,
+            ENTRY_NATIVE_GET_GAME_TIMER_SECS,
+        ),
+        (
+            "PedCompIsReqMode",
+            RVA_PED_COMP_IS_REQ_MODE,
+            ENTRY_PED_COMP_IS_REQ_MODE,
+        ),
+        (
+            "GetEntitySkeleton",
+            RVA_GET_ENTITY_SKELETON,
+            ENTRY_GET_ENTITY_SKELETON,
+        ),
+        (
+            "GetBoneIndexFromTag",
+            RVA_GET_BONE_IDX_FROM_TAG,
+            ENTRY_GET_BONE_IDX_FROM_TAG,
+        ),
+        (
+            "GetEntityBonePosition",
+            RVA_GET_ENTITY_BONE_POS,
+            ENTRY_GET_ENTITY_BONE_POS,
+        ),
         ("PutPiece", RVA_PUT_PIECE, ENTRY_PUT_PIECE),
         ("ItemDef", RVA_ITEM_DEF, ENTRY_ITEM_DEF),
         ("Unlock", RVA_UNLOCK, ENTRY_UNLOCK),
         ("DefaultLook", RVA_DEFAULT_LOOK, ENTRY_DEFAULT_LOOK),
         ("LoadLook", RVA_LOAD_LOOK, ENTRY_LOAD_LOOK),
-        ("fwuiDynamicList::GetStaticParStructure", RVA_DYNAMIC_LIST_GET_PAR_STRUCT, ENTRY_DYNAMIC_LIST_GET_PAR_STRUCT),
-        ("fwuiDynamicList::Ctor", RVA_DYNAMIC_LIST_CTOR, ENTRY_DYNAMIC_LIST_CTOR),
-        ("fwuiDynamicList::ResizeElements", RVA_DYNAMIC_LIST_RESIZE, ENTRY_DYNAMIC_LIST_RESIZE),
-        ("fwuiDynamicList::SetElement", RVA_DYNAMIC_LIST_SET_ELEMENT, ENTRY_DYNAMIC_LIST_SET_ELEMENT),
-        ("fwuiDynamicList::GetSlotIndex", RVA_DYNAMIC_LIST_GET_SLOT, ENTRY_DYNAMIC_LIST_GET_SLOT),
+        (
+            "fwuiDynamicList::GetStaticParStructure",
+            RVA_DYNAMIC_LIST_GET_PAR_STRUCT,
+            ENTRY_DYNAMIC_LIST_GET_PAR_STRUCT,
+        ),
+        (
+            "fwuiDynamicList::Ctor",
+            RVA_DYNAMIC_LIST_CTOR,
+            ENTRY_DYNAMIC_LIST_CTOR,
+        ),
+        (
+            "fwuiDynamicList::ResizeElements",
+            RVA_DYNAMIC_LIST_RESIZE,
+            ENTRY_DYNAMIC_LIST_RESIZE,
+        ),
+        (
+            "fwuiDynamicList::SetElement",
+            RVA_DYNAMIC_LIST_SET_ELEMENT,
+            ENTRY_DYNAMIC_LIST_SET_ELEMENT,
+        ),
+        (
+            "fwuiDynamicList::GetSlotIndex",
+            RVA_DYNAMIC_LIST_GET_SLOT,
+            ENTRY_DYNAMIC_LIST_GET_SLOT,
+        ),
         ("EntityToRef16", RVA_ENTITY_TO_REF16, ENTRY_ENTITY_TO_REF16),
         (
             "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY",
@@ -1593,190 +1901,782 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             ENTRY_GET_PLAYER_INTERACTION_TARGET_ENTITY,
         ),
         ("FreezeEntity", RVA_FREEZE_ENTITY, ENTRY_FREEZE_ENTITY),
-        ("SetEntityCollision", RVA_SET_ENTITY_COLLISION, ENTRY_SET_ENTITY_COLLISION),
-        ("WorldProbe::Ctor", RVA_WORLD_PROBE_CTOR, ENTRY_WORLD_PROBE_CTOR),
-        ("WorldProbe::GetProbe", RVA_WORLD_PROBE_GET, ENTRY_WORLD_PROBE_GET),
-        ("WorldProbe::SetStartAndEnd", RVA_WORLD_PROBE_SET_SE, ENTRY_WORLD_PROBE_SET_SE),
-        ("WorldProbe::SetResults", RVA_WORLD_PROBE_SET_RES, ENTRY_WORLD_PROBE_SET_RES),
-        ("WorldProbe::SubmitSync", RVA_WORLD_PROBE_SUBMIT, ENTRY_WORLD_PROBE_SUBMIT),
-        ("GetInteriorAtCoords", RVA_GET_INTERIOR_AT_COORDS, ENTRY_GET_INTERIOR_AT_COORDS),
+        (
+            "SetEntityCollision",
+            RVA_SET_ENTITY_COLLISION,
+            ENTRY_SET_ENTITY_COLLISION,
+        ),
+        (
+            "WorldProbe::Ctor",
+            RVA_WORLD_PROBE_CTOR,
+            ENTRY_WORLD_PROBE_CTOR,
+        ),
+        (
+            "WorldProbe::GetProbe",
+            RVA_WORLD_PROBE_GET,
+            ENTRY_WORLD_PROBE_GET,
+        ),
+        (
+            "WorldProbe::SetStartAndEnd",
+            RVA_WORLD_PROBE_SET_SE,
+            ENTRY_WORLD_PROBE_SET_SE,
+        ),
+        (
+            "WorldProbe::SetResults",
+            RVA_WORLD_PROBE_SET_RES,
+            ENTRY_WORLD_PROBE_SET_RES,
+        ),
+        (
+            "WorldProbe::SubmitSync",
+            RVA_WORLD_PROBE_SUBMIT,
+            ENTRY_WORLD_PROBE_SUBMIT,
+        ),
+        (
+            "GetInteriorAtCoords",
+            RVA_GET_INTERIOR_AT_COORDS,
+            ENTRY_GET_INTERIOR_AT_COORDS,
+        ),
         ("GetDoorEntity", RVA_GET_DOOR_ENTITY, ENTRY_GET_DOOR_ENTITY),
-        ("SetEntityVisibleForModule", RVA_SET_ENTITY_VISIBLE_MODULE, ENTRY_SET_ENTITY_VISIBLE_MODULE),
-        ("SetEntityCoords", RVA_SET_ENTITY_COORDS, ENTRY_SET_ENTITY_COORDS),
-        ("camInterface::FadeOut", RVA_CAM_FADE_OUT, ENTRY_CAM_FADE_OUT),
+        (
+            "SetEntityVisibleForModule",
+            RVA_SET_ENTITY_VISIBLE_MODULE,
+            ENTRY_SET_ENTITY_VISIBLE_MODULE,
+        ),
+        (
+            "SetEntityCoords",
+            RVA_SET_ENTITY_COORDS,
+            ENTRY_SET_ENTITY_COORDS,
+        ),
+        (
+            "camInterface::FadeOut",
+            RVA_CAM_FADE_OUT,
+            ENTRY_CAM_FADE_OUT,
+        ),
         ("camInterface::FadeIn", RVA_CAM_FADE_IN, ENTRY_CAM_FADE_IN),
-        ("camInterface::IsFadedOut", RVA_CAM_IS_FADED_OUT, ENTRY_CAM_IS_FADED_OUT),
-        ("camInterface::IsFadedIn", RVA_CAM_IS_FADED_IN, ENTRY_CAM_IS_FADED_IN),
-        ("ClearPedTasksImm", RVA_CLEAR_PED_TASKS_IMM, ENTRY_CLEAR_PED_TASKS_IMM),
-        ("ClearPedTasksPrimary", RVA_CLEAR_PED_TASKS_PRIMARY, ENTRY_CLEAR_PED_TASKS_PRIMARY),
+        (
+            "camInterface::IsFadedOut",
+            RVA_CAM_IS_FADED_OUT,
+            ENTRY_CAM_IS_FADED_OUT,
+        ),
+        (
+            "camInterface::IsFadedIn",
+            RVA_CAM_IS_FADED_IN,
+            ENTRY_CAM_IS_FADED_IN,
+        ),
+        (
+            "ClearPedTasksImm",
+            RVA_CLEAR_PED_TASKS_IMM,
+            ENTRY_CLEAR_PED_TASKS_IMM,
+        ),
+        (
+            "ClearPedTasksPrimary",
+            RVA_CLEAR_PED_TASKS_PRIMARY,
+            ENTRY_CLEAR_PED_TASKS_PRIMARY,
+        ),
         ("ClearPedTasks", RVA_CLEAR_PED_TASKS, ENTRY_CLEAR_PED_TASKS),
-        ("ClearPedTasksImmReal", RVA_CLEAR_PED_TASKS_IMM_REAL, ENTRY_CLEAR_PED_TASKS_IMM_REAL),
+        (
+            "ClearPedTasksImmReal",
+            RVA_CLEAR_PED_TASKS_IMM_REAL,
+            ENTRY_CLEAR_PED_TASKS_IMM_REAL,
+        ),
         ("StopAnimTask", RVA_STOP_ANIM_TASK, ENTRY_STOP_ANIM_TASK),
         ("FeedPostType1", RVA_FEED_POST_TYPE1, ENTRY_FEED_POST_TYPE1),
         ("ModalItemCtor", RVA_MODAL_ITEM_CTOR, ENTRY_MODAL_ITEM_CTOR),
         ("FeedPostModal", RVA_FEED_POST_MODAL, ENTRY_FEED_POST_MODAL),
         ("FeedDismiss", RVA_FEED_DISMISS, ENTRY_FEED_DISMISS),
-        ("UIEventBus::Dispatch", RVA_UI_EVENT_BUS_DISPATCH, ENTRY_UI_EVENT_BUS_DISPATCH),
-        ("SpeechInitParams::ctor", RVA_SPEECH_INIT_PARAMS_CTOR, ENTRY_SPEECH_INIT_PARAMS_CTOR),
-        ("SpeechInitParams::SetParams", RVA_SPEECH_SET_PARAMS, ENTRY_SPEECH_SET_PARAMS),
-        ("SpeechInitParams::dtor", RVA_SPEECH_INIT_PARAMS_DTOR, ENTRY_SPEECH_INIT_PARAMS_DTOR),
-        ("sysMemAllocator::Free", RVA_SYS_MEM_FREE, ENTRY_SYS_MEM_FREE),
+        (
+            "UIEventBus::Dispatch",
+            RVA_UI_EVENT_BUS_DISPATCH,
+            ENTRY_UI_EVENT_BUS_DISPATCH,
+        ),
+        (
+            "SpeechInitParams::ctor",
+            RVA_SPEECH_INIT_PARAMS_CTOR,
+            ENTRY_SPEECH_INIT_PARAMS_CTOR,
+        ),
+        (
+            "SpeechInitParams::SetParams",
+            RVA_SPEECH_SET_PARAMS,
+            ENTRY_SPEECH_SET_PARAMS,
+        ),
+        (
+            "SpeechInitParams::dtor",
+            RVA_SPEECH_INIT_PARAMS_DTOR,
+            ENTRY_SPEECH_INIT_PARAMS_DTOR,
+        ),
+        (
+            "sysMemAllocator::Free",
+            RVA_SYS_MEM_FREE,
+            ENTRY_SYS_MEM_FREE,
+        ),
         ("PlayPedSpeech", RVA_PLAY_PED_SPEECH, ENTRY_PLAY_PED_SPEECH),
-        ("SpeechHandle::ctor", RVA_SPEECH_HANDLE_CTOR, ENTRY_SPEECH_HANDLE_CTOR),
-        ("SpeechHandle::Resolve", RVA_SPEECH_HANDLE_RESOLVE, ENTRY_SPEECH_HANDLE_RESOLVE),
-        ("StopSpeechHandle", RVA_STOP_SPEECH_HANDLE, ENTRY_STOP_SPEECH_HANDLE),
-        ("SpeechHandle::dtor", RVA_SPEECH_HANDLE_DTOR, ENTRY_SPEECH_HANDLE_DTOR),
-        ("GetSpeechBankId", RVA_SPEECH_GET_BANK_ID, ENTRY_SPEECH_GET_BANK_ID),
-        ("RequestVocalizationBank", RVA_SPEECH_REQUEST_BANK, ENTRY_SPEECH_REQUEST_BANK),
-        ("LoadVocalizationBank", RVA_SPEECH_LOAD_BANK, ENTRY_SPEECH_LOAD_BANK),
-        ("GetWaveSlotByHandle", RVA_SPEECH_GET_WAVE_SLOT, ENTRY_SPEECH_GET_WAVE_SLOT),
-        ("ReleaseVocalizationBank", RVA_SPEECH_RELEASE_BANK, ENTRY_SPEECH_RELEASE_BANK),
-        ("UIItemCreator::OnFullRefresh", RVA_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH),
-        ("UIItemCreator::OnCollectionChanged", RVA_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_COLL_CHANGED),
-        ("UIObjTemplate::OnFullRefresh", RVA_UI_OBJ_TEMPLATE_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH),
-        ("UIDataModelPath::Canonicalize", RVA_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_DATAMODEL_PATH_CANONICALIZE),
-        ("UIItemCreator::CreateAndInsertUIItem", RVA_UI_ITEM_CREATOR_CREATE_ITEM, ENTRY_UI_ITEM_CREATOR_CREATE_ITEM),
-        ("UIItemCreator::ClearUIItems", RVA_UI_ITEM_CREATOR_CLEAR_ITEMS, ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS),
-        ("GetUIContainerInterfaceId", RVA_UI_GET_CONTAINER_IFACE_ID, ENTRY_UI_GET_CONTAINER_IFACE_ID),
+        (
+            "SpeechHandle::ctor",
+            RVA_SPEECH_HANDLE_CTOR,
+            ENTRY_SPEECH_HANDLE_CTOR,
+        ),
+        (
+            "SpeechHandle::Resolve",
+            RVA_SPEECH_HANDLE_RESOLVE,
+            ENTRY_SPEECH_HANDLE_RESOLVE,
+        ),
+        (
+            "StopSpeechHandle",
+            RVA_STOP_SPEECH_HANDLE,
+            ENTRY_STOP_SPEECH_HANDLE,
+        ),
+        (
+            "SpeechHandle::dtor",
+            RVA_SPEECH_HANDLE_DTOR,
+            ENTRY_SPEECH_HANDLE_DTOR,
+        ),
+        (
+            "GetSpeechBankId",
+            RVA_SPEECH_GET_BANK_ID,
+            ENTRY_SPEECH_GET_BANK_ID,
+        ),
+        (
+            "RequestVocalizationBank",
+            RVA_SPEECH_REQUEST_BANK,
+            ENTRY_SPEECH_REQUEST_BANK,
+        ),
+        (
+            "LoadVocalizationBank",
+            RVA_SPEECH_LOAD_BANK,
+            ENTRY_SPEECH_LOAD_BANK,
+        ),
+        (
+            "GetWaveSlotByHandle",
+            RVA_SPEECH_GET_WAVE_SLOT,
+            ENTRY_SPEECH_GET_WAVE_SLOT,
+        ),
+        (
+            "ReleaseVocalizationBank",
+            RVA_SPEECH_RELEASE_BANK,
+            ENTRY_SPEECH_RELEASE_BANK,
+        ),
+        (
+            "UIItemCreator::OnFullRefresh",
+            RVA_UI_ITEM_CREATOR_FULL_REFRESH,
+            ENTRY_UI_ITEM_CREATOR_FULL_REFRESH,
+        ),
+        (
+            "UIItemCreator::OnCollectionChanged",
+            RVA_UI_ITEM_CREATOR_COLL_CHANGED,
+            ENTRY_UI_ITEM_CREATOR_COLL_CHANGED,
+        ),
+        (
+            "UIObjTemplate::OnFullRefresh",
+            RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
+            ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
+        ),
+        (
+            "UIDataModelPath::Canonicalize",
+            RVA_UI_DATAMODEL_PATH_CANONICALIZE,
+            ENTRY_UI_DATAMODEL_PATH_CANONICALIZE,
+        ),
+        (
+            "UIItemCreator::CreateAndInsertUIItem",
+            RVA_UI_ITEM_CREATOR_CREATE_ITEM,
+            ENTRY_UI_ITEM_CREATOR_CREATE_ITEM,
+        ),
+        (
+            "UIItemCreator::ClearUIItems",
+            RVA_UI_ITEM_CREATOR_CLEAR_ITEMS,
+            ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS,
+        ),
+        (
+            "GetUIContainerInterfaceId",
+            RVA_UI_GET_CONTAINER_IFACE_ID,
+            ENTRY_UI_GET_CONTAINER_IFACE_ID,
+        ),
         // Note: `UIScriptEventMgr::PushEvent` (`0x01B9_6760`) may already carry `wardrobe.rs`'s
         // detour or an external mod's jump; `bbc_mods::host::detour` chains cleanly ahead of it.
-        ("parStructure::RegisterStatic", RVA_PAR_REGISTER_STATIC, ENTRY_PAR_REGISTER_STATIC),
-        ("CreateParDataModelNode", RVA_CREATE_PAR_DATAMODEL_NODE, ENTRY_CREATE_PAR_DATAMODEL_NODE),
-        ("CParDataModelNode::Bind", RVA_PAR_DATAMODEL_BIND, ENTRY_PAR_DATAMODEL_BIND),
-        ("UIDataModelMgr::RegisterRoot", RVA_UI_DATAMODEL_REGISTER_ROOT, ENTRY_UI_DATAMODEL_REGISTER_ROOT),
-        ("UIDataModel::BuildPropertyPathKey", RVA_UI_DATAMODEL_BUILD_PATH, ENTRY_UI_DATAMODEL_BUILD_PATH),
-        ("UIDataModelMgr::NotifyPropertyChanged", RVA_UI_DATAMODEL_NOTIFY_PROP, ENTRY_UI_DATAMODEL_NOTIFY_PROP),
-        ("UIDataModel::PushPropertyToTarget", RVA_UI_DATAMODEL_PUSH_PROP, ENTRY_UI_DATAMODEL_PUSH_PROP),
-        ("atHashStringNamespace::Hash", RVA_HASH32_NS, ENTRY_HASH32_NS),
-        ("atHashString64Namespace::Hash", RVA_HASH64_NS, ENTRY_HASH64_NS),
-        ("REQUEST_UIAPP_TRANSITION_BY_HASH", RVA_REQUEST_UIAPP_TRANSITION, ENTRY_REQUEST_UIAPP_TRANSITION),
-        ("PlaySoundFrontend", RVA_PLAY_SOUND_FRONTEND, ENTRY_PLAY_SOUND_FRONTEND),
-        ("uiUnlockEvaluatorMission::Evaluate", RVA_MISSION_UNLOCK_EVAL, ENTRY_MISSION_UNLOCK_EVAL),
-        ("GetMissionProgressionMgr", RVA_GET_PROGRESSION_MGR, ENTRY_GET_PROGRESSION_MGR),
-        ("sysMemAllocator::Allocate", RVA_GAME_ALLOC, ENTRY_GAME_ALLOC),
-        ("CModelRequest::Request", RVA_MODEL_REQ_REQUEST, ENTRY_MODEL_REQ_REQUEST),
-        ("CModelRequest::HasLoaded", RVA_MODEL_REQ_HAS_LOADED, ENTRY_MODEL_REQ_HAS_LOADED),
-        ("CModelRequest::Release", RVA_MODEL_REQ_RELEASE, ENTRY_MODEL_REQ_RELEASE),
-        ("strModelRequest::Request", RVA_STR_REQ_MODEL, ENTRY_STR_REQ_MODEL),
-        ("strModelRequest::IsRequested", RVA_STR_REQ_HAS_LOADED, ENTRY_STR_REQ_HAS_LOADED),
-        ("strModelRequest::Release", RVA_STR_REQ_RELEASE, ENTRY_STR_REQ_RELEASE),
-        ("CModelInfo::HasLoaded", RVA_MODEL_HAS_LOADED, ENTRY_MODEL_HAS_LOADED),
-        ("GetModelLookEntry", RVA_GET_MODEL_LOOK_ENTRY, ENTRY_GET_MODEL_LOOK_ENTRY),
+        (
+            "parStructure::RegisterStatic",
+            RVA_PAR_REGISTER_STATIC,
+            ENTRY_PAR_REGISTER_STATIC,
+        ),
+        (
+            "CreateParDataModelNode",
+            RVA_CREATE_PAR_DATAMODEL_NODE,
+            ENTRY_CREATE_PAR_DATAMODEL_NODE,
+        ),
+        (
+            "CParDataModelNode::Bind",
+            RVA_PAR_DATAMODEL_BIND,
+            ENTRY_PAR_DATAMODEL_BIND,
+        ),
+        (
+            "UIDataModelMgr::RegisterRoot",
+            RVA_UI_DATAMODEL_REGISTER_ROOT,
+            ENTRY_UI_DATAMODEL_REGISTER_ROOT,
+        ),
+        (
+            "UIDataModel::BuildPropertyPathKey",
+            RVA_UI_DATAMODEL_BUILD_PATH,
+            ENTRY_UI_DATAMODEL_BUILD_PATH,
+        ),
+        (
+            "UIDataModelMgr::NotifyPropertyChanged",
+            RVA_UI_DATAMODEL_NOTIFY_PROP,
+            ENTRY_UI_DATAMODEL_NOTIFY_PROP,
+        ),
+        (
+            "UIDataModel::PushPropertyToTarget",
+            RVA_UI_DATAMODEL_PUSH_PROP,
+            ENTRY_UI_DATAMODEL_PUSH_PROP,
+        ),
+        (
+            "atHashStringNamespace::Hash",
+            RVA_HASH32_NS,
+            ENTRY_HASH32_NS,
+        ),
+        (
+            "atHashString64Namespace::Hash",
+            RVA_HASH64_NS,
+            ENTRY_HASH64_NS,
+        ),
+        (
+            "REQUEST_UIAPP_TRANSITION_BY_HASH",
+            RVA_REQUEST_UIAPP_TRANSITION,
+            ENTRY_REQUEST_UIAPP_TRANSITION,
+        ),
+        (
+            "PlaySoundFrontend",
+            RVA_PLAY_SOUND_FRONTEND,
+            ENTRY_PLAY_SOUND_FRONTEND,
+        ),
+        (
+            "uiUnlockEvaluatorMission::Evaluate",
+            RVA_MISSION_UNLOCK_EVAL,
+            ENTRY_MISSION_UNLOCK_EVAL,
+        ),
+        (
+            "GetMissionProgressionMgr",
+            RVA_GET_PROGRESSION_MGR,
+            ENTRY_GET_PROGRESSION_MGR,
+        ),
+        (
+            "sysMemAllocator::Allocate",
+            RVA_GAME_ALLOC,
+            ENTRY_GAME_ALLOC,
+        ),
+        (
+            "CModelRequest::Request",
+            RVA_MODEL_REQ_REQUEST,
+            ENTRY_MODEL_REQ_REQUEST,
+        ),
+        (
+            "CModelRequest::HasLoaded",
+            RVA_MODEL_REQ_HAS_LOADED,
+            ENTRY_MODEL_REQ_HAS_LOADED,
+        ),
+        (
+            "CModelRequest::Release",
+            RVA_MODEL_REQ_RELEASE,
+            ENTRY_MODEL_REQ_RELEASE,
+        ),
+        (
+            "strModelRequest::Request",
+            RVA_STR_REQ_MODEL,
+            ENTRY_STR_REQ_MODEL,
+        ),
+        (
+            "strModelRequest::IsRequested",
+            RVA_STR_REQ_HAS_LOADED,
+            ENTRY_STR_REQ_HAS_LOADED,
+        ),
+        (
+            "strModelRequest::Release",
+            RVA_STR_REQ_RELEASE,
+            ENTRY_STR_REQ_RELEASE,
+        ),
+        (
+            "CModelInfo::HasLoaded",
+            RVA_MODEL_HAS_LOADED,
+            ENTRY_MODEL_HAS_LOADED,
+        ),
+        (
+            "GetModelLookEntry",
+            RVA_GET_MODEL_LOOK_ENTRY,
+            ENTRY_GET_MODEL_LOOK_ENTRY,
+        ),
         ("HasLookLoaded", RVA_HAS_LOOK_LOADED, ENTRY_HAS_LOOK_LOADED),
-        ("GetEntityPromptNameComp", RVA_GET_ENTITY_PROMPT_NAME_COMP, ENTRY_GET_ENTITY_PROMPT_NAME_COMP),
-        ("AddEntityPromptNameComp", RVA_ADD_ENTITY_PROMPT_NAME_COMP, ENTRY_ADD_ENTITY_PROMPT_NAME_COMP),
-        ("CPedCreateParams::Init", RVA_PED_CREATE_PARAMS_INIT, ENTRY_PED_CREATE_PARAMS_INIT),
-        ("CPedFactory::CreatePedDirect", RVA_PED_CREATE_DIRECT, ENTRY_PED_CREATE_DIRECT),
-        ("CPed::PostSpawnInit", RVA_PED_POST_SPAWN_INIT, ENTRY_PED_POST_SPAWN_INIT),
-        ("CEntity::QueueDestroy", RVA_QUEUE_DESTROY_ENTITY, ENTRY_QUEUE_DESTROY_ENTITY),
+        (
+            "GetEntityPromptNameComp",
+            RVA_GET_ENTITY_PROMPT_NAME_COMP,
+            ENTRY_GET_ENTITY_PROMPT_NAME_COMP,
+        ),
+        (
+            "AddEntityPromptNameComp",
+            RVA_ADD_ENTITY_PROMPT_NAME_COMP,
+            ENTRY_ADD_ENTITY_PROMPT_NAME_COMP,
+        ),
+        (
+            "CPedCreateParams::Init",
+            RVA_PED_CREATE_PARAMS_INIT,
+            ENTRY_PED_CREATE_PARAMS_INIT,
+        ),
+        (
+            "CPedFactory::CreatePedDirect",
+            RVA_PED_CREATE_DIRECT,
+            ENTRY_PED_CREATE_DIRECT,
+        ),
+        (
+            "CPed::PostSpawnInit",
+            RVA_PED_POST_SPAWN_INIT,
+            ENTRY_PED_POST_SPAWN_INIT,
+        ),
+        (
+            "CEntity::QueueDestroy",
+            RVA_QUEUE_DESTROY_ENTITY,
+            ENTRY_QUEUE_DESTROY_ENTITY,
+        ),
         ("CPed::Destroy", RVA_DESTROY_PED, ENTRY_DESTROY_PED),
-        ("CVehicle::Destroy", RVA_DESTROY_VEHICLE, ENTRY_DESTROY_VEHICLE),
-        ("CanPedBeDeleted", RVA_CAN_PED_BE_DELETED, ENTRY_CAN_PED_BE_DELETED),
+        (
+            "CVehicle::Destroy",
+            RVA_DESTROY_VEHICLE,
+            ENTRY_DESTROY_VEHICLE,
+        ),
+        (
+            "CanPedBeDeleted",
+            RVA_CAN_PED_BE_DELETED,
+            ENTRY_CAN_PED_BE_DELETED,
+        ),
         ("ReqApply", RVA_REQ_APPLY, ENTRY_REQ_APPLY),
-        ("IsPedDeadOrDying", RVA_IS_PED_DEAD_OR_DYING, ENTRY_IS_PED_DEAD_OR_DYING),
+        (
+            "IsPedDeadOrDying",
+            RVA_IS_PED_DEAD_OR_DYING,
+            ENTRY_IS_PED_DEAD_OR_DYING,
+        ),
         ("GetPedVehicle", RVA_GET_PED_VEHICLE, ENTRY_GET_PED_VEHICLE),
-        ("CVehicle::GetNumSeats", RVA_VEH_GET_NUM_SEATS, ENTRY_VEH_GET_NUM_SEATS),
-        ("CVehicle::GetSeatManager", RVA_GET_SEAT_MANAGER, ENTRY_GET_SEAT_MANAGER),
-        ("CSeatManager::GetPedInSeat", RVA_GET_PED_IN_SEAT, ENTRY_GET_PED_IN_SEAT),
-        ("PED::GET_PED_GROUP_INDEX", RVA_GET_PED_GROUP_INDEX, ENTRY_GET_PED_GROUP_INDEX),
-        ("PED::SET_GROUP_SEPARATION_RANGE", RVA_SET_GROUP_SEPARATION_RANGE, ENTRY_SET_GROUP_SEPARATION_RANGE),
-        ("PED::SET_GROUP_FORMATION", RVA_SET_GROUP_FORMATION, ENTRY_SET_GROUP_FORMATION),
-        ("PED::SET_PED_AS_GROUP_MEMBER", RVA_SET_PED_AS_GROUP_MEMBER, ENTRY_SET_PED_AS_GROUP_MEMBER),
-        ("PED::SET_PED_NEVER_LEAVES_GROUP", RVA_SET_PED_NEVER_LEAVES_GROUP, ENTRY_SET_PED_NEVER_LEAVES_GROUP),
-        ("PED::IS_PED_IN_GROUP_OF", RVA_IS_PED_IN_GROUP_OF, ENTRY_IS_PED_IN_GROUP_OF),
-        ("PED::REMOVE_PED_FROM_GROUP", RVA_REMOVE_PED_FROM_GROUP, ENTRY_REMOVE_PED_FROM_GROUP),
-        ("PED::SET_PED_REL_GROUP_HASH", RVA_SET_PED_REL_GROUP_HASH, ENTRY_SET_PED_REL_GROUP_HASH),
+        (
+            "CVehicle::GetNumSeats",
+            RVA_VEH_GET_NUM_SEATS,
+            ENTRY_VEH_GET_NUM_SEATS,
+        ),
+        (
+            "CVehicle::GetSeatManager",
+            RVA_GET_SEAT_MANAGER,
+            ENTRY_GET_SEAT_MANAGER,
+        ),
+        (
+            "CSeatManager::GetPedInSeat",
+            RVA_GET_PED_IN_SEAT,
+            ENTRY_GET_PED_IN_SEAT,
+        ),
+        (
+            "PED::GET_PED_GROUP_INDEX",
+            RVA_GET_PED_GROUP_INDEX,
+            ENTRY_GET_PED_GROUP_INDEX,
+        ),
+        (
+            "PED::SET_GROUP_SEPARATION_RANGE",
+            RVA_SET_GROUP_SEPARATION_RANGE,
+            ENTRY_SET_GROUP_SEPARATION_RANGE,
+        ),
+        (
+            "PED::SET_GROUP_FORMATION",
+            RVA_SET_GROUP_FORMATION,
+            ENTRY_SET_GROUP_FORMATION,
+        ),
+        (
+            "PED::SET_PED_AS_GROUP_MEMBER",
+            RVA_SET_PED_AS_GROUP_MEMBER,
+            ENTRY_SET_PED_AS_GROUP_MEMBER,
+        ),
+        (
+            "PED::SET_PED_NEVER_LEAVES_GROUP",
+            RVA_SET_PED_NEVER_LEAVES_GROUP,
+            ENTRY_SET_PED_NEVER_LEAVES_GROUP,
+        ),
+        (
+            "PED::IS_PED_IN_GROUP_OF",
+            RVA_IS_PED_IN_GROUP_OF,
+            ENTRY_IS_PED_IN_GROUP_OF,
+        ),
+        (
+            "PED::REMOVE_PED_FROM_GROUP",
+            RVA_REMOVE_PED_FROM_GROUP,
+            ENTRY_REMOVE_PED_FROM_GROUP,
+        ),
+        (
+            "PED::SET_PED_REL_GROUP_HASH",
+            RVA_SET_PED_REL_GROUP_HASH,
+            ENTRY_SET_PED_REL_GROUP_HASH,
+        ),
         ("PED::GET_REL_GROUP", RVA_GET_REL_GROUP, ENTRY_GET_REL_GROUP),
-        ("PED::SET_PED_CONFIG_FLAG", RVA_SET_PED_CONFIG_FLAG, ENTRY_SET_PED_CONFIG_FLAG),
-        ("GetPedIntelEvents", RVA_GET_PED_INTEL_EVENTS, ENTRY_GET_PED_INTEL_EVENTS),
-        ("ClearPedNonTempEvents", RVA_CLEAR_PED_NON_TEMP_EVENTS, ENTRY_CLEAR_PED_NON_TEMP_EVENTS),
-        ("GetPedEventBlockingComp", RVA_GET_PED_EVENT_BLOCKING_COMP, ENTRY_GET_PED_EVENT_BLOCKING_COMP),
-        ("SetPedEventBlocking", RVA_SET_PED_EVENT_BLOCKING, ENTRY_SET_PED_EVENT_BLOCKING),
-        ("TASK_FOLLOW_NAV_MESH_TO_COORD", RVA_TASK_FOLLOW_NAV_MESH_TO_COORD, ENTRY_TASK_FOLLOW_NAV_MESH_TO_COORD),
-        ("TASK_WANDER_STANDARD", RVA_TASK_WANDER_STANDARD, ENTRY_TASK_WANDER_STANDARD),
-        ("GetPedIntelligence", RVA_GET_PED_INTELLIGENCE, ENTRY_GET_PED_INTELLIGENCE),
+        (
+            "PED::SET_PED_CONFIG_FLAG",
+            RVA_SET_PED_CONFIG_FLAG,
+            ENTRY_SET_PED_CONFIG_FLAG,
+        ),
+        (
+            "GetPedIntelEvents",
+            RVA_GET_PED_INTEL_EVENTS,
+            ENTRY_GET_PED_INTEL_EVENTS,
+        ),
+        (
+            "ClearPedNonTempEvents",
+            RVA_CLEAR_PED_NON_TEMP_EVENTS,
+            ENTRY_CLEAR_PED_NON_TEMP_EVENTS,
+        ),
+        (
+            "GetPedEventBlockingComp",
+            RVA_GET_PED_EVENT_BLOCKING_COMP,
+            ENTRY_GET_PED_EVENT_BLOCKING_COMP,
+        ),
+        (
+            "SetPedEventBlocking",
+            RVA_SET_PED_EVENT_BLOCKING,
+            ENTRY_SET_PED_EVENT_BLOCKING,
+        ),
+        (
+            "TASK_FOLLOW_NAV_MESH_TO_COORD",
+            RVA_TASK_FOLLOW_NAV_MESH_TO_COORD,
+            ENTRY_TASK_FOLLOW_NAV_MESH_TO_COORD,
+        ),
+        (
+            "TASK_WANDER_STANDARD",
+            RVA_TASK_WANDER_STANDARD,
+            ENTRY_TASK_WANDER_STANDARD,
+        ),
+        (
+            "GetPedIntelligence",
+            RVA_GET_PED_INTELLIGENCE,
+            ENTRY_GET_PED_INTELLIGENCE,
+        ),
         ("GetReqInfo", RVA_GET_REQ_INFO, ENTRY_GET_REQ_INFO),
-        ("FindTaskActiveByType", RVA_FIND_TASK_ACTIVE_BY_TYPE, ENTRY_FIND_TASK_ACTIVE_BY_TYPE),
-        ("TASK::GET_SCRIPT_TASK_STATUS", RVA_GET_SCRIPT_TASK_STATUS, ENTRY_GET_SCRIPT_TASK_STATUS),
-        ("TASK::TASK_TURN_PED_TO_FACE_ENTITY", RVA_TASK_TURN_PED_TO_FACE_ENTITY, ENTRY_TASK_TURN_PED_TO_FACE_ENTITY),
-        ("TASK::TASK_COMBAT_PED", RVA_TASK_COMBAT_PED, ENTRY_TASK_COMBAT_PED),
-        ("TASK_GO_STRAIGHT_TO_COORD", RVA_TASK_GO_STRAIGHT_TO_COORD, ENTRY_TASK_GO_STRAIGHT_TO_COORD),
-        ("TASK_ENTER_VEHICLE", RVA_TASK_ENTER_VEHICLE, ENTRY_TASK_ENTER_VEHICLE),
-        ("TASK_LEAVE_VEHICLE", RVA_TASK_LEAVE_VEHICLE, ENTRY_TASK_LEAVE_VEHICLE),
-        ("PED::SET_PED_INTO_VEHICLE", RVA_SET_PED_INTO_VEHICLE, ENTRY_SET_PED_INTO_VEHICLE),
-        ("SET_VEH_LOCK_FLAG", RVA_SET_VEH_LOCK_FLAG, ENTRY_SET_VEH_LOCK_FLAG),
-        ("SET_VEH_EXCLUSIVE_DRIVER", RVA_SET_VEH_EXCLUSIVE_DRIVER, ENTRY_SET_VEH_EXCLUSIVE_DRIVER),
-        ("SET_VEH_INDIVIDUAL_DOOR_LOCK", RVA_SET_VEH_INDIVIDUAL_DOOR_LOCK, ENTRY_SET_VEH_INDIVIDUAL_DOOR_LOCK),
-        ("SET_PED_PASSENGER_OPT", RVA_SET_PED_PASSENGER_OPT, ENTRY_SET_PED_PASSENGER_OPT),
-        ("TASK_VEHICLE_DRIVE_TO_COORD_TAXI", RVA_TASK_VEH_DRIVE_TO_COORD_TAXI, ENTRY_TASK_VEH_DRIVE_TO_COORD_TAXI),
-        ("TASK_VEHICLE_DRIVE_TO_COORD", RVA_TASK_VEH_DRIVE_TO_COORD, ENTRY_TASK_VEH_DRIVE_TO_COORD),
+        (
+            "FindTaskActiveByType",
+            RVA_FIND_TASK_ACTIVE_BY_TYPE,
+            ENTRY_FIND_TASK_ACTIVE_BY_TYPE,
+        ),
+        (
+            "TASK::GET_SCRIPT_TASK_STATUS",
+            RVA_GET_SCRIPT_TASK_STATUS,
+            ENTRY_GET_SCRIPT_TASK_STATUS,
+        ),
+        (
+            "TASK::TASK_TURN_PED_TO_FACE_ENTITY",
+            RVA_TASK_TURN_PED_TO_FACE_ENTITY,
+            ENTRY_TASK_TURN_PED_TO_FACE_ENTITY,
+        ),
+        (
+            "TASK::TASK_COMBAT_PED",
+            RVA_TASK_COMBAT_PED,
+            ENTRY_TASK_COMBAT_PED,
+        ),
+        (
+            "TASK_GO_STRAIGHT_TO_COORD",
+            RVA_TASK_GO_STRAIGHT_TO_COORD,
+            ENTRY_TASK_GO_STRAIGHT_TO_COORD,
+        ),
+        (
+            "TASK_ENTER_VEHICLE",
+            RVA_TASK_ENTER_VEHICLE,
+            ENTRY_TASK_ENTER_VEHICLE,
+        ),
+        (
+            "TASK_LEAVE_VEHICLE",
+            RVA_TASK_LEAVE_VEHICLE,
+            ENTRY_TASK_LEAVE_VEHICLE,
+        ),
+        (
+            "PED::SET_PED_INTO_VEHICLE",
+            RVA_SET_PED_INTO_VEHICLE,
+            ENTRY_SET_PED_INTO_VEHICLE,
+        ),
+        (
+            "SET_VEH_LOCK_FLAG",
+            RVA_SET_VEH_LOCK_FLAG,
+            ENTRY_SET_VEH_LOCK_FLAG,
+        ),
+        (
+            "SET_VEH_EXCLUSIVE_DRIVER",
+            RVA_SET_VEH_EXCLUSIVE_DRIVER,
+            ENTRY_SET_VEH_EXCLUSIVE_DRIVER,
+        ),
+        (
+            "SET_VEH_INDIVIDUAL_DOOR_LOCK",
+            RVA_SET_VEH_INDIVIDUAL_DOOR_LOCK,
+            ENTRY_SET_VEH_INDIVIDUAL_DOOR_LOCK,
+        ),
+        (
+            "SET_PED_PASSENGER_OPT",
+            RVA_SET_PED_PASSENGER_OPT,
+            ENTRY_SET_PED_PASSENGER_OPT,
+        ),
+        (
+            "TASK_VEHICLE_DRIVE_TO_COORD_TAXI",
+            RVA_TASK_VEH_DRIVE_TO_COORD_TAXI,
+            ENTRY_TASK_VEH_DRIVE_TO_COORD_TAXI,
+        ),
+        (
+            "TASK_VEHICLE_DRIVE_TO_COORD",
+            RVA_TASK_VEH_DRIVE_TO_COORD,
+            ENTRY_TASK_VEH_DRIVE_TO_COORD,
+        ),
         ("TASK_VEHICLE_PARK", RVA_TASK_VEH_PARK, ENTRY_TASK_VEH_PARK),
-        ("TASK_VEHICLE_DRIVE_WANDER", RVA_TASK_VEH_WANDER, ENTRY_TASK_VEH_WANDER),
-        ("GetCurrentScriptHandler", RVA_GET_CURRENT_SCRIPT_HANDLER, ENTRY_GET_CURRENT_SCRIPT_HANDLER),
-        ("STREAMING::DOES_ANIM_DICT_EXIST", RVA_DOES_ANIM_DICT_EXIST, ENTRY_DOES_ANIM_DICT_EXIST),
-        ("STREAMING::REQUEST_ANIM_DICT", RVA_REQUEST_ANIM_DICT, ENTRY_REQUEST_ANIM_DICT),
-        ("STREAMING::HAS_ANIM_DICT_LOADED", RVA_HAS_ANIM_DICT_LOADED, ENTRY_HAS_ANIM_DICT_LOADED),
-        ("STREAMING::REMOVE_ANIM_DICT", RVA_REMOVE_ANIM_DICT, ENTRY_REMOVE_ANIM_DICT),
-        ("fwAnimManager::GetClip", RVA_GET_ANIM_CLIP, ENTRY_GET_ANIM_CLIP),
-        ("crClip::GetInitialTransform", RVA_CLIP_GET_INITIAL_TRANSFORM, ENTRY_CLIP_GET_INITIAL_TRANSFORM),
-        ("TASK::TASK_SCRIPTED_ANIMATION", RVA_TASK_SCRIPTED_ANIM, ENTRY_TASK_SCRIPTED_ANIM),
-        ("uiObjectives::SetObjectiveString", RVA_OBJ_SET_STRING, ENTRY_OBJ_SET_STRING),
+        (
+            "TASK_VEHICLE_DRIVE_WANDER",
+            RVA_TASK_VEH_WANDER,
+            ENTRY_TASK_VEH_WANDER,
+        ),
+        (
+            "GetCurrentScriptHandler",
+            RVA_GET_CURRENT_SCRIPT_HANDLER,
+            ENTRY_GET_CURRENT_SCRIPT_HANDLER,
+        ),
+        (
+            "STREAMING::DOES_ANIM_DICT_EXIST",
+            RVA_DOES_ANIM_DICT_EXIST,
+            ENTRY_DOES_ANIM_DICT_EXIST,
+        ),
+        (
+            "STREAMING::REQUEST_ANIM_DICT",
+            RVA_REQUEST_ANIM_DICT,
+            ENTRY_REQUEST_ANIM_DICT,
+        ),
+        (
+            "STREAMING::HAS_ANIM_DICT_LOADED",
+            RVA_HAS_ANIM_DICT_LOADED,
+            ENTRY_HAS_ANIM_DICT_LOADED,
+        ),
+        (
+            "STREAMING::REMOVE_ANIM_DICT",
+            RVA_REMOVE_ANIM_DICT,
+            ENTRY_REMOVE_ANIM_DICT,
+        ),
+        (
+            "fwAnimManager::GetClip",
+            RVA_GET_ANIM_CLIP,
+            ENTRY_GET_ANIM_CLIP,
+        ),
+        (
+            "crClip::GetInitialTransform",
+            RVA_CLIP_GET_INITIAL_TRANSFORM,
+            ENTRY_CLIP_GET_INITIAL_TRANSFORM,
+        ),
+        (
+            "TASK::TASK_SCRIPTED_ANIMATION",
+            RVA_TASK_SCRIPTED_ANIM,
+            ENTRY_TASK_SCRIPTED_ANIM,
+        ),
+        (
+            "uiObjectives::SetObjectiveString",
+            RVA_OBJ_SET_STRING,
+            ENTRY_OBJ_SET_STRING,
+        ),
         ("uiObjectives::ShowObjective", RVA_OBJ_SHOW, ENTRY_OBJ_SHOW),
         ("uiObjectives::HideObjective", RVA_OBJ_HIDE, ENTRY_OBJ_HIDE),
-        ("uiObjectives::SetCachedObjectiveString", RVA_OBJ_SET_CACHED, ENTRY_OBJ_SET_CACHED),
-        ("uiObjectives::ClearCachedObjectiveString", RVA_OBJ_CLEAR_CACHED, ENTRY_OBJ_CLEAR_CACHED),
+        (
+            "uiObjectives::SetCachedObjectiveString",
+            RVA_OBJ_SET_CACHED,
+            ENTRY_OBJ_SET_CACHED,
+        ),
+        (
+            "uiObjectives::ClearCachedObjectiveString",
+            RVA_OBJ_CLEAR_CACHED,
+            ENTRY_OBJ_CLEAR_CACHED,
+        ),
         ("CBlipManager::GetMgr", RVA_BLIP_GET_MGR, ENTRY_BLIP_GET_MGR),
         ("CBlipManager::Create", RVA_BLIP_CREATE, ENTRY_BLIP_CREATE),
-        ("CBlipManager::Destroy", RVA_BLIP_DESTROY, ENTRY_BLIP_DESTROY),
-        ("CBlipManager::FromHandle", RVA_BLIP_FROM_HANDLE, ENTRY_BLIP_FROM_HANDLE),
-        ("CBlip::SetSprite", RVA_BLIP_SET_SPRITE, ENTRY_BLIP_SET_SPRITE),
-        ("CBlip::AddModifier", RVA_BLIP_ADD_MODIFIER, ENTRY_BLIP_ADD_MODIFIER),
+        (
+            "CBlipManager::Destroy",
+            RVA_BLIP_DESTROY,
+            ENTRY_BLIP_DESTROY,
+        ),
+        (
+            "CBlipManager::FromHandle",
+            RVA_BLIP_FROM_HANDLE,
+            ENTRY_BLIP_FROM_HANDLE,
+        ),
+        (
+            "CBlip::SetSprite",
+            RVA_BLIP_SET_SPRITE,
+            ENTRY_BLIP_SET_SPRITE,
+        ),
+        (
+            "CBlip::AddModifier",
+            RVA_BLIP_ADD_MODIFIER,
+            ENTRY_BLIP_ADD_MODIFIER,
+        ),
         ("CBlip::SetName", RVA_BLIP_SET_NAME, ENTRY_BLIP_SET_NAME),
         ("CBlip::MakeStr", RVA_BLIP_MAKE_STR, ENTRY_BLIP_MAKE_STR),
         ("CBlip::FreeStr", RVA_BLIP_FREE_STR, ENTRY_BLIP_FREE_STR),
-        ("CBlip::SetCoords", RVA_BLIP_SET_COORDS, ENTRY_BLIP_SET_COORDS),
+        (
+            "CBlip::SetCoords",
+            RVA_BLIP_SET_COORDS,
+            ENTRY_BLIP_SET_COORDS,
+        ),
         ("CGpsManager::SetBlip", RVA_GPS_SET_BLIP, ENTRY_GPS_SET_BLIP),
-        ("MAP::SET_BLIP_ROUTE", RVA_MAP_SET_BLIP_ROUTE, ENTRY_MAP_SET_BLIP_ROUTE),
-        ("CGpsManager::ClearRoute", RVA_GPS_CLEAR_ROUTE, ENTRY_GPS_CLEAR_ROUTE),
-        ("CInventory::GetLocal", RVA_GET_LOCAL_INVENTORY, ENTRY_GET_LOCAL_INVENTORY),
-        ("CInventory::GetPed", RVA_GET_PED_INVENTORY, ENTRY_GET_PED_INVENTORY),
-        ("ItemDefMgr::Find", RVA_ITEM_DEF_MGR_FIND, ENTRY_ITEM_DEF_MGR_FIND),
-        ("CInventory::GetCurrencyBalance", RVA_GET_CURRENCY_BALANCE, ENTRY_GET_CURRENCY_BALANCE),
+        (
+            "MAP::SET_BLIP_ROUTE",
+            RVA_MAP_SET_BLIP_ROUTE,
+            ENTRY_MAP_SET_BLIP_ROUTE,
+        ),
+        (
+            "CGpsManager::ClearRoute",
+            RVA_GPS_CLEAR_ROUTE,
+            ENTRY_GPS_CLEAR_ROUTE,
+        ),
+        (
+            "CInventory::GetLocal",
+            RVA_GET_LOCAL_INVENTORY,
+            ENTRY_GET_LOCAL_INVENTORY,
+        ),
+        (
+            "CInventory::GetPed",
+            RVA_GET_PED_INVENTORY,
+            ENTRY_GET_PED_INVENTORY,
+        ),
+        (
+            "ItemDefMgr::Find",
+            RVA_ITEM_DEF_MGR_FIND,
+            ENTRY_ITEM_DEF_MGR_FIND,
+        ),
+        (
+            "CInventory::GetCurrencyBalance",
+            RVA_GET_CURRENCY_BALANCE,
+            ENTRY_GET_CURRENCY_BALANCE,
+        ),
         ("GetTotalCash", RVA_GET_TOTAL_CASH, ENTRY_GET_TOTAL_CASH),
-        ("IsSpCurrencyInv", RVA_IS_SP_CURRENCY_INV, ENTRY_IS_SP_CURRENCY_INV),
-        ("RefreshHudAllCash", RVA_HUD_REFRESH_ALL_CASH, ENTRY_HUD_REFRESH_ALL_CASH),
+        (
+            "IsSpCurrencyInv",
+            RVA_IS_SP_CURRENCY_INV,
+            ENTRY_IS_SP_CURRENCY_INV,
+        ),
+        (
+            "RefreshHudAllCash",
+            RVA_HUD_REFRESH_ALL_CASH,
+            ENTRY_HUD_REFRESH_ALL_CASH,
+        ),
         ("HudSyncCash", RVA_HUD_SYNC_CASH, ENTRY_HUD_SYNC_CASH),
-        ("CInventory::RemoveItemAutoResolve", RVA_INV_REMOVE_ITEM_AUTO, ENTRY_INV_REMOVE_ITEM_AUTO),
-        ("CInventory::AddItemAutoResolve", RVA_INV_ADD_ITEM_AUTO, ENTRY_INV_ADD_ITEM_AUTO),
-        ("CControlMgr::GetMainControl", RVA_GET_MAIN_CONTROL, ENTRY_GET_MAIN_CONTROL),
+        (
+            "CInventory::RemoveItemAutoResolve",
+            RVA_INV_REMOVE_ITEM_AUTO,
+            ENTRY_INV_REMOVE_ITEM_AUTO,
+        ),
+        (
+            "CInventory::AddItemAutoResolve",
+            RVA_INV_ADD_ITEM_AUTO,
+            ENTRY_INV_ADD_ITEM_AUTO,
+        ),
+        (
+            "CControlMgr::GetMainControl",
+            RVA_GET_MAIN_CONTROL,
+            ENTRY_GET_MAIN_CONTROL,
+        ),
         // Note: `RVA_CTRL_MUTEX_LOCK` (`0x0000_4B40`) and `RVA_CTRL_MUTEX_UNLOCK` (`0x04D9_DAB0`)
         // are detoured by `undress-wardrobe`, and `0x0223_2FF0` (`CControl::Update`) is hooked by
         // VODKA/LARP's `native_actions`. We hook `0x0085_EA30` (post-control tick) independently.
-        ("CControlInputMap::DisableAll", RVA_CTRL_DISABLE_ALL, ENTRY_CTRL_DISABLE_ALL),
-        ("CControlInputMap::EnableInput", RVA_CTRL_ENABLE_INPUT, ENTRY_CTRL_ENABLE_INPUT),
-        ("CControlInputMap::GetEntry", RVA_CTRL_GET_ENTRY, ENTRY_CTRL_GET_ENTRY),
-        ("CControlInputMap::DisableInputInner", RVA_CTRL_DISABLE_INNER, ENTRY_CTRL_DISABLE_INNER),
-        ("CControlInputMap::HashToInput", RVA_CTRL_HASH_TO_INPUT, ENTRY_CTRL_HASH_TO_INPUT),
-        ("PTFX::ReqNamedAsset", RVA_REQ_NAMED_PTFX, ENTRY_REQ_NAMED_PTFX),
-        ("PTFX::HasNamedAsset", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
+        (
+            "CControlInputMap::DisableAll",
+            RVA_CTRL_DISABLE_ALL,
+            ENTRY_CTRL_DISABLE_ALL,
+        ),
+        (
+            "CControlInputMap::EnableInput",
+            RVA_CTRL_ENABLE_INPUT,
+            ENTRY_CTRL_ENABLE_INPUT,
+        ),
+        (
+            "CControlInputMap::GetEntry",
+            RVA_CTRL_GET_ENTRY,
+            ENTRY_CTRL_GET_ENTRY,
+        ),
+        (
+            "CControlInputMap::DisableInputInner",
+            RVA_CTRL_DISABLE_INNER,
+            ENTRY_CTRL_DISABLE_INNER,
+        ),
+        (
+            "CControlInputMap::HashToInput",
+            RVA_CTRL_HASH_TO_INPUT,
+            ENTRY_CTRL_HASH_TO_INPUT,
+        ),
+        (
+            "PTFX::ReqNamedAsset",
+            RVA_REQ_NAMED_PTFX,
+            ENTRY_REQ_NAMED_PTFX,
+        ),
+        (
+            "PTFX::HasNamedAsset",
+            RVA_HAS_NAMED_PTFX,
+            ENTRY_HAS_NAMED_PTFX,
+        ),
         ("PTFX::UseAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
-        ("PTFX::StartNonLoopedAtCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
-        ("IsJumpOrClimbBlocked", RVA_IS_JUMP_OR_CLIMB_BLOCKED, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED),
-        ("IsPosInRestrictedClimbZone", RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE),
-        ("ProcessPedBlockingPushOut", RVA_PROCESS_PED_BLOCKING_PUSH_OUT, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT),
-        ("StopCurrentPlayingSpeech", RVA_STOP_CURRENT_PLAYING_SPEECH, ENTRY_STOP_CURRENT_PLAYING_SPEECH),
-        ("SafeDestroyPed_Core", RVA_SAFE_DESTROY_PED_CORE, ENTRY_SAFE_DESTROY_PED_CORE),
-        ("AddScenarioBlockingAABB", RVA_ADD_SCENARIO_BLOCKING_AABB, ENTRY_ADD_SCENARIO_BLOCKING_AABB),
-        ("RemoveScenarioBlockingArea", RVA_REMOVE_SCENARIO_BLOCKING_AREA, ENTRY_REMOVE_SCENARIO_BLOCKING_AREA),
+        (
+            "PTFX::StartNonLoopedAtCoord",
+            RVA_START_PTFX_NL_COORD,
+            ENTRY_START_PTFX_NL_COORD,
+        ),
+        (
+            "IsJumpOrClimbBlocked",
+            RVA_IS_JUMP_OR_CLIMB_BLOCKED,
+            ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
+        ),
+        (
+            "IsPosInRestrictedClimbZone",
+            RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE,
+            ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE,
+        ),
+        (
+            "ProcessPedBlockingPushOut",
+            RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
+            ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
+        ),
+        (
+            "StopCurrentPlayingSpeech",
+            RVA_STOP_CURRENT_PLAYING_SPEECH,
+            ENTRY_STOP_CURRENT_PLAYING_SPEECH,
+        ),
+        (
+            "SafeDestroyPed_Core",
+            RVA_SAFE_DESTROY_PED_CORE,
+            ENTRY_SAFE_DESTROY_PED_CORE,
+        ),
+        (
+            "AddScenarioBlockingAABB",
+            RVA_ADD_SCENARIO_BLOCKING_AABB,
+            ENTRY_ADD_SCENARIO_BLOCKING_AABB,
+        ),
+        (
+            "RemoveScenarioBlockingArea",
+            RVA_REMOVE_SCENARIO_BLOCKING_AREA,
+            ENTRY_REMOVE_SCENARIO_BLOCKING_AREA,
+        ),
         ("GetComp33_PlayerInfo", RVA_GET_COMP_33, ENTRY_GET_COMP_33),
         ("GetWantedComp", RVA_GET_WANTED_COMP, ENTRY_GET_WANTED_COMP),
-        ("ResetTrespassSubtracker", RVA_RESET_TRESPASS_SUBTRACKER, ENTRY_RESET_TRESPASS_SUBTRACKER),
+        (
+            "ResetTrespassSubtracker",
+            RVA_RESET_TRESPASS_SUBTRACKER,
+            ENTRY_RESET_TRESPASS_SUBTRACKER,
+        ),
         ("GetPedFlags", RVA_GET_PED_FLAGS, ENTRY_GET_PED_FLAGS),
-        ("GetComp13_JumpClimb", RVA_GET_COMP_13_JUMP_CLIMB, ENTRY_GET_COMP_13_JUMP_CLIMB),
-        ("IsPedInCzRoster", RVA_IS_PED_IN_CZ_ROSTER, ENTRY_IS_PED_IN_CZ_ROSTER),
-        ("GetComp3B_PedCz", RVA_GET_COMP_3B_PED_CZ, ENTRY_GET_COMP_3B_PED_CZ),
+        (
+            "GetComp13_JumpClimb",
+            RVA_GET_COMP_13_JUMP_CLIMB,
+            ENTRY_GET_COMP_13_JUMP_CLIMB,
+        ),
+        (
+            "IsPedInCzRoster",
+            RVA_IS_PED_IN_CZ_ROSTER,
+            ENTRY_IS_PED_IN_CZ_ROSTER,
+        ),
+        (
+            "GetComp3B_PedCz",
+            RVA_GET_COMP_3B_PED_CZ,
+            ENTRY_GET_COMP_3B_PED_CZ,
+        ),
         ("GetPedCzHash", RVA_GET_PED_CZ_HASH, ENTRY_GET_PED_CZ_HASH),
-        ("SetCzGroupAlerted", RVA_SET_CZ_GROUP_ALERTED, ENTRY_SET_CZ_GROUP_ALERTED),
+        (
+            "SetCzGroupAlerted",
+            RVA_SET_CZ_GROUP_ALERTED,
+            ENTRY_SET_CZ_GROUP_ALERTED,
+        ),
     ];
     let mut pristine_count = 0usize;
     let mut external_detours: Vec<(&str, usize, &str, usize)> = Vec::new();
@@ -1857,7 +2757,9 @@ pub fn lookup_model_record(key: u64) -> Option<usize> {
 
 /// Returns true if `ped` uses the given 64-bit `mm3_64` model key.
 pub fn is_ped_model(ped: usize, key: u64) -> bool {
-    let Some(rec) = lookup_model_record(key) else { return false };
+    let Some(rec) = lookup_model_record(key) else {
+        return false;
+    };
     unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF) == Some(rec) }
 }
 
@@ -1875,13 +2777,17 @@ pub enum ActiveProtagonist {
 
 /// Returns true if `ped` is `player_one` (Jason).
 pub fn is_jason_ped(ped: usize) -> bool {
-    let Some(jason_rec) = lookup_model_record(JASON_MODEL_KEY) else { return false };
+    let Some(jason_rec) = lookup_model_record(JASON_MODEL_KEY) else {
+        return false;
+    };
     unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF) == Some(jason_rec) }
 }
 
 /// Returns true if `ped` is `player_zero` (Lucia).
 pub fn is_lucia_ped(ped: usize) -> bool {
-    let Some(lucia_rec) = lookup_model_record(LUCIA_MODEL_KEY) else { return false };
+    let Some(lucia_rec) = lookup_model_record(LUCIA_MODEL_KEY) else {
+        return false;
+    };
     unsafe { rd::<usize>(ped + ENT_MODEL_INFO_OFF) == Some(lucia_rec) }
 }
 
@@ -1981,9 +2887,8 @@ pub fn preload_mandy_nude_files(
         tracing::warn!("intimacy: could not resolve target model number for nude file preload");
         return;
     };
-    let need_vicki = is_mandy
-        || need_stage_lingerie
-        || genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
+    let need_vicki =
+        is_mandy || need_stage_lingerie || genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
     let need_vicki_genitals = genitals_item == crate::undress::ITEM_GENITALS_VICKI_TAN;
     let need_all_tones = !is_mandy
         && matches!(
@@ -1993,15 +2898,18 @@ pub fn preload_mandy_nude_files(
                 | crate::undress::ITEM_GENITALS_OLIVE_LATINA
                 | crate::undress::ITEM_GENITALS_FAIR_ASIAN
         );
-    let need_mandy_tone = is_mandy
-        || genitals_item == crate::undress::ITEM_GENITALS_LIGHT_CAU
-        || need_all_tones;
+    let need_mandy_tone =
+        is_mandy || genitals_item == crate::undress::ITEM_GENITALS_LIGHT_CAU || need_all_tones;
     unsafe {
-        let default_look: extern "win64" fn(*mut u8, u32, u32) = std::mem::transmute(b + RVA_DEFAULT_LOOK);
-        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) = std::mem::transmute(b + RVA_LOAD_LOOK);
+        let default_look: extern "win64" fn(*mut u8, u32, u32) =
+            std::mem::transmute(b + RVA_DEFAULT_LOOK);
+        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
+            std::mem::transmute(b + RVA_LOAD_LOOK);
 
         let stream_pack = |label: &str, key: u64, max_looks: usize, also_onto_src: bool| {
-            let Some((pack_num, pack_rec)) = lookup_model(key) else { return };
+            let Some((pack_num, pack_rec)) = lookup_model(key) else {
+                return;
+            };
             let filed = rd::<u32>(pack_rec + RECORD_WARDROBE_OFF).unwrap_or(0);
             let mut count = 0usize;
             let mut first = 0u32;
@@ -2044,36 +2952,63 @@ pub fn preload_mandy_nude_files(
                     load_look(out_t.as_mut_ptr(), target_num, kept.as_ptr(), 1);
                 }
             }
-            tracing::info!("intimacy: requested Lucia fr1 nude pieces stream onto lucia={lucia_num} & target={target_num}");
+            tracing::info!(
+                "intimacy: requested Lucia fr1 nude pieces stream onto lucia={lucia_num} & target={target_num}"
+            );
         }
 
         // 2) Vicki's chest/stage pack (for Vicki + fallback areolas/nipples).
         if need_vicki {
-            stream_pack("Vicki chest pack (packs.rpf@3c74010)", VICKI_MODEL_KEY, 128, false);
+            stream_pack(
+                "Vicki chest pack (packs.rpf@3c74010)",
+                VICKI_MODEL_KEY,
+                128,
+                false,
+            );
         }
 
         // 3) Mandy's own looks (bikini pieces `0x662d_9bf7` + `0x191c_995c` when cycling Mandy outfits).
         if is_mandy {
-            stream_pack("Mandy bikini pack (packs.rpf@387e010)", MANDY_MODEL_KEY, 32, true);
+            stream_pack(
+                "Mandy bikini pack (packs.rpf@387e010)",
+                MANDY_MODEL_KEY,
+                32,
+                true,
+            );
         }
 
         // 4) Mandy-tone nude pack (`packs.rpf@3a60010`, `0x768f_20fb` nipples + `0x1ee1_efb2` Base):
         //    loaded BEFORE `@123e010` so `0x7f6cd8ad` `Base` keeps `h3=0x5091e86de6196bc3` if the
         //    C++ item store preserves first-registered entries.
         if need_mandy_tone {
-            stream_pack("Mandy-tone nude pack (packs.rpf@3a60010)", MANDY_TONE_MODEL_KEY, 64, true);
+            stream_pack(
+                "Mandy-tone nude pack (packs.rpf@3a60010)",
+                MANDY_TONE_MODEL_KEY,
+                64,
+                true,
+            );
         }
 
         // 5) Universal 4-skin-tone `fr1` nude pack (`packs.rpf@123e010`) — ONLY for non-Mandy escorts,
         //    so its 16 full-nude looks stream `v2`/`v3`/`v4` genitals (`0x1ee1_efb2`, `0xcda1_a082`,
         //    `0x2b55_a578`, `0xf4e0_c036`) cleanly onto `target_num`.
         if need_all_tones {
-            stream_pack("all-tones fr1 (packs.rpf@123e010)", ALL_TONES_NUDE_MODEL_KEY, 16, true);
+            stream_pack(
+                "all-tones fr1 (packs.rpf@123e010)",
+                ALL_TONES_NUDE_MODEL_KEY,
+                16,
+                true,
+            );
         }
 
         // 6) Vicki's bespoke tanned genitals (`packs.rpf@42a1010`, `0x0d0f_4c0d` Base).
         if need_vicki_genitals {
-            stream_pack("Vicki-tan genitals (packs.rpf@42a1010)", VICKI_GENITALS_MODEL_KEY, 16, true);
+            stream_pack(
+                "Vicki-tan genitals (packs.rpf@42a1010)",
+                VICKI_GENITALS_MODEL_KEY,
+                16,
+                true,
+            );
         }
     }
 }
@@ -2093,15 +3028,21 @@ pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
         return;
     }
     let Some(target_num) = ped_model_number(target_ped) else {
-        tracing::warn!("intimacy: could not resolve target model number for male nude file preload");
+        tracing::warn!(
+            "intimacy: could not resolve target model number for male nude file preload"
+        );
         return;
     };
     unsafe {
-        let default_look: extern "win64" fn(*mut u8, u32, u32) = std::mem::transmute(b + RVA_DEFAULT_LOOK);
-        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) = std::mem::transmute(b + RVA_LOAD_LOOK);
+        let default_look: extern "win64" fn(*mut u8, u32, u32) =
+            std::mem::transmute(b + RVA_DEFAULT_LOOK);
+        let load_look: extern "win64" fn(*mut u8, u32, *const u8, u8) =
+            std::mem::transmute(b + RVA_LOAD_LOOK);
 
         let stream_pack = |label: &str, key: u64, max_looks: usize, also_onto_src: bool| {
-            let Some((pack_num, pack_rec)) = lookup_model(key) else { return };
+            let Some((pack_num, pack_rec)) = lookup_model(key) else {
+                return;
+            };
             let filed = rd::<u32>(pack_rec + RECORD_WARDROBE_OFF).unwrap_or(0);
             let mut count = 0usize;
             let mut first = 0u32;
@@ -2133,10 +3074,26 @@ pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
 
         // Stream ONLY the matched skin-tone `0xDC0F_0754` male genital leaf pack onto `target_num`.
         let (label, key, max_looks) = match genitals_item {
-            crate::undress::ITEM_MALE_GENITALS_BLK => ("Boobie-tone mr1 genitals (packs.rpf@3231010)", MALE_GEN_BLK_MODEL_KEY, 18),
-            crate::undress::ITEM_MALE_GENITALS_TAN => ("Omar-tone mr1 genitals (packs.rpf@39b3010)", MALE_GEN_TAN_MODEL_KEY, 12),
-            crate::undress::ITEM_MALE_GENITALS_FAIR => ("Bert-tone mr1 genitals (packs.rpf@31e0010)", MALE_GEN_FAIR_MODEL_KEY, 8),
-            _ => ("NakedJohn-tone mr1 genitals (packs.rpf@3947010)", MALE_GEN_CAU_MODEL_KEY, 8),
+            crate::undress::ITEM_MALE_GENITALS_BLK => (
+                "Boobie-tone mr1 genitals (packs.rpf@3231010)",
+                MALE_GEN_BLK_MODEL_KEY,
+                18,
+            ),
+            crate::undress::ITEM_MALE_GENITALS_TAN => (
+                "Omar-tone mr1 genitals (packs.rpf@39b3010)",
+                MALE_GEN_TAN_MODEL_KEY,
+                12,
+            ),
+            crate::undress::ITEM_MALE_GENITALS_FAIR => (
+                "Bert-tone mr1 genitals (packs.rpf@31e0010)",
+                MALE_GEN_FAIR_MODEL_KEY,
+                8,
+            ),
+            _ => (
+                "NakedJohn-tone mr1 genitals (packs.rpf@3947010)",
+                MALE_GEN_CAU_MODEL_KEY,
+                8,
+            ),
         };
         stream_pack(label, key, max_looks, true);
     }
@@ -2184,20 +3141,34 @@ pub fn for_each_live_ped<F: FnMut(usize, Vec3, usize)>(skip_ped: usize, mut f: F
         return;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_PED_POOL) else { return };
+        let Some(pool) = rd::<usize>(b + RVA_PED_POOL) else {
+            return;
+        };
         if !is_valid_ptr(pool) {
             return;
         }
-        let Some(items) = rd::<usize>(pool) else { return };
-        let Some(stride) = rd::<u32>(pool + 8) else { return };
-        let Some(count) = rd::<u32>(pool + 0x0C) else { return };
-        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else { return };
-        let Some(mask) = rd::<u32>(pool + 0x30) else { return };
+        let Some(items) = rd::<usize>(pool) else {
+            return;
+        };
+        let Some(stride) = rd::<u32>(pool + 8) else {
+            return;
+        };
+        let Some(count) = rd::<u32>(pool + 0x0C) else {
+            return;
+        };
+        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else {
+            return;
+        };
+        let Some(mask) = rd::<u32>(pool + 0x30) else {
+            return;
+        };
         if !is_valid_ptr(items) || !is_valid_ptr(gen_ptr) || stride == 0 || count > 2048 {
             return;
         }
         for i in 0..(count as usize) {
-            let Some(g) = rd::<u32>(gen_ptr + i * 4) else { break };
+            let Some(g) = rd::<u32>(gen_ptr + i * 4) else {
+                break;
+            };
             if (mask & !g) != 0 {
                 continue;
             }
@@ -2208,7 +3179,9 @@ pub fn for_each_live_ped<F: FnMut(usize, Vec3, usize)>(skip_ped: usize, mut f: F
             if rd::<u8>(ped + ENT_KIND_OFF) != Some(3) {
                 continue;
             }
-            let Some(pos) = entity_world_pos(ped) else { continue };
+            let Some(pos) = entity_world_pos(ped) else {
+                continue;
+            };
             let model_rec = rd::<usize>(ped + ENT_MODEL_INFO_OFF).unwrap_or(0);
             f(ped, pos, model_rec);
         }
@@ -2222,7 +3195,9 @@ pub fn is_ped_live(ped: usize) -> bool {
         return false;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_PED_POOL) else { return false };
+        let Some(pool) = rd::<usize>(b + RVA_PED_POOL) else {
+            return false;
+        };
         let (Some(items), Some(stride), Some(count), Some(gen_ptr), Some(mask)) = (
             rd::<usize>(pool),
             rd::<u32>(pool + 8),
@@ -2243,7 +3218,9 @@ pub fn is_ped_live(ped: usize) -> bool {
         if idx >= (count as usize) {
             return false;
         }
-        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else { return false };
+        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else {
+            return false;
+        };
         (mask & !g) == 0 && rd::<u8>(ped + ENT_KIND_OFF) == Some(3)
     }
 }
@@ -2267,23 +3244,37 @@ pub fn for_each_live_object<F: FnMut(usize, Vec3)>(mut f: F) -> ObjectPoolStats 
         return stats;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_OBJECT_POOL) else { return stats };
+        let Some(pool) = rd::<usize>(b + RVA_OBJECT_POOL) else {
+            return stats;
+        };
         stats.pool = pool;
         if !is_valid_ptr(pool) {
             return stats;
         }
-        let Some(items) = rd::<usize>(pool) else { return stats };
-        let Some(stride) = rd::<u32>(pool + 8) else { return stats };
-        let Some(count) = rd::<u32>(pool + 0x0C) else { return stats };
-        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else { return stats };
-        let Some(mask) = rd::<u32>(pool + 0x30) else { return stats };
+        let Some(items) = rd::<usize>(pool) else {
+            return stats;
+        };
+        let Some(stride) = rd::<u32>(pool + 8) else {
+            return stats;
+        };
+        let Some(count) = rd::<u32>(pool + 0x0C) else {
+            return stats;
+        };
+        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else {
+            return stats;
+        };
+        let Some(mask) = rd::<u32>(pool + 0x30) else {
+            return stats;
+        };
         stats.stride = stride;
         stats.count = count;
         if !is_valid_ptr(items) || !is_valid_ptr(gen_ptr) || stride == 0 || count > 0x20000 {
             return stats;
         }
         for i in 0..(count as usize) {
-            let Some(g) = rd::<u32>(gen_ptr + i * 4) else { break };
+            let Some(g) = rd::<u32>(gen_ptr + i * 4) else {
+                break;
+            };
             if (mask & !g) != 0 {
                 continue;
             }
@@ -2295,7 +3286,9 @@ pub fn for_each_live_object<F: FnMut(usize, Vec3)>(mut f: F) -> ObjectPoolStats 
                 continue;
             }
             stats.live += 1;
-            let Some(pos) = entity_world_pos(obj) else { continue };
+            let Some(pos) = entity_world_pos(obj) else {
+                continue;
+            };
             f(obj, pos);
         }
     }
@@ -2377,23 +3370,37 @@ pub fn for_each_live_building<F: FnMut(usize, Vec3)>(mut f: F) -> ObjectPoolStat
         return stats;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_BUILDING_POOL) else { return stats };
+        let Some(pool) = rd::<usize>(b + RVA_BUILDING_POOL) else {
+            return stats;
+        };
         stats.pool = pool;
         if !is_valid_ptr(pool) {
             return stats;
         }
-        let Some(items) = rd::<usize>(pool) else { return stats };
-        let Some(stride) = rd::<u32>(pool + 8) else { return stats };
-        let Some(count) = rd::<u32>(pool + 0x0C) else { return stats };
-        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else { return stats };
-        let Some(mask) = rd::<u32>(pool + 0x30) else { return stats };
+        let Some(items) = rd::<usize>(pool) else {
+            return stats;
+        };
+        let Some(stride) = rd::<u32>(pool + 8) else {
+            return stats;
+        };
+        let Some(count) = rd::<u32>(pool + 0x0C) else {
+            return stats;
+        };
+        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else {
+            return stats;
+        };
+        let Some(mask) = rd::<u32>(pool + 0x30) else {
+            return stats;
+        };
         stats.stride = stride;
         stats.count = count;
         if !is_valid_ptr(items) || !is_valid_ptr(gen_ptr) || stride == 0 || count > 0x20000 {
             return stats;
         }
         for i in 0..(count as usize) {
-            let Some(g) = rd::<u32>(gen_ptr + i * 4) else { break };
+            let Some(g) = rd::<u32>(gen_ptr + i * 4) else {
+                break;
+            };
             if (mask & !g) != 0 {
                 continue;
             }
@@ -2405,7 +3412,9 @@ pub fn for_each_live_building<F: FnMut(usize, Vec3)>(mut f: F) -> ObjectPoolStat
                 continue;
             }
             stats.live += 1;
-            let Some(pos) = entity_world_pos(bldg) else { continue };
+            let Some(pos) = entity_world_pos(bldg) else {
+                continue;
+            };
             f(bldg, pos);
         }
     }
@@ -2420,20 +3429,34 @@ pub fn for_each_live_vehicle<F: FnMut(usize, Vec3)>(mut f: F) {
         return;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_VEHICLE_POOL) else { return };
+        let Some(pool) = rd::<usize>(b + RVA_VEHICLE_POOL) else {
+            return;
+        };
         if !is_valid_ptr(pool) {
             return;
         }
-        let Some(items) = rd::<usize>(pool) else { return };
-        let Some(stride) = rd::<u32>(pool + 8) else { return };
-        let Some(count) = rd::<u32>(pool + 0x0C) else { return };
-        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else { return };
-        let Some(mask) = rd::<u32>(pool + 0x30) else { return };
+        let Some(items) = rd::<usize>(pool) else {
+            return;
+        };
+        let Some(stride) = rd::<u32>(pool + 8) else {
+            return;
+        };
+        let Some(count) = rd::<u32>(pool + 0x0C) else {
+            return;
+        };
+        let Some(gen_ptr) = rd::<usize>(pool + 0x28) else {
+            return;
+        };
+        let Some(mask) = rd::<u32>(pool + 0x30) else {
+            return;
+        };
         if !is_valid_ptr(items) || !is_valid_ptr(gen_ptr) || stride == 0 || count > 2048 {
             return;
         }
         for i in 0..(count as usize) {
-            let Some(g) = rd::<u32>(gen_ptr + i * 4) else { break };
+            let Some(g) = rd::<u32>(gen_ptr + i * 4) else {
+                break;
+            };
             if (mask & !g) != 0 {
                 continue;
             }
@@ -2444,7 +3467,9 @@ pub fn for_each_live_vehicle<F: FnMut(usize, Vec3)>(mut f: F) {
             if rd::<u8>(veh + ENT_KIND_OFF) != Some(2) {
                 continue;
             }
-            let Some(pos) = entity_world_pos(veh) else { continue };
+            let Some(pos) = entity_world_pos(veh) else {
+                continue;
+            };
             f(veh, pos);
         }
     }
@@ -2474,7 +3499,9 @@ pub fn is_vehicle_live(veh: usize) -> bool {
         return false;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_VEHICLE_POOL) else { return false };
+        let Some(pool) = rd::<usize>(b + RVA_VEHICLE_POOL) else {
+            return false;
+        };
         let (Some(items), Some(stride), Some(count), Some(gen_ptr), Some(mask)) = (
             rd::<usize>(pool),
             rd::<u32>(pool + 8),
@@ -2495,7 +3522,9 @@ pub fn is_vehicle_live(veh: usize) -> bool {
         if idx >= (count as usize) {
             return false;
         }
-        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else { return false };
+        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else {
+            return false;
+        };
         (mask & !g) == 0 && rd::<u8>(veh + ENT_KIND_OFF) == Some(2)
     }
 }
@@ -2507,7 +3536,9 @@ pub fn is_object_live(obj: usize) -> bool {
         return false;
     }
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_OBJECT_POOL) else { return false };
+        let Some(pool) = rd::<usize>(b + RVA_OBJECT_POOL) else {
+            return false;
+        };
         let (Some(items), Some(stride), Some(count), Some(gen_ptr), Some(mask)) = (
             rd::<usize>(pool),
             rd::<u32>(pool + 8),
@@ -2528,7 +3559,9 @@ pub fn is_object_live(obj: usize) -> bool {
         if idx >= (count as usize) {
             return false;
         }
-        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else { return false };
+        let Some(g) = rd::<u32>(gen_ptr + idx * 4) else {
+            return false;
+        };
         (mask & !g) == 0 && rd::<u8>(obj + ENT_KIND_OFF) == Some(4)
     }
 }
@@ -2566,7 +3599,8 @@ pub fn entity_skeleton(ent: usize) -> Option<usize> {
     if b == 0 || !is_valid_ptr(ent) {
         return None;
     }
-    let f: unsafe extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(b + RVA_GET_ENTITY_SKELETON) };
+    let f: unsafe extern "C" fn(usize) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_ENTITY_SKELETON) };
     let skel = unsafe { f(ent) };
     is_valid_ptr(skel).then_some(skel)
 }
@@ -2648,7 +3682,9 @@ pub unsafe fn clear_ped_tasks_immediately_locked(ped: usize) {
     if b == 0 {
         return;
     }
-    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return;
+    };
     let f: unsafe extern "system" fn(*const EntityRef16) =
         unsafe { std::mem::transmute(b + RVA_CLEAR_PED_TASKS_IMM) };
     unsafe { f(&r) };
@@ -2718,7 +3754,12 @@ pub unsafe fn clear_ped_tasks_immediately_real_locked(ped: usize, force_idle_mot
 
 /// Cleanly stops a running `TASK_SCRIPTED_ANIMATION` matching `(dict_hash, clip_hash)` on `ped`
 /// via the game's real `TASK::STOP_ANIM_TASK` (`0x044E_C5A0`). Must hold `RVA_NATIVES_LOCK`.
-pub unsafe fn stop_anim_task_locked(ped: usize, dict_hash: u32, clip_hash: u32, blend_out_delta: f32) -> bool {
+pub unsafe fn stop_anim_task_locked(
+    ped: usize,
+    dict_hash: u32,
+    clip_hash: u32,
+    blend_out_delta: f32,
+) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) || dict_hash == 0 || clip_hash == 0 {
         return false;
@@ -2738,7 +3779,9 @@ pub unsafe fn freeze_entity_locked(ped: usize, freeze: bool) {
     if b == 0 {
         return;
     }
-    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return;
+    };
     let f: unsafe extern "system" fn(*const EntityRef16, u8) =
         unsafe { std::mem::transmute(b + RVA_FREEZE_ENTITY) };
     unsafe { f(&r, u8::from(freeze)) };
@@ -2792,7 +3835,8 @@ pub fn probe_world_ray(start: Vec3, end: Vec3, include_flags: u64) -> Option<Vec
     let s4 = AlignedVec4([start.x, start.y, start.z, 0.0]);
     let e4 = AlignedVec4([end.x, end.y, end.z, 0.0]);
 
-    let ctor: unsafe extern "win64" fn(*mut u8) = unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_CTOR) };
+    let ctor: unsafe extern "win64" fn(*mut u8) =
+        unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_CTOR) };
     let get_probe: unsafe extern "win64" fn(*mut u8) -> *mut u8 =
         unsafe { std::mem::transmute(b + RVA_WORLD_PROBE_GET) };
     let set_se: unsafe extern "win64" fn(*mut u8, *const AlignedVec4, *const AlignedVec4) =
@@ -2805,14 +3849,22 @@ pub fn probe_world_ray(start: Vec3, end: Vec3, include_flags: u64) -> Option<Vec
     unsafe {
         // Exact `phIntersection` sentinel init verified at `0x144B9C0A7..0x144B9C0C0`:
         // `[hit+0x00..0x20] = 0`, `[hit+0x20] = 0xFFFFFFFF_00000000`, `[hit+0x28] = 0xFFFF`.
-        std::ptr::write_unaligned(hit.0.as_mut_ptr().add(0x20) as *mut u64, 0xFFFF_FFFF_0000_0000u64);
+        std::ptr::write_unaligned(
+            hit.0.as_mut_ptr().add(0x20) as *mut u64,
+            0xFFFF_FFFF_0000_0000u64,
+        );
         std::ptr::write_unaligned(hit.0.as_mut_ptr().add(0x28) as *mut u16, 0xFFFFu16);
 
         ctor(desc.0.as_mut_ptr());
         let probe = get_probe(desc.0.as_mut_ptr());
         set_se(probe, &s4, &e4);
         set_res(probe, hit.0.as_mut_ptr(), 1, 0);
-        let hits = submit(desc.0.as_mut_ptr(), include_flags, WORLD_PROBE_TYPE_FLAGS, 0);
+        let hits = submit(
+            desc.0.as_mut_ptr(),
+            include_flags,
+            WORLD_PROBE_TYPE_FLAGS,
+            0,
+        );
         if hits == 0 {
             return None;
         }
@@ -2902,7 +3954,11 @@ pub fn interior_proxy_info(handle: i32) -> Option<(u64, Vec3, Vec3)> {
         let bmin = rd::<[f32; 3]>(proxy + PROXY_BBOX_MIN_OFF)?;
         let bmax = rd::<[f32; 3]>(proxy + PROXY_BBOX_MAX_OFF)?;
         if bmin.iter().all(|v| v.is_finite()) && bmax.iter().all(|v| v.is_finite()) {
-            Some((arch_key, Vec3::new(bmin[0], bmin[1], bmin[2]), Vec3::new(bmax[0], bmax[1], bmax[2])))
+            Some((
+                arch_key,
+                Vec3::new(bmin[0], bmin[1], bmin[2]),
+                Vec3::new(bmax[0], bmax[1], bmax[2]),
+            ))
         } else {
             None
         }
@@ -2959,25 +4015,41 @@ pub fn scan_same_floor_doors(origin: Vec3, max_xy: f32, max_dz: f32) -> Vec<(Vec
     let get_door_ent: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_DOOR_ENTITY) };
     unsafe {
-        let Some(pool) = rd::<usize>(b + RVA_DOOR_SYSTEM_POOL) else { return out };
+        let Some(pool) = rd::<usize>(b + RVA_DOOR_SYSTEM_POOL) else {
+            return out;
+        };
         if !is_valid_ptr(pool) {
             return out;
         }
-        let Some(storage) = rd::<usize>(pool) else { return out };
-        let Some(stride) = rd::<u32>(pool + 0x08).map(|s| s as usize) else { return out };
-        let Some(count) = rd::<u32>(pool + 0x0C).map(|c| (c as usize).min(16384)) else { return out };
-        let Some(flags_ptr) = rd::<usize>(pool + 0x28) else { return out };
-        let Some(live_mask) = rd::<u32>(pool + 0x30) else { return out };
+        let Some(storage) = rd::<usize>(pool) else {
+            return out;
+        };
+        let Some(stride) = rd::<u32>(pool + 0x08).map(|s| s as usize) else {
+            return out;
+        };
+        let Some(count) = rd::<u32>(pool + 0x0C).map(|c| (c as usize).min(16384)) else {
+            return out;
+        };
+        let Some(flags_ptr) = rd::<usize>(pool + 0x28) else {
+            return out;
+        };
+        let Some(live_mask) = rd::<u32>(pool + 0x30) else {
+            return out;
+        };
         if !is_valid_ptr(storage) || !is_valid_ptr(flags_ptr) || stride < 0x40 {
             return out;
         }
         for i in 0..count {
-            let Some(fl) = rd::<u32>(flags_ptr + i * 4) else { continue };
+            let Some(fl) = rd::<u32>(flags_ptr + i * 4) else {
+                continue;
+            };
             if (!fl & live_mask) != 0 {
                 continue;
             }
             let door_data = storage + i * stride;
-            let Some(ent_id) = rd::<u32>(door_data + DOOR_ENTITY_ID_OFF) else { continue };
+            let Some(ent_id) = rd::<u32>(door_data + DOOR_ENTITY_ID_OFF) else {
+                continue;
+            };
             if ent_id == 0x1_FFFF {
                 continue;
             }
@@ -2985,7 +4057,9 @@ pub fn scan_same_floor_doors(origin: Vec3, max_xy: f32, max_dz: f32) -> Vec<(Vec
             if !is_valid_ptr(ent) {
                 continue;
             }
-            let Some(dpos) = entity_world_pos(ent) else { continue };
+            let Some(dpos) = entity_world_pos(ent) else {
+                continue;
+            };
             if (dpos.z - origin.z).abs() > max_dz || dpos.dist_2d(origin) > max_xy {
                 continue;
             }
@@ -3029,7 +4103,11 @@ pub fn adjust_anchor_for_boundaries(pos: Vec3, yaw: f32) -> Vec3 {
         let mut closest = PROBE_RADIUS;
         for &h in &[0.35f32, 0.78f32] {
             let s = Vec3::new(pos.x, pos.y, surface_z + h);
-            let e = Vec3::new(pos.x + dx * PROBE_RADIUS, pos.y + dy * PROBE_RADIUS, surface_z + h);
+            let e = Vec3::new(
+                pos.x + dx * PROBE_RADIUS,
+                pos.y + dy * PROBE_RADIUS,
+                surface_z + h,
+            );
             if let Some(hit) = probe_world_ray(s, e, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
                 let d = ((hit.x - pos.x).powi(2) + (hit.y - pos.y).powi(2)).sqrt();
                 if d < closest {
@@ -3118,7 +4196,9 @@ pub unsafe fn set_entity_coords_locked(ped: usize, pos: Vec3, yaw_rad: f32) {
     if b == 0 {
         return;
     }
-    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else { return };
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return;
+    };
     #[repr(C, align(16))]
     struct Coords4([f32; 4]);
     let coords = Coords4([pos.x, pos.y, pos.z, 0.0]);
@@ -3135,7 +4215,8 @@ pub unsafe fn cam_fade_out_locked(duration_ms: u32, hold_black: bool) {
     if b == 0 {
         return;
     }
-    let f: unsafe extern "system" fn(u32, u8) = unsafe { std::mem::transmute(b + RVA_CAM_FADE_OUT) };
+    let f: unsafe extern "system" fn(u32, u8) =
+        unsafe { std::mem::transmute(b + RVA_CAM_FADE_OUT) };
     unsafe { f(duration_ms, u8::from(hold_black)) };
 }
 
@@ -3157,7 +4238,8 @@ pub unsafe fn cam_is_faded_out_locked() -> bool {
     if b == 0 {
         return false;
     }
-    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_OUT) };
+    let f: unsafe extern "system" fn() -> u8 =
+        unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_OUT) };
     unsafe { f() != 0 }
 }
 
@@ -3169,7 +4251,8 @@ pub unsafe fn cam_is_faded_in_locked() -> bool {
     if b == 0 {
         return true;
     }
-    let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
+    let f: unsafe extern "system" fn() -> u8 =
+        unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
     unsafe { f() != 0 }
 }
 
@@ -3330,17 +4413,25 @@ pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
 /// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
 /// Safe no-op if the game's feed system is not initialized yet.
 /// Returns the feed handle (> 0), or 0 when nothing was posted.
-pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CStr, duration_secs: f32) -> u32 {
+pub unsafe fn post_feed_toast_locked(
+    title: &std::ffi::CStr,
+    body: &std::ffi::CStr,
+    duration_secs: f32,
+) -> u32 {
     let b = base();
     if b == 0 {
         return 0;
     }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else { return 0 };
+    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
+        return 0;
+    };
     // MSVC thread-safe static guard: 0 = uninit, -1 = initializing, any other value = built.
     if ((guard.wrapping_add(1)) & !1) == 0 {
         return 0;
     }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else { return 0 };
+    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
+        return 0;
+    };
     if !is_valid_ptr(feed_obj) {
         return 0;
     }
@@ -3386,11 +4477,15 @@ pub unsafe fn post_modal_dialog_locked(
     if b == 0 {
         return 0;
     }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else { return 0 };
+    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
+        return 0;
+    };
     if ((guard.wrapping_add(1)) & !1) == 0 {
         return 0;
     }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else { return 0 };
+    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
+        return 0;
+    };
     if !is_valid_ptr(feed_obj) {
         return 0;
     }
@@ -3449,11 +4544,15 @@ unsafe fn dismiss_feed_item_locked(channel: u32, handle: u32) {
     if b == 0 {
         return;
     }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else { return };
+    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
+        return;
+    };
     if ((guard.wrapping_add(1)) & !1) == 0 {
         return;
     }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else { return };
+    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
+        return;
+    };
     if !is_valid_ptr(feed_obj) {
         return;
     }
@@ -3475,7 +4574,8 @@ pub fn get_progression_mgr() -> Option<usize> {
     if !is_valid_ptr(root) {
         return None;
     }
-    let f: unsafe extern "win64" fn() -> usize = unsafe { std::mem::transmute(b + RVA_GET_PROGRESSION_MGR) };
+    let f: unsafe extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_PROGRESSION_MGR) };
     let mgr = unsafe { f() };
     is_valid_ptr(mgr).then_some(mgr)
 }
@@ -3555,7 +4655,8 @@ pub fn is_cellphone_active() -> bool {
     if b == 0 {
         return false;
     }
-    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR) }).filter(|&p| is_valid_ptr(p)) else {
+    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR) }).filter(|&p| is_valid_ptr(p))
+    else {
         return false;
     };
     let Some(entries) = (unsafe { rd::<usize>(mgr + 0x20) }).filter(|&p| is_valid_ptr(p)) else {
@@ -3564,7 +4665,9 @@ pub fn is_cellphone_active() -> bool {
     let count = unsafe { rd::<u16>(mgr + 0x28).unwrap_or(0) }.min(64) as usize;
     for i in 0..count {
         if unsafe { rd::<u32>(entries + i * 16) } == Some(CELLPHONE_APP_HASH) {
-            if let Some(app) = (unsafe { rd::<usize>(entries + i * 16 + 8) }).filter(|&p| is_valid_ptr(p)) {
+            if let Some(app) =
+                (unsafe { rd::<usize>(entries + i * 16 + 8) }).filter(|&p| is_valid_ptr(p))
+            {
                 return unsafe { rd::<u8>(app + 0x3A) } == Some(2);
             }
         }
@@ -3591,8 +4694,10 @@ pub fn play_text_alert_sound() {
         return;
     }
     unsafe {
-        let hash32: unsafe extern "win64" fn(u32, *const i8) -> u32 = std::mem::transmute(b + RVA_HASH32_NS);
-        let play: unsafe extern "win64" fn(u32, *const i8, u32) = std::mem::transmute(b + RVA_PLAY_SOUND_FRONTEND);
+        let hash32: unsafe extern "win64" fn(u32, *const i8) -> u32 =
+            std::mem::transmute(b + RVA_HASH32_NS);
+        let play: unsafe extern "win64" fn(u32, *const i8, u32) =
+            std::mem::transmute(b + RVA_PLAY_SOUND_FRONTEND);
         let sound_hash = hash32(0, c"Text_Alert".as_ptr());
         play(sound_hash, c"Phone_SoundSet_Default".as_ptr(), 0);
     }
@@ -3765,7 +4870,9 @@ pub fn find_model_look_by_outfit(model_idx: u32, want_outfit_id: u32) -> Option<
             if !summary.is_empty() {
                 summary.push_str(", ");
             }
-            summary.push_str(&format!("#{idx}:look={look_id:#010x}/outfit={outfit_id:#010x}"));
+            summary.push_str(&format!(
+                "#{idx}:look={look_id:#010x}/outfit={outfit_id:#010x}"
+            ));
         }
         if (outfit_id == want_outfit_id || look_id == want_outfit_id) && found_idx.is_none() {
             found_idx = Some(idx);
@@ -3844,7 +4951,9 @@ pub unsafe fn set_ped_prompt_name_hash_locked(ped: usize, label_hash: u32) -> bo
     if b == 0 || label_hash == 0 || !is_ped_live(ped) {
         return false;
     }
-    let Some(handle) = (unsafe { rd::<u32>(ped + 0x9C) }) else { return false };
+    let Some(handle) = (unsafe { rd::<u32>(ped + 0x9C) }) else {
+        return false;
+    };
     let get_comp: unsafe extern "win64" fn(u32) -> usize =
         unsafe { std::mem::transmute(b + RVA_GET_ENTITY_PROMPT_NAME_COMP) };
     let mut comp = unsafe { get_comp(handle) };
@@ -3866,7 +4975,9 @@ pub unsafe fn set_ped_prompt_name_hash_locked(ped: usize, label_hash: u32) -> bo
         }
     }
     if !is_valid_ptr(comp) {
-        tracing::warn!("intimacy[name]: failed to attach CEntityPromptNameComponent on ped={ped:#x} handle={handle:#x}");
+        tracing::warn!(
+            "intimacy[name]: failed to attach CEntityPromptNameComponent on ped={ped:#x} handle={handle:#x}"
+        );
         return false;
     }
     unsafe {
@@ -3889,7 +5000,12 @@ pub unsafe fn spawn_world_ped_stock_locked(
     look12: Option<[u8; 12]>,
 ) -> Option<usize> {
     let b = base();
-    if b == 0 || (model_idx & NO_MODEL) == NO_MODEL || !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
+    if b == 0
+        || (model_idx & NO_MODEL) == NO_MODEL
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+    {
         return None;
     }
     #[repr(C, align(16))]
@@ -3938,7 +5054,11 @@ pub unsafe fn queue_destroy_entity_locked(ent: usize) -> bool {
         return false;
     }
     let orig = crate::undress::ORIG_QUEUE_DESTROY_ENTITY.load(std::sync::atomic::Ordering::Acquire);
-    let target = if orig != 0 { orig } else { b + RVA_QUEUE_DESTROY_ENTITY };
+    let target = if orig != 0 {
+        orig
+    } else {
+        b + RVA_QUEUE_DESTROY_ENTITY
+    };
     let f: unsafe extern "win64" fn(usize) -> u8 = unsafe { std::mem::transmute(target) };
     unsafe { f(ent) != 0 }
 }
@@ -4059,7 +5179,11 @@ pub unsafe fn set_ped_as_group_member_locked(ped: usize, group: &GroupId16) -> b
 
 /// Toggles bit `0x1C` (`PED_CONFIG_FLAG_NeverLeavesGroup`) on `ped` via `PED::SET_PED_NEVER_LEAVES_GROUP` (`0x144BE1A70`).
 /// Must run on script thread under `RVA_NATIVES_LOCK`.
-pub unsafe fn set_ped_never_leaves_group_locked(ped: usize, group: &GroupId16, toggle: bool) -> bool {
+pub unsafe fn set_ped_never_leaves_group_locked(
+    ped: usize,
+    group: &GroupId16,
+    toggle: bool,
+) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) || !group.is_valid() {
         return false;
@@ -4120,7 +5244,11 @@ pub fn ped_relationship_group_hash(ped: usize) -> Option<u32> {
 /// Sets `ped`'s current (and optionally default) `CRelationshipGroup` via `0x141742AA0`.
 /// Verified against the game's `CPedGroup` companion setup (`0x1439A702C..0x1439A7039`).
 /// Must run on script thread under `RVA_NATIVES_LOCK`.
-pub unsafe fn set_ped_relationship_group_hash_locked(ped: usize, rel_hash: u32, set_default: bool) -> bool {
+pub unsafe fn set_ped_relationship_group_hash_locked(
+    ped: usize,
+    rel_hash: u32,
+    set_default: bool,
+) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) || rel_hash == 0 {
         return false;
@@ -4185,7 +5313,10 @@ pub unsafe fn set_ped_blocking_non_temp_events_locked(ped: usize, block: bool) -
 /// 3) persistent `BlockNonTemporaryEvents` (`source = 1`, infinite duration) so companions never
 ///    flee, panic, or pull out phones to record/call 911 around the player.
 /// Returns `(rel_before, rel_after, block_ok)` for runtime log verification.
-pub unsafe fn configure_companion_ped_locked(ped: usize, enable_event_block: bool) -> (u32, u32, bool) {
+pub unsafe fn configure_companion_ped_locked(
+    ped: usize,
+    enable_event_block: bool,
+) -> (u32, u32, bool) {
     let before = ped_relationship_group_hash(ped).unwrap_or(0);
     unsafe {
         let _ = set_ped_relationship_group_hash_locked(ped, REL_PLAYER_ALLY_HASH, true);
@@ -4218,7 +5349,10 @@ pub unsafe fn unconfigure_companion_ped_locked(ped: usize, restore_rel_hash: Opt
 /// client: `REL_GROUP_TAXI_DRIVER` (`0x52F3_C299`, neutral to gangs & civilians and non-hostile to Lucia)
 /// + persistent `BlockNonTemporaryEvents(true)` so neither the client nor nearby neighborhood gang NPCs
 /// aggro when driving into a secluded area.
-pub unsafe fn configure_escort_client_ped_locked(ped: usize, enable_event_block: bool) -> (u32, u32, bool) {
+pub unsafe fn configure_escort_client_ped_locked(
+    ped: usize,
+    enable_event_block: bool,
+) -> (u32, u32, bool) {
     let before = ped_relationship_group_hash(ped).unwrap_or(0);
     unsafe {
         let _ = set_ped_relationship_group_hash_locked(ped, REL_GROUP_TAXI_DRIVER, true);
@@ -4272,7 +5406,12 @@ pub unsafe fn task_follow_nav_mesh_to_coord_locked(
     final_heading: f32,
 ) -> bool {
     let b = base();
-    if b == 0 || !is_ped_live(ped) || !coord.x.is_finite() || !coord.y.is_finite() || !coord.z.is_finite() {
+    if b == 0
+        || !is_ped_live(ped)
+        || !coord.x.is_finite()
+        || !coord.y.is_finite()
+        || !coord.z.is_finite()
+    {
         return false;
     }
     let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
@@ -4335,13 +5474,8 @@ pub unsafe fn task_go_straight_to_coord_locked(
         return false;
     };
     let coord4 = AlignedVec4([coord.x, coord.y, coord.z, 0.0]);
-    let f: unsafe extern "win64" fn(
-        *const EntityRef16,
-        f32,
-        *const AlignedVec4,
-        f32,
-        f32,
-    ) = unsafe { std::mem::transmute(b + RVA_TASK_GO_STRAIGHT_TO_COORD) };
+    let f: unsafe extern "win64" fn(*const EntityRef16, f32, *const AlignedVec4, f32, f32) =
+        unsafe { std::mem::transmute(b + RVA_TASK_GO_STRAIGHT_TO_COORD) };
     unsafe {
         f(&ped_ref, move_speed, &coord4, target_heading, dist_to_slide);
     }
@@ -4364,18 +5498,16 @@ pub unsafe fn task_enter_vehicle_locked(
     if b == 0 || !is_ped_live(ped) || !is_vehicle_live(veh) {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     // `0x1458037DC` rejects `timeout <= 0 && timeout != -1`; normalize 0 or invalid negatives to -1.
     let safe_timeout = if timeout_ms <= 0 { -1 } else { timeout_ms };
-    let f: unsafe extern "win64" fn(
-        *const EntityRef16,
-        *const EntityRef16,
-        i32,
-        i32,
-        f32,
-        u32,
-    ) = unsafe { std::mem::transmute(b + RVA_TASK_ENTER_VEHICLE) };
+    let f: unsafe extern "win64" fn(*const EntityRef16, *const EntityRef16, i32, i32, f32, u32) =
+        unsafe { std::mem::transmute(b + RVA_TASK_ENTER_VEHICLE) };
     unsafe { f(&ped_ref, &veh_ref, safe_timeout, seat, move_speed, flags) };
     true
 }
@@ -4387,7 +5519,9 @@ pub unsafe fn set_vehicle_lock_flag_locked(veh: usize, flag_id: u32, enabled: bo
     if b == 0 || !is_vehicle_live(veh) {
         return false;
     }
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let f: unsafe extern "win64" fn(*const EntityRef16, u32, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_VEH_LOCK_FLAG) };
     unsafe { f(&veh_ref, flag_id, u8::from(enabled)) };
@@ -4405,7 +5539,9 @@ pub unsafe fn set_vehicle_exclusive_driver_locked(
     if b == 0 || !is_vehicle_live(veh) || slot > 1 {
         return false;
     }
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let drv_ref = match driver {
         Some(ped) if is_ped_live(ped) => match unsafe { entity_to_ref16_locked(ped) } {
             Some(r) => r,
@@ -4430,7 +5566,9 @@ pub unsafe fn set_vehicle_individual_door_lock_locked(
     if b == 0 || !is_vehicle_live(veh) {
         return false;
     }
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let f: unsafe extern "win64" fn(*const EntityRef16, u32, u32) =
         unsafe { std::mem::transmute(b + RVA_SET_VEH_INDIVIDUAL_DOOR_LOCK) };
     unsafe { f(&veh_ref, door, lock_state) };
@@ -4444,7 +5582,9 @@ pub unsafe fn set_ped_passenger_opt_locked(ped: usize, bit: u32, enabled: bool, 
     if b == 0 || !is_ped_live(ped) {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
     let f: unsafe extern "win64" fn(*const EntityRef16, u32, u8, u8) =
         unsafe { std::mem::transmute(b + RVA_SET_PED_PASSENGER_OPT) };
     unsafe { f(&ped_ref, bit, u8::from(enabled), slot) };
@@ -4460,8 +5600,12 @@ pub unsafe fn task_leave_vehicle_locked(ped: usize, veh: usize, flags: u32) -> b
     if b == 0 || !is_ped_live(ped) || !is_vehicle_live(veh) {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let zero_pos = AlignedVec4([0.0; 4]);
     let f: unsafe extern "win64" fn(
         *const EntityRef16,
@@ -4488,12 +5632,14 @@ pub unsafe fn create_native_blip_at_coords_locked(
         return 0;
     }
     unsafe {
-        let get_mgr: unsafe extern "win64" fn() -> usize = std::mem::transmute(b + RVA_BLIP_GET_MGR);
+        let get_mgr: unsafe extern "win64" fn() -> usize =
+            std::mem::transmute(b + RVA_BLIP_GET_MGR);
         let mgr = get_mgr();
         if !is_valid_ptr(mgr) {
             return 0;
         }
-        let alloc: unsafe extern "win64" fn(usize) -> usize = std::mem::transmute(b + RVA_GAME_ALLOC);
+        let alloc: unsafe extern "win64" fn(usize) -> usize =
+            std::mem::transmute(b + RVA_GAME_ALLOC);
         let coord_src = alloc(0x20);
         if !is_valid_ptr(coord_src) {
             return 0;
@@ -4511,7 +5657,8 @@ pub unsafe fn create_native_blip_at_coords_locked(
             if let Some(vt) = rd::<usize>(holder) {
                 if let Some(dtor) = rd::<usize>(vt + 0x20) {
                     if is_valid_ptr(dtor) {
-                        let dtor_fn: unsafe extern "win64" fn(usize, u32) = std::mem::transmute(dtor);
+                        let dtor_fn: unsafe extern "win64" fn(usize, u32) =
+                            std::mem::transmute(dtor);
                         dtor_fn(holder, 1);
                     }
                 }
@@ -4530,7 +5677,8 @@ pub unsafe fn create_native_blip_at_coords_locked(
             set_sprite(cblip, sprite_hash, 1);
         }
         if !label.is_empty() {
-            if let Ok(clabel) = std::ffi::CString::new(label.replace('\0', "")) {
+            let localized_label = bbc_mods::i18n::translate_owned(label);
+            if let Ok(clabel) = std::ffi::CString::new(localized_label.replace('\0', "")) {
                 #[repr(C, align(16))]
                 struct BlipNameBuf([u8; 0x30]);
                 let mut buf = BlipNameBuf([0u8; 0x30]);
@@ -4568,12 +5716,14 @@ pub unsafe fn add_native_blip_modifier_locked(blip_id: i32, modifier_hash: u32) 
         return;
     }
     unsafe {
-        let get_blip: unsafe extern "win64" fn(i32) -> usize = std::mem::transmute(b + RVA_BLIP_FROM_HANDLE);
+        let get_blip: unsafe extern "win64" fn(i32) -> usize =
+            std::mem::transmute(b + RVA_BLIP_FROM_HANDLE);
         let cblip = get_blip(blip_id);
         if !is_valid_ptr(cblip) {
             return;
         }
-        let add_mod: unsafe extern "win64" fn(usize, u32) = std::mem::transmute(b + RVA_BLIP_ADD_MODIFIER);
+        let add_mod: unsafe extern "win64" fn(usize, u32) =
+            std::mem::transmute(b + RVA_BLIP_ADD_MODIFIER);
         add_mod(cblip, modifier_hash);
     }
 }
@@ -4584,7 +5734,9 @@ pub unsafe fn set_native_gps_blip_locked(blip_id: i32) {
     if b == 0 {
         return;
     }
-    let Some(gps_mgr) = (unsafe { rd::<usize>(b + RVA_GPS_MGR_PTR) }) else { return };
+    let Some(gps_mgr) = (unsafe { rd::<usize>(b + RVA_GPS_MGR_PTR) }) else {
+        return;
+    };
     if !is_valid_ptr(gps_mgr) {
         return;
     }
@@ -4611,7 +5763,9 @@ pub unsafe fn clear_native_blip_route_locked() {
     if b == 0 {
         return;
     }
-    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_GPS_ROUTE_MGR_PTR) }) else { return };
+    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_GPS_ROUTE_MGR_PTR) }) else {
+        return;
+    };
     if !is_valid_ptr(mgr) {
         return;
     }
@@ -4627,12 +5781,14 @@ pub unsafe fn remove_native_blip_locked(blip_id: i32) {
         return;
     }
     unsafe {
-        let get_mgr: unsafe extern "win64" fn() -> usize = std::mem::transmute(b + RVA_BLIP_GET_MGR);
+        let get_mgr: unsafe extern "win64" fn() -> usize =
+            std::mem::transmute(b + RVA_BLIP_GET_MGR);
         let mgr = get_mgr();
         if !is_valid_ptr(mgr) {
             return;
         }
-        let destroy: unsafe extern "win64" fn(usize, i32, u8) = std::mem::transmute(b + RVA_BLIP_DESTROY);
+        let destroy: unsafe extern "win64" fn(usize, i32, u8) =
+            std::mem::transmute(b + RVA_BLIP_DESTROY);
         destroy(mgr, blip_id, 0);
     }
 }
@@ -4740,7 +5896,9 @@ pub unsafe fn refresh_native_hud_cash_locked() {
     let refresh_all: unsafe extern "win64" fn() =
         unsafe { std::mem::transmute(b + RVA_HUD_REFRESH_ALL_CASH) };
     unsafe { refresh_all() };
-    if let Some(inv) = local_player_ped().and_then(|ped| unsafe { get_ped_or_local_inventory_locked(ped) }) {
+    if let Some(inv) =
+        local_player_ped().and_then(|ped| unsafe { get_ped_or_local_inventory_locked(ped) })
+    {
         let sync_hud: unsafe extern "win64" fn(usize) =
             unsafe { std::mem::transmute(b + RVA_HUD_SYNC_CASH) };
         unsafe { sync_hud(inv) };
@@ -4775,7 +5933,9 @@ pub unsafe fn remove_player_cash_locked(amount_usd: u32) -> Option<CashDeductRes
         });
     }
     let Some(_) = (unsafe { item_def_mgr_find_locked(HASH_CURRENCY_CAT) }) else {
-        tracing::warn!("intimacy[cash]: g_ItemDefDB lookup failed for HASH_CURRENCY_CAT (0x{HASH_CURRENCY_CAT:08X})");
+        tracing::warn!(
+            "intimacy[cash]: g_ItemDefDB lookup failed for HASH_CURRENCY_CAT (0x{HASH_CURRENCY_CAT:08X})"
+        );
         return None;
     };
     let inv = unsafe { get_ped_or_local_inventory_locked(ped)? };
@@ -4833,10 +5993,14 @@ const RVA_GET_MAIN_CONTROL: usize = 0x00A3_35D0;
 const ENTRY_GET_MAIN_CONTROL: &[u8] = &[0x85, 0xC9, 0x75, 0x07, 0x31, 0xC9, 0xE9, 0x15, 0x00, 0x00];
 
 const RVA_CTRL_DISABLE_ALL: usize = 0x0000_8E10;
-const ENTRY_CTRL_DISABLE_ALL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+const ENTRY_CTRL_DISABLE_ALL: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20,
+];
 
 const RVA_CTRL_ENABLE_INPUT: usize = 0x01AC_AC90;
-const ENTRY_CTRL_ENABLE_INPUT: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x71, 0x08];
+const ENTRY_CTRL_ENABLE_INPUT: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x71, 0x08,
+];
 
 const RVA_CTRL_MUTEX_LOCK: usize = 0x0000_4B40;
 const RVA_CTRL_MUTEX_UNLOCK: usize = 0x04D9_DAB0;
@@ -4845,10 +6009,12 @@ const RVA_CTRL_GET_ENTRY: usize = 0x0501_BDD0;
 const ENTRY_CTRL_GET_ENTRY: &[u8] = &[0x66, 0x45, 0x85, 0xC0, 0x48, 0x89, 0xC8, 0x0F, 0x95, 0xC1];
 
 const RVA_CTRL_DISABLE_INNER: usize = 0x0198_C900;
-const ENTRY_CTRL_DISABLE_INNER: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE];
+const ENTRY_CTRL_DISABLE_INNER: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE];
 
 const RVA_CTRL_HASH_TO_INPUT: usize = 0x00B1_B050;
-const ENTRY_CTRL_HASH_TO_INPUT: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
+const ENTRY_CTRL_HASH_TO_INPUT: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48];
 
 const RVA_TIMER_PAUSE_COUNTS: usize = 0x0744_62F0;
 
@@ -4926,7 +6092,9 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         return;
     }
 
-    let ControlLockMode::CribModifiers { pad_mask, kb_mods } = mode else { return };
+    let ControlLockMode::CribModifiers { pad_mask, kb_mods } = mode else {
+        return;
+    };
     if pad_mask == 0 && kb_mods.is_empty() {
         return;
     }
@@ -4990,7 +6158,9 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
     }
 
     // Crib single-input suppression (`disable_related = 0` so combos still read cleanly).
-    let Some(entries_table) = (unsafe { rd::<usize>(map + 0x48) }) else { return };
+    let Some(entries_table) = (unsafe { rd::<usize>(map + 0x48) }) else {
+        return;
+    };
     if !is_valid_ptr(entries_table) {
         return;
     }
@@ -5090,7 +6260,9 @@ pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
     if b == 0 || text.is_empty() {
         return false;
     }
-    let Some(provider) = (unsafe { rd::<usize>(b + RVA_OBJ_PROVIDER_PTR) }).filter(|&p| is_valid_ptr(p)) else {
+    let Some(provider) =
+        (unsafe { rd::<usize>(b + RVA_OBJ_PROVIDER_PTR) }).filter(|&p| is_valid_ptr(p))
+    else {
         return false;
     };
     let Some(aux_ptr) = (unsafe { rd::<usize>(b + RVA_UIFEED_TYPE4_AUX_PTR) }) else {
@@ -5099,7 +6271,8 @@ pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
     if !is_valid_ptr(aux_ptr) {
         return false;
     }
-    let Ok(ctext) = std::ffi::CString::new(text.replace('\0', "")) else {
+    let localized_text = bbc_mods::i18n::translate_owned(text);
+    let Ok(ctext) = std::ffi::CString::new(localized_text.replace('\0', "")) else {
         return false;
     };
     let clamped_ms = duration_ms.clamp(3_000, 120_000);
@@ -5108,8 +6281,7 @@ pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
             std::mem::transmute(b + RVA_OBJ_SET_STRING);
         let set_cached: unsafe extern "win64" fn(usize, *const i8) =
             std::mem::transmute(b + RVA_OBJ_SET_CACHED);
-        let show_obj: unsafe extern "win64" fn(usize, u32) =
-            std::mem::transmute(b + RVA_OBJ_SHOW);
+        let show_obj: unsafe extern "win64" fn(usize, u32) = std::mem::transmute(b + RVA_OBJ_SHOW);
         set_str(provider, ctext.as_ptr());
         set_cached(provider, ctext.as_ptr());
         show_obj(provider, clamped_ms);
@@ -5123,7 +6295,9 @@ pub fn clear_native_objective_text() {
     if b == 0 {
         return;
     }
-    let Some(provider) = (unsafe { rd::<usize>(b + RVA_OBJ_PROVIDER_PTR) }).filter(|&p| is_valid_ptr(p)) else {
+    let Some(provider) =
+        (unsafe { rd::<usize>(b + RVA_OBJ_PROVIDER_PTR) }).filter(|&p| is_valid_ptr(p))
+    else {
         return;
     };
     unsafe {
@@ -5182,8 +6356,7 @@ pub unsafe fn remove_anim_dict_locked(dict_hash: u32) {
     if b == 0 || dict_hash == 0 {
         return;
     }
-    let f: unsafe extern "win64" fn(u32) =
-        unsafe { std::mem::transmute(b + RVA_REMOVE_ANIM_DICT) };
+    let f: unsafe extern "win64" fn(u32) = unsafe { std::mem::transmute(b + RVA_REMOVE_ANIM_DICT) };
     unsafe { f(dict_hash) };
 }
 
@@ -5369,8 +6542,12 @@ pub unsafe fn task_vehicle_drive_to_coord_taxi_locked(
     {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let coord = Align16Vec4([dest.x, dest.y, dest.z, 0.0]);
     let stop_r = stop_range_m.max(1.5);
     let slow_r = slow_range_m.max(stop_r + 2.0);
@@ -5423,8 +6600,12 @@ pub unsafe fn task_vehicle_drive_to_coord_locked(
     {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let coord = Align16Vec4([dest.x, dest.y, dest.z, 0.0]);
     let f: unsafe extern "win64" fn(
         *const EntityRef16,
@@ -5470,8 +6651,12 @@ pub unsafe fn task_vehicle_park_locked(
     {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let coord = Align16Vec4([dest.x, dest.y, dest.z, 0.0]);
     let f: unsafe extern "win64" fn(
         *const EntityRef16,
@@ -5508,12 +6693,22 @@ pub unsafe fn task_vehicle_drive_wander_locked(
     if b == 0 || !is_valid_ptr(ped) || !is_valid_ptr(veh) {
         return false;
     }
-    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else { return false };
-    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else { return false };
+    let Some(ped_ref) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let Some(veh_ref) = (unsafe { entity_ptr_to_ref16_locked(veh) }) else {
+        return false;
+    };
     let f: unsafe extern "win64" fn(*const EntityRef16, *const EntityRef16, f32, i32, u8) =
         unsafe { std::mem::transmute(b + RVA_TASK_VEH_WANDER) };
     unsafe {
-        f(&ped_ref, &veh_ref, speed_mps.clamp(4.0, 28.0), driving_mode, 0);
+        f(
+            &ped_ref,
+            &veh_ref,
+            speed_mps.clamp(4.0, 28.0),
+            driving_mode,
+            0,
+        );
     }
     true
 }
@@ -5700,7 +6895,10 @@ pub unsafe fn get_script_task_status_locked(ped: usize, script_task_id: u32) -> 
 /// Returns `true` iff `GET_SCRIPT_TASK_STATUS(ped, script_task_id)` reports `0` (Waiting) or
 /// `1` (Performing). Must run on the script thread under `RVA_NATIVES_LOCK`.
 pub unsafe fn is_script_task_active_locked(ped: usize, script_task_id: u32) -> bool {
-    matches!(unsafe { get_script_task_status_locked(ped, script_task_id) }, 0 | 1)
+    matches!(
+        unsafe { get_script_task_status_locked(ped, script_task_id) },
+        0 | 1
+    )
 }
 
 /// Tasks `ped` to stand in place and turn smoothly to face `target_ent` for `duration_ms` via
@@ -5744,14 +6942,8 @@ pub unsafe fn task_combat_ped_locked(
     let Some(target_ref) = (unsafe { entity_to_ref16_locked(target) }) else {
         return false;
     };
-    let f: unsafe extern "win64" fn(
-        *const EntityRef16,
-        *const EntityRef16,
-        u32,
-        i32,
-        i32,
-        i32,
-    ) = unsafe { std::mem::transmute(b + RVA_TASK_COMBAT_PED) };
+    let f: unsafe extern "win64" fn(*const EntityRef16, *const EntityRef16, u32, i32, i32, i32) =
+        unsafe { std::mem::transmute(b + RVA_TASK_COMBAT_PED) };
     unsafe {
         f(
             &ped_ref,
@@ -5815,8 +7007,16 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
     let r4 = Vec4A([rot_deg.x, rot_deg.y, rot_deg.z, 0.0]);
     let use_asset: unsafe extern "win64" fn(u32) =
         unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
-    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) =
-        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
+    let start_fx: unsafe extern "win64" fn(
+        u32,
+        *const [f32; 4],
+        *const [f32; 4],
+        f32,
+        u8,
+        u8,
+        u8,
+        u32,
+    ) = unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
     unsafe {
         use_asset(asset_hash);
         start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0);
@@ -5868,7 +7068,9 @@ pub fn enable_player_shift_authorization(player_ped: usize, saved: &mut SavedPla
     if b == 0 || !speech_api_verified() || !is_ped_live(player_ped) {
         return;
     }
-    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else { return };
+    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else {
+        return;
+    };
     unsafe {
         let set_flag: unsafe extern "win64" fn(usize, u32, u8) =
             std::mem::transmute(b + RVA_SET_PED_CONFIG_FLAG);
@@ -5923,8 +7125,10 @@ pub fn disable_player_shift_authorization(player_ped: usize, saved: &mut SavedPl
         if saved.active && is_valid_ptr(saved.law_cfg) {
             let cur18 = rd::<u32>(saved.law_cfg + 0x18).unwrap_or(0);
             let cur1c = rd::<u32>(saved.law_cfg + 0x1C).unwrap_or(0);
-            let rest18 = (cur18 & !CRIME_SUPPRESS_MASK_18) | (saved.orig_mask_18 & CRIME_SUPPRESS_MASK_18);
-            let rest1c = (cur1c & !CRIME_SUPPRESS_MASK_1C) | (saved.orig_mask_1c & CRIME_SUPPRESS_MASK_1C);
+            let rest18 =
+                (cur18 & !CRIME_SUPPRESS_MASK_18) | (saved.orig_mask_18 & CRIME_SUPPRESS_MASK_18);
+            let rest1c =
+                (cur1c & !CRIME_SUPPRESS_MASK_1C) | (saved.orig_mask_1c & CRIME_SUPPRESS_MASK_1C);
             wr::<u32>(saved.law_cfg + 0x18, rest18);
             wr::<u32>(saved.law_cfg + 0x1C, rest1c);
             tracing::info!(
@@ -5952,7 +7156,9 @@ pub fn clear_player_jump_climb_ped_flags(player_ped: usize) {
     if b == 0 || !speech_api_verified() || !is_ped_live(player_ped) {
         return;
     }
-    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else { return };
+    let Some(eid) = (unsafe { rd::<u32>(player_ped + 0x9C) }) else {
+        return;
+    };
     unsafe {
         let get_flags: unsafe extern "win64" fn(u32) -> usize =
             std::mem::transmute(b + RVA_GET_PED_FLAGS);
@@ -6179,13 +7385,19 @@ pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc, VirtualProtect,
+        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc,
+        VirtualProtect,
     };
 
     #[test]
     fn detects_all_supported_external_detour_shapes_and_rejects_garbage() {
         let page = unsafe {
-            VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)
+            VirtualAlloc(
+                std::ptr::null(),
+                0x1000,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_EXECUTE_READWRITE,
+            )
         };
         assert!(!page.is_null());
         let base = page as usize;
@@ -6205,8 +7417,15 @@ mod tests {
             // 2) FF 25 00 00 00 00 <u64> at +0x200 -> +0x800.
             let t_ff25 = base + 0x200;
             std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_ff25 as *mut u8, 6);
-            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_ff25 + 6) as *mut u8, 8);
-            assert_eq!(detect_external_detour_kind(t_ff25), Some(("FF25 abs", dest)));
+            std::ptr::copy_nonoverlapping(
+                (dest as u64).to_le_bytes().as_ptr(),
+                (t_ff25 + 6) as *mut u8,
+                8,
+            );
+            assert_eq!(
+                detect_external_detour_kind(t_ff25),
+                Some(("FF25 abs", dest))
+            );
 
             // 3) FF 25 <rip32> at +0x300 reading pointer slot at +0x380 -> +0x800.
             let t_rip = base + 0x300;
@@ -6222,10 +7441,17 @@ mod tests {
             let t_mov = base + 0x400;
             *(t_mov as *mut u8) = 0x48;
             *((t_mov + 1) as *mut u8) = 0xB8;
-            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_mov + 2) as *mut u8, 8);
+            std::ptr::copy_nonoverlapping(
+                (dest as u64).to_le_bytes().as_ptr(),
+                (t_mov + 2) as *mut u8,
+                8,
+            );
             *((t_mov + 10) as *mut u8) = 0xFF;
             *((t_mov + 11) as *mut u8) = 0xE0;
-            assert_eq!(detect_external_detour_kind(t_mov), Some(("mov rax; jmp rax", dest)));
+            assert_eq!(
+                detect_external_detour_kind(t_mov),
+                Some(("mov rax; jmp rax", dest))
+            );
 
             // 5) EB F9 hotpatch at +0x505 -> E9 at +0x500 -> +0x800.
             let pre = base + 0x500;
@@ -6235,27 +7461,47 @@ mod tests {
             std::ptr::copy_nonoverlapping(hrel.to_le_bytes().as_ptr(), (pre + 1) as *mut u8, 4);
             *(t_hot as *mut u8) = 0xEB;
             *((t_hot + 1) as *mut u8) = 0xF9;
-            assert_eq!(detect_external_detour_kind(t_hot), Some(("EB F9 hotpatch", dest)));
+            assert_eq!(
+                detect_external_detour_kind(t_hot),
+                Some(("EB F9 hotpatch", dest))
+            );
 
             // 6) Normal non-detour prologue at +0x600 must NOT match.
             let t_norm = base + 0x600;
-            std::ptr::copy_nonoverlapping(ENTRY_REQ_APPLY.as_ptr(), t_norm as *mut u8, ENTRY_REQ_APPLY.len());
+            std::ptr::copy_nonoverlapping(
+                ENTRY_REQ_APPLY.as_ptr(),
+                t_norm as *mut u8,
+                ENTRY_REQ_APPLY.len(),
+            );
             assert_eq!(detect_external_detour_kind(t_norm), None);
 
             // 7) E9 jumping to unmapped/invalid target must NOT match.
             let t_bad_e9 = base + 0x700;
             *(t_bad_e9 as *mut u8) = 0xE9;
-            std::ptr::copy_nonoverlapping(0x7000_0000i32.to_le_bytes().as_ptr(), (t_bad_e9 + 1) as *mut u8, 4);
+            std::ptr::copy_nonoverlapping(
+                0x7000_0000i32.to_le_bytes().as_ptr(),
+                (t_bad_e9 + 1) as *mut u8,
+                4,
+            );
             assert_eq!(detect_external_detour_kind(t_bad_e9), None);
 
             // 8) FF 25 pointing to NOACCESS page must NOT match.
-            let noacc = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            let noacc = VirtualAlloc(
+                std::ptr::null(),
+                0x1000,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_EXECUTE_READWRITE,
+            );
             assert!(!noacc.is_null());
             let mut old = 0u32;
             VirtualProtect(noacc, 0x1000, PAGE_NOACCESS, &mut old);
             let t_noacc = base + 0x740;
             std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_noacc as *mut u8, 6);
-            std::ptr::copy_nonoverlapping((noacc as u64).to_le_bytes().as_ptr(), (t_noacc + 6) as *mut u8, 8);
+            std::ptr::copy_nonoverlapping(
+                (noacc as u64).to_le_bytes().as_ptr(),
+                (t_noacc + 6) as *mut u8,
+                8,
+            );
             assert_eq!(detect_external_detour_kind(t_noacc), None);
         }
     }

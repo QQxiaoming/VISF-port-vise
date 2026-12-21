@@ -88,9 +88,9 @@ pub enum LuciaListingTier {
 impl LuciaListingTier {
     pub fn from_u8(v: u8) -> Self {
         match v {
+            0 => Self::Standard,
             1 => Self::VipHighRoller,
-            2 => Self::Paused,
-            _ => Self::Standard,
+            _ => Self::Paused,
         }
     }
 
@@ -680,9 +680,9 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
         pickup_pos: LUCIA_APARTMENT_POS,
         pickup_area_name: "your Crosstown Apartment",
         nude_profile: FemaleNudeProfile::lucia_default(),
-        headline_cstr: c"YOUR AD IS LIVE — LUCIA'S INCALL LISTING (STANDARD $250-$450)",
-        subtitle_cstr: c"ONLINE  |  Apartment Pole, Lap Dance & VIP  |  Press A to Manage",
-        body_cstr: c"~g~[MANAGE LISTING] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Change Rates or Pause Ad!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> INCALL~s~~n~~n~Your private incall ad is currently ~g~ONLINE~s~. Scroll down to view 9 verified male clients requesting private apartment pole shows (with live 3D cash tips!), private couch lap dances, and full VIP sessions.~n~~n~~y~HOW IT WORKS:~s~ Open any client request below, accept him on WhatUp!, let him walk into your apartment, then hit your stripper pole, couch, or bed to earn real cash!",
+        headline_cstr: c"YOUR AD IS PAUSED — LUCIA'S INCALL LISTING (OFFLINE)",
+        subtitle_cstr: c"PAUSED  |  Incoming Alerts Off  |  Press A to Go Online",
+        body_cstr: c"~y~[GO ONLINE] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Put Your Ad Back Online!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> PAUSED~s~~n~~n~Your Fappages listing is currently ~r~PAUSED~s~ so you won't receive random incoming client pings. You can still browse & accept any client request below anytime, or press A to go back Online!",
         chat_opening_cstr: c"",
         chat_resp_cstr: c"",
         chat_reply_crib_cstr: c"",
@@ -922,7 +922,7 @@ static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
 /// `true` = Lucia takes paying incall clients on Fappages (earns real cash);
 /// `false` = legacy "Hire Male Escorts" mode (Lucia pays cash).
 static LUCIA_CLIENT_MODE: AtomicBool = AtomicBool::new(true);
-static LUCIA_LISTING_TIER: AtomicU8 = AtomicU8::new(LuciaListingTier::Standard as u8);
+static LUCIA_LISTING_TIER: AtomicU8 = AtomicU8::new(LuciaListingTier::Paused as u8);
 static LAST_CLIENT_PING_MS: AtomicU64 = AtomicU64::new(0);
 static NEXT_CLIENT_PING_IDX: AtomicU32 = AtomicU32::new(1);
 
@@ -1913,7 +1913,7 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
                 LuciaListingTier::Standard => (
                     c"YOUR AD IS LIVE — LUCIA'S INCALL LISTING (STANDARD $250-$450)",
                     c"ONLINE  |  Apartment Pole, Lap Dance & VIP  |  Press A to Manage",
-                    ad.body_cstr,
+                    c"~g~[MANAGE LISTING] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Change Rates or Pause Ad!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> INCALL~s~~n~~n~Your private incall ad is currently ~g~ONLINE~s~. Scroll down to view 9 verified male clients requesting private apartment pole shows (with live 3D cash tips!), private couch lap dances, and full VIP sessions.~n~~n~~y~HOW IT WORKS:~s~ Open any client request below, accept him on WhatUp!, let him walk into your apartment, then hit your stripper pole, couch, or bed to earn real cash!",
                 ),
                 LuciaListingTier::VipHighRoller => (
                     c"YOUR AD IS LIVE — LUCIA'S VIP INCALL LISTING ($400-$750)",
@@ -2638,6 +2638,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 TILE_FOCUSED.store(false, Ordering::Release);
                 set_custom_home_banner(None);
                 FOCUSED_AD_IDX.store(0, Ordering::Release);
+                sync_roster_for_protagonist(is_lucia_mode());
                 load_ad_into_details(0);
                 apply_stock_news_overrides(true);
                 VIEW_STATE.store(FappagesView::Feed as u8, Ordering::Release);
@@ -2834,6 +2835,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lucia_listing_defaults_offline() {
+        assert_eq!(LUCIA_LISTING_TIER.load(Ordering::Acquire), LuciaListingTier::Paused as u8);
+        assert_eq!(LuciaListingTier::from_u8(255), LuciaListingTier::Paused);
+        assert_eq!(
+            FAPPAGES_LUCIA_CLIENT_ADS[0].headline_cstr,
+            c"YOUR AD IS PAUSED — LUCIA'S INCALL LISTING (OFFLINE)"
+        );
+    }
+
+    #[test]
     fn chinese_ads_and_messages_are_translated() {
         assert_eq!(
             bbc_mods::i18n::translate_for("zh-CN", "Fappages"),
@@ -2883,6 +2894,17 @@ mod tests {
         assert_eq!(
             bbc_mods::i18n::translate_for("zh-CN", "Fappages > My Listing > Clients"),
             "约啪 > 我的刊登 > 客户"
+        );
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", "FAPPAGES CLIENT REQUEST"),
+            "约啪客户请求"
+        );
+        assert_eq!(
+            bbc_mods::i18n::translate_owned_for(
+                "zh-CN",
+                "Mateo wants a Private Pole Show at your apartment (+$400). Open Fappages on your phone to accept!"
+            ),
+            "马特奥想在你的公寓预约私人钢管舞表演（+$400）。打开手机上的约啪即可接受！"
         );
         assert_ne!(
             bbc_mods::i18n::translate_owned_for("zh-CN", "Manage My Escort Listing"),

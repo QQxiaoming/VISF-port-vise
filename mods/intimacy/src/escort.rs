@@ -44,18 +44,17 @@ use crate::rva::{
     ANIM_FLAG_EXTRACT_INITIAL_OFFSET, ANIM_FLAG_LOOPING, ANIM_FLAG_NOT_INTERRUPTABLE,
     ANIM_FLAG_OVERRIDE_PHYSICS, ANIM_FLAG_USE_KINEMATIC_PHYSICS, DEFAULT_NAVMESH_FINAL_HEADING,
     DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT,
-    TASK_ID_ENTER_VEHICLE, TASK_ID_LEAVE_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
-    TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
-    add_native_blip_modifier_locked, add_player_cash_locked, clear_native_blip_route_locked,
-    clear_native_objective_text, clear_ped_tasks_immediately_real_locked,
-    clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked, clip_initial_mover_pos_locked,
-    configure_escort_client_ped_locked,
+    TASK_ID_ENTER_VEHICLE, TASK_ID_LEAVE_VEHICLE, TASK_ID_SCRIPTED_ANIM,
+    TASK_ID_TURN_TO_FACE_ENTITY, TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP,
+    WORLD_PROBE_FLAGS_MAP_AND_PROPS, add_native_blip_modifier_locked, add_player_cash_locked,
+    clear_native_blip_route_locked, clear_native_objective_text,
+    clear_ped_tasks_immediately_real_locked, clear_ped_tasks_primary_locked,
+    clear_ped_tasks_real_locked, clip_initial_mover_pos_locked, configure_escort_client_ped_locked,
     create_native_blip_at_coords_locked, default_model_look, does_anim_dict_exist_locked,
     entity_basis_and_pos, entity_bone_world_pos, entity_handle, entity_is_visible,
     entity_model_key64_and_aabb, entity_world_pos, entity_yaw, find_model_look_by_outfit,
-    find_vehicle_front_occupants,
-    for_each_live_building, for_each_live_object, for_each_live_ped, for_each_live_vehicle,
-    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
+    find_vehicle_front_occupants, for_each_live_building, for_each_live_object, for_each_live_ped,
+    for_each_live_vehicle, gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
     get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
     has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
     is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
@@ -64,15 +63,16 @@ use crate::rva::{
     remove_native_blip_locked, remove_ped_from_group_locked, request_anim_dict_locked,
     script_cam_configure_locked, script_cam_create_locked, script_cam_destroy_locked,
     script_cam_exists_locked, script_cam_render_locked, script_cam_set_active_locked,
-    set_entity_coords_locked,
-    set_group_formation_locked, set_group_separation_range_locked, set_native_blip_coords_locked,
-    set_native_blip_route_locked, set_native_gps_blip_locked, set_native_objective_text,
-    set_ped_as_group_member_locked, set_ped_blocking_non_temp_events_locked, set_ped_config_flag_locked,
+    set_entity_coords_locked, set_group_formation_locked, set_group_separation_range_locked,
+    set_native_blip_coords_locked, set_native_blip_route_locked, set_native_gps_blip_locked,
+    set_native_objective_text, set_ped_as_group_member_locked,
+    set_ped_blocking_non_temp_events_locked, set_ped_config_flag_locked,
     set_ped_into_vehicle_locked, set_ped_never_leaves_group_locked, set_ped_passenger_opt_locked,
     set_vehicle_exclusive_driver_locked, set_vehicle_individual_door_lock_locked,
     set_vehicle_lock_flag_locked, snapshot_player_cash_locked, spawn_world_ped_stock_locked,
-    stop_anim_task_locked, task_combat_ped_locked, task_enter_vehicle_locked, task_follow_nav_mesh_to_coord_locked,
-    task_leave_vehicle_locked, task_scripted_anim_at_origin_locked, task_scripted_anim_locked,
+    stop_anim_task_locked, task_combat_ped_locked, task_enter_vehicle_locked,
+    task_follow_nav_mesh_to_coord_locked, task_leave_vehicle_locked,
+    task_scripted_anim_at_origin_locked, task_scripted_anim_locked,
     task_turn_ped_to_face_entity_locked, task_vehicle_drive_to_coord_taxi_locked,
     task_vehicle_drive_wander_locked, task_vehicle_park_locked, task_wander_standard_locked,
     unlock_vehicle_doors_locked, vehicle_door_lock_state, vehicle_num_seats,
@@ -108,8 +108,10 @@ fn client_dismiss_needs_combat_cleanup(phase: SolicitPhase) -> bool {
 }
 
 fn client_must_stay_on_foot(phase: SolicitPhase, now_ms: u64, hold_until_ms: u64) -> bool {
-    matches!(phase, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
-        && now_ms < hold_until_ms
+    matches!(
+        phase,
+        SolicitPhase::ClientWaiting | SolicitPhase::Negotiating
+    ) && now_ms < hold_until_ms
 }
 
 const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
@@ -913,10 +915,7 @@ fn compute_pole_script_cam_pose(
     let raw_z = focus.z + pitch.sin() * dist;
     let cam_z = raw_z.clamp(min_z, max_z);
     let dz = cam_z - focus.z;
-    let horiz_dist = (dist * dist - dz * dz)
-        .max(1.05 * 1.05)
-        .sqrt()
-        .min(dist);
+    let horiz_dist = (dist * dist - dz * dz).max(1.05 * 1.05).sqrt().min(dist);
     Vec3::new(
         focus.x + yaw.sin() * horiz_dist,
         focus.y + yaw.cos() * horiz_dist,
@@ -1042,10 +1041,13 @@ fn normalize_yaw_rad(mut yaw: f32) -> f32 {
 /// Picks the closest yaw to `preferred_yaw` for which `is_open(yaw)` holds, sweeping symmetrically
 /// in increasing angular steps so a player approaching from a stage lip or wall smoothly rotates
 /// onto the nearest open solid stage deck facing the pole.
-pub(crate) fn select_open_pole_yaw(preferred_yaw: f32, mut is_open: impl FnMut(f32) -> bool) -> f32 {
+pub(crate) fn select_open_pole_yaw(
+    preferred_yaw: f32,
+    mut is_open: impl FnMut(f32) -> bool,
+) -> f32 {
     const OFFSETS_DEG: &[f32] = &[
-        0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0,
-        150.0, -150.0, 180.0,
+        0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0,
+        -150.0, 180.0,
     ];
     for &deg in OFFSETS_DEG {
         let cand = normalize_yaw_rad(preferred_yaw + deg.to_radians());
@@ -1208,7 +1210,11 @@ fn compute_pole_transforms(
     player_pos: Vec3,
     mv: NativeDanceMove,
 ) -> (Vec3, f32, Vec3, f32) {
-    let mut away = Vec3::new(player_pos.x - pole_center.x, player_pos.y - pole_center.y, 0.0);
+    let mut away = Vec3::new(
+        player_pos.x - pole_center.x,
+        player_pos.y - pole_center.y,
+        0.0,
+    );
     let len = (away.x * away.x + away.y * away.y).sqrt();
     if len < 0.05 {
         away = Vec3::new(0.0, -1.0, 0.0);
@@ -1257,7 +1263,12 @@ pub(crate) fn select_flat_pole_floor_z(player_floor_z: f32, candidate_hits: &[f3
 /// Checks via live `WorldProbe` whether standing at `yaw` facing `pole_center` keeps Lucia squarely
 /// on solid same-level floor/stage deck (`|deck_z - floor_z| <= 0.14m`) with horizontal clearance
 /// behind her at chest height (`+1.05m`) and optionally knee/coffee-table height (`+0.42m`).
-fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32, check_low_furniture: bool) -> bool {
+fn is_pole_yaw_open_on_deck(
+    pole_center: Vec3,
+    floor_z: f32,
+    yaw: f32,
+    check_low_furniture: bool,
+) -> bool {
     let (sy, cy) = yaw.sin_cos();
     let back_x = sy;
     let back_y = -cy;
@@ -1275,15 +1286,31 @@ fn is_pole_yaw_open_on_deck(pole_center: Vec3, floor_z: f32, yaw: f32, check_low
         return false;
     }
     // 2) Horizontal clearance behind Lucia at chest height (skip the pole's own 0.10m core)
-    let clear_start = Vec3::new(pole_center.x + back_x * 0.12, pole_center.y + back_y * 0.12, floor_z + 1.05);
-    let clear_end = Vec3::new(pole_center.x + back_x * 0.65, pole_center.y + back_y * 0.65, floor_z + 1.05);
+    let clear_start = Vec3::new(
+        pole_center.x + back_x * 0.12,
+        pole_center.y + back_y * 0.12,
+        floor_z + 1.05,
+    );
+    let clear_end = Vec3::new(
+        pole_center.x + back_x * 0.65,
+        pole_center.y + back_y * 0.65,
+        floor_z + 1.05,
+    );
     if probe_world_ray(clear_start, clear_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some() {
         return false;
     }
     // 3) Low furniture clearance (coffee table / couch / ottoman at +0.42m above floor)
     if check_low_furniture {
-        let low_start = Vec3::new(pole_center.x + back_x * 0.14, pole_center.y + back_y * 0.14, floor_z + 0.42);
-        let low_end = Vec3::new(pole_center.x + back_x * 0.68, pole_center.y + back_y * 0.68, floor_z + 0.42);
+        let low_start = Vec3::new(
+            pole_center.x + back_x * 0.14,
+            pole_center.y + back_y * 0.14,
+            floor_z + 0.42,
+        );
+        let low_end = Vec3::new(
+            pole_center.x + back_x * 0.68,
+            pole_center.y + back_y * 0.68,
+            floor_z + 0.42,
+        );
         if probe_world_ray(low_start, low_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some() {
             return false;
         }
@@ -1301,7 +1328,11 @@ fn compute_pole_transforms_live(
     player_pos: Vec3,
     mv: NativeDanceMove,
 ) -> (Vec3, f32, Vec3, f32) {
-    let mut away = Vec3::new(player_pos.x - pole_center.x, player_pos.y - pole_center.y, 0.0);
+    let mut away = Vec3::new(
+        player_pos.x - pole_center.x,
+        player_pos.y - pole_center.y,
+        0.0,
+    );
     let len = (away.x * away.x + away.y * away.y).sqrt();
     if len < 0.05 {
         away = Vec3::new(0.0, -1.0, 0.0);
@@ -1335,7 +1366,11 @@ fn compute_pole_transforms_live(
         WORLD_PROBE_FLAGS_MAP,
     )
     .is_some_and(|h| (h.z - floor_z).abs() <= 0.18);
-    let exit_standoff = if full_exit_ok { POLE_EXIT_STANDOFF_M } else { 0.50 };
+    let exit_standoff = if full_exit_ok {
+        POLE_EXIT_STANDOFF_M
+    } else {
+        0.50
+    };
     compute_pole_transforms_with_yaw(pole_center, floor_z, stand_yaw, mv, exit_standoff)
 }
 
@@ -1453,7 +1488,10 @@ fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Option<f32> {
     }
     // Highest valid deck hits correspond to the raised stage deck (ignoring any single ray that
     // stepped off the stage lip onto the lower floor); average hits within 0.10m of the max.
-    let max_z = hits[..count].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let max_z = hits[..count]
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
     let mut sum = 0.0f32;
     let mut n = 0usize;
     for &z in &hits[..count] {
@@ -1469,7 +1507,10 @@ fn probe_stage_deck_floor_z(cx: f32, cy: f32, ref_ped_z: f32) -> Option<f32> {
 /// exact physical center `(x, y)` and stage-deck `floor_z` of a thin vertical floor-to-ceiling
 /// brass stripper pole baked into an interior stage mesh.
 /// Returns `(pole_center, pole_floor_z, measured_radius, dist_from_origin)`.
-fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(Vec3, f32, f32, f32)> {
+fn probe_physical_stage_brass_pole(
+    origin: Vec3,
+    scan_floor_z: f32,
+) -> Option<(Vec3, f32, f32, f32)> {
     const N_DIRS: usize = 36;
     const MAX_SCAN_M: f32 = 2.15;
     let z_low = scan_floor_z + 0.70;
@@ -1485,7 +1526,11 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
         let perp_y = dir_x;
 
         let s_mid = Vec3::new(origin.x, origin.y, z_mid);
-        let e_mid = Vec3::new(origin.x + dir_x * MAX_SCAN_M, origin.y + dir_y * MAX_SCAN_M, z_mid);
+        let e_mid = Vec3::new(
+            origin.x + dir_x * MAX_SCAN_M,
+            origin.y + dir_y * MAX_SCAN_M,
+            z_mid,
+        );
         let Some(hit_mid) = probe_world_ray(s_mid, e_mid, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
             continue;
         };
@@ -1500,7 +1545,11 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
         // 1) Vertical continuity check: a real floor-to-ceiling brass pole hits at the exact same
         // XY distance at waist (0.90m), chest (1.55m), and overhead (2.25m) heights.
         let s_lo = Vec3::new(origin.x, origin.y, z_low);
-        let e_lo = Vec3::new(origin.x + dir_x * (d_mid + 0.25), origin.y + dir_y * (d_mid + 0.25), z_low);
+        let e_lo = Vec3::new(
+            origin.x + dir_x * (d_mid + 0.25),
+            origin.y + dir_y * (d_mid + 0.25),
+            z_low,
+        );
         let Some(hit_lo) = probe_world_ray(s_lo, e_lo, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
             continue;
         };
@@ -1510,7 +1559,11 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
         }
 
         let s_hi = Vec3::new(origin.x, origin.y, z_high);
-        let e_hi = Vec3::new(origin.x + dir_x * (d_mid + 0.25), origin.y + dir_y * (d_mid + 0.25), z_high);
+        let e_hi = Vec3::new(
+            origin.x + dir_x * (d_mid + 0.25),
+            origin.y + dir_y * (d_mid + 0.25),
+            z_high,
+        );
         let Some(hit_hi) = probe_world_ray(s_hi, e_hi, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
             continue;
         };
@@ -1526,7 +1579,11 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
             let sx = origin.x + perp_x * side;
             let sy = origin.y + perp_y * side;
             let st = Vec3::new(sx, sy, z_mid);
-            let en = Vec3::new(sx + dir_x * (d_mid + 0.16), sy + dir_y * (d_mid + 0.16), z_mid);
+            let en = Vec3::new(
+                sx + dir_x * (d_mid + 0.16),
+                sy + dir_y * (d_mid + 0.16),
+                z_mid,
+            );
             if let Some(sh) = probe_world_ray(st, en, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
                 let sd = ((sh.x - sx).powi(2) + (sh.y - sy).powi(2)).sqrt();
                 if sd <= d_mid + 0.12 {
@@ -1550,7 +1607,11 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
             let sx = origin.x + perp_x * t;
             let sy = origin.y + perp_y * t;
             let st = Vec3::new(sx, sy, z_mid);
-            let en = Vec3::new(sx + dir_x * (d_mid + 0.22), sy + dir_y * (d_mid + 0.22), z_mid);
+            let en = Vec3::new(
+                sx + dir_x * (d_mid + 0.22),
+                sy + dir_y * (d_mid + 0.22),
+                z_mid,
+            );
             if let Some(sh) = probe_world_ray(st, en, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
                 let sd = ((sh.x - sx).powi(2) + (sh.y - sy).powi(2)).sqrt();
                 if (sd - d_mid).abs() <= 0.10 {
@@ -1588,7 +1649,12 @@ fn probe_physical_stage_brass_pole(origin: Vec3, scan_floor_z: f32) -> Option<(V
 }
 
 /// Upserts a live-probed physical stage brass cylinder into `cache` (merging within `0.60m` 2D).
-fn upsert_snapped_stage_pole(cache: &mut Vec<(Vec3, f32, f32)>, center: Vec3, floor_z: f32, radius: f32) {
+fn upsert_snapped_stage_pole(
+    cache: &mut Vec<(Vec3, f32, f32)>,
+    center: Vec3,
+    floor_z: f32,
+    radius: f32,
+) {
     for entry in cache.iter_mut() {
         if entry.0.dist_2d(center) <= 0.60 {
             entry.0 = center;
@@ -1660,15 +1726,18 @@ fn scan_nearby_stripper_pole(
         let floor_z = if is_apt_pole || !on_shift {
             let mut hits = [0.0f32; 5];
             let mut n = 0usize;
-            for &(ox, oy) in &[
-                (0.42f32, 0.0f32),
-                (-0.42, 0.0),
-                (0.0, 0.42),
-                (0.0, -0.42),
-            ] {
+            for &(ox, oy) in &[(0.42f32, 0.0f32), (-0.42, 0.0), (0.0, 0.42), (0.0, -0.42)] {
                 if let Some(h) = probe_world_ray(
-                    Vec3::new(pole_center.x + ox, pole_center.y + oy, player_floor_z + 0.50),
-                    Vec3::new(pole_center.x + ox, pole_center.y + oy, player_floor_z - 1.20),
+                    Vec3::new(
+                        pole_center.x + ox,
+                        pole_center.y + oy,
+                        player_floor_z + 0.50,
+                    ),
+                    Vec3::new(
+                        pole_center.x + ox,
+                        pole_center.y + oy,
+                        player_floor_z - 1.20,
+                    ),
                     WORLD_PROBE_FLAGS_MAP,
                 ) {
                     hits[n] = h.z;
@@ -1739,7 +1808,10 @@ fn scan_nearby_stripper_pole(
             {
                 continue;
             }
-            if snapped_cache.iter().any(|(c, _, _)| c.dist_2d(seed) <= 0.75) {
+            if snapped_cache
+                .iter()
+                .any(|(c, _, _)| c.dist_2d(seed) <= 0.75)
+            {
                 continue;
             }
             let deck_z = probe_stage_deck_floor_z(seed.x, seed.y, seed.z)
@@ -1834,7 +1906,10 @@ fn scan_passing_male_client(
     let mut best: Option<(usize, usize, Vec3, f32)> = None;
     for_each_live_vehicle(|veh, vpos| {
         stats.total += 1;
-        if declined.iter().any(|&(v, until)| v == veh && now_ms < until) {
+        if declined
+            .iter()
+            .any(|&(v, until)| v == veh && now_ms < until)
+        {
             return;
         }
         let d2 = player_pos.dist_2d(vpos);
@@ -1905,7 +1980,10 @@ fn scan_nearby_parked_client_car(
 ) -> Option<(usize, Vec3)> {
     let mut best: Option<(usize, Vec3, f32)> = None;
     for_each_live_vehicle(|veh, vpos| {
-        if declined.iter().any(|&(v, until)| v == veh && now_ms < until) {
+        if declined
+            .iter()
+            .any(|&(v, until)| v == veh && now_ms < until)
+        {
             return;
         }
         let d2 = player_pos.dist_2d(vpos);
@@ -1945,7 +2023,11 @@ fn scan_nearby_parked_client_car(
 /// Computes a safe face-to-face standing point `1.85m` from `player_pos` toward `client_pos`
 /// and the yaw facing squarely toward `player_pos`.
 fn compute_client_walk_approach(player_pos: Vec3, client_pos: Vec3) -> (Vec3, f32) {
-    let mut away = Vec3::new(client_pos.x - player_pos.x, client_pos.y - player_pos.y, 0.0);
+    let mut away = Vec3::new(
+        client_pos.x - player_pos.x,
+        client_pos.y - player_pos.y,
+        0.0,
+    );
     let len = (away.x * away.x + away.y * away.y).sqrt();
     if len < 0.05 {
         away = Vec3::new(0.0, 1.0, 0.0);
@@ -1953,7 +2035,11 @@ fn compute_client_walk_approach(player_pos: Vec3, client_pos: Vec3) -> (Vec3, f3
         away.x /= len;
         away.y /= len;
     }
-    let raw = Vec3::new(player_pos.x + away.x * 1.85, player_pos.y + away.y * 1.85, player_pos.z);
+    let raw = Vec3::new(
+        player_pos.x + away.x * 1.85,
+        player_pos.y + away.y * 1.85,
+        player_pos.z,
+    );
     let z = probe_world_ray(
         Vec3::new(raw.x, raw.y, raw.z + 2.5),
         Vec3::new(raw.x, raw.y, raw.z - 3.5),
@@ -1972,7 +2058,11 @@ fn compute_curb_pullup(player_pos: Vec3, car_pos: Vec3) -> Vec3 {
     let len = (dir.x * dir.x + dir.y * dir.y).sqrt().max(0.01);
     dir.x /= len;
     dir.y /= len;
-    let raw = Vec3::new(player_pos.x + dir.x * 3.8, player_pos.y + dir.y * 3.8, player_pos.z);
+    let raw = Vec3::new(
+        player_pos.x + dir.x * 3.8,
+        player_pos.y + dir.y * 3.8,
+        player_pos.z,
+    );
     let z = probe_world_ray(
         Vec3::new(raw.x, raw.y, raw.z + 3.0),
         Vec3::new(raw.x, raw.y, raw.z - 4.0),
@@ -1997,7 +2087,10 @@ fn set_desired_prompts(
     secondary: Option<&'static str>,
     cancel: Option<&'static str>,
 ) {
-    if st.prompt_primary != primary || st.prompt_secondary != secondary || st.prompt_cancel != cancel {
+    if st.prompt_primary != primary
+        || st.prompt_secondary != secondary
+        || st.prompt_cancel != cancel
+    {
         st.prompt_primary = primary;
         st.prompt_secondary = secondary;
         st.prompt_cancel = cancel;
@@ -2067,8 +2160,16 @@ fn probe_pole_cam_clearance(
         if t_start >= max_t - 0.10 {
             break;
         }
-        let s = Vec3::new(focus.x + back_xy.x * t_start, focus.y + back_xy.y * t_start, probe_z);
-        let e = Vec3::new(focus.x + back_xy.x * max_t, focus.y + back_xy.y * max_t, probe_z);
+        let s = Vec3::new(
+            focus.x + back_xy.x * t_start,
+            focus.y + back_xy.y * t_start,
+            probe_z,
+        );
+        let e = Vec3::new(
+            focus.x + back_xy.x * max_t,
+            focus.y + back_xy.y * max_t,
+            probe_z,
+        );
         let Some(hit) = probe_world_ray(s, e, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
             break;
         };
@@ -2088,6 +2189,29 @@ fn probe_pole_cam_clearance(
     }
 
     (ceiling_z, wall_dist)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DanceOutfitRecovery {
+    None,
+    Original,
+    Shift,
+}
+
+fn dance_outfit_recovery(
+    restore_outfit: bool,
+    on_shift: bool,
+    was_stripped: bool,
+) -> DanceOutfitRecovery {
+    if !was_stripped {
+        DanceOutfitRecovery::None
+    } else if restore_outfit {
+        DanceOutfitRecovery::Original
+    } else if on_shift {
+        DanceOutfitRecovery::Shift
+    } else {
+        DanceOutfitRecovery::None
+    }
 }
 
 fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
@@ -2116,23 +2240,41 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
         // interruptable looping clip so `STOP_ANIM_TASK` + real `TASK::CLEAR_PED_TASKS` (`0x044F_74C0`)
         // blends back to idle cleanly without calling `aiTaskTree::DeleteTask`.
         st.pending_clear_force_idle = matches!(prev_mode, DanceMode::Pole { .. });
-        if let DanceMode::Pole { pole_pos, exit_pos, exit_yaw, .. } = prev_mode {
+        if let DanceMode::Pole {
+            pole_pos,
+            exit_pos,
+            exit_yaw,
+            ..
+        } = prev_mode
+        {
             st.pending_pole_exit = Some((pole_pos, exit_pos, exit_yaw));
         }
         HAS_TID0_WORK.store(true, Ordering::Release);
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
     sync_active_atomic(st);
-    if restore_outfit && st.solo_outfit != SoloOutfitStage::Clothed {
+    let on_shift = crate::strip_club::is_on_shift();
+    let was_stripped = st.solo_outfit != SoloOutfitStage::Clothed;
+    let recovery = dance_outfit_recovery(restore_outfit, on_shift, was_stripped);
+    match recovery {
+        DanceOutfitRecovery::None => {}
+        DanceOutfitRecovery::Original => {
+            undress::request_restore_all();
+        }
+        DanceOutfitRecovery::Shift => {
+            if let Some(player) = local_player_ped() {
+                crate::strip_club::reapply_shift_outfit(player);
+            }
+        }
+    }
+    if recovery != DanceOutfitRecovery::None {
         st.solo_outfit = SoloOutfitStage::Clothed;
-        undress::request_restore_all();
     }
 }
 
 fn cancel_reaction_attacks(now_ms: u64, client_handle: u32) -> bool {
-    let mut x = now_ms
-        ^ (client_handle as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ 0xD1B5_4A32_D192_ED03;
+    let mut x =
+        now_ms ^ (client_handle as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
     x ^= x >> 29;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 31;
@@ -2213,7 +2355,10 @@ fn should_end_cancelled_attack(
 /// `outfit_stage`: `0` = Clothed/Shift, `1` = TopOff, `2` = FullNude.
 pub fn is_pole_dancing() -> Option<(Vec3, f32, usize, u8)> {
     let st = STATE.lock().ok()?;
-    if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
+    if let DanceMode::Pole {
+        pole_pos, floor_z, ..
+    } = st.dance_mode
+    {
         let stage = match st.solo_outfit {
             SoloOutfitStage::Clothed => 0,
             SoloOutfitStage::TopOff => 1,
@@ -2361,9 +2506,7 @@ pub fn request_start_nine1nine_stage_twerk(player: usize) -> bool {
         "Dancing! [Y/E] Cycle 7 Styles (3 Original Stage Styles Included), [X/G] Strip, [B] Stop",
         3.0,
     );
-    tracing::info!(
-        "intimacy[dance]: started NINE1NINE stage twerk for ped={player:#x}"
-    );
+    tracing::info!("intimacy[dance]: started NINE1NINE stage twerk for ped={player:#x}");
     true
 }
 
@@ -2444,6 +2587,9 @@ pub fn request_abort(reason: &str) {
     let had_prompts =
         st.prompt_primary.is_some() || st.prompt_secondary.is_some() || st.prompt_cancel.is_some();
     if st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle {
+        if st.solo_outfit != SoloOutfitStage::Clothed {
+            stop_dance_inner(&mut st, true);
+        }
         if had_pole || had_prompts {
             set_desired_prompts(&mut st, None, None, None);
             crate::prompt::reset_escort_latches();
@@ -2513,7 +2659,9 @@ pub fn tick_frame(
         // Hide prompts while a VISF scene is playing or mod disabled.
         if let Ok(mut st) = STATE.lock() {
             if !ENABLED.load(Ordering::Relaxed)
-                && (st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle)
+                && (st.dance_mode != DanceMode::None
+                    || st.solicit != SolicitPhase::Idle
+                    || st.solo_outfit != SoloOutfitStage::Clothed)
             {
                 stop_dance_inner(&mut st, true);
                 release_client_inner(&mut st, false, now);
@@ -2547,7 +2695,11 @@ pub fn tick_frame(
                 match choice {
                     KitchenChoice::Bikini | KitchenChoice::Nude => {
                         let naked = choice == KitchenChoice::Nude;
-                        let rate = if naked { RATE_NAKED_USD } else { RATE_KEEP_OUTFIT_USD };
+                        let rate = if naked {
+                            RATE_NAKED_USD
+                        } else {
+                            RATE_KEEP_OUTFIT_USD
+                        };
                         st.agreed_naked = naked;
                         st.agreed_rate_usd = rate;
                         st.deal_cancelled = false;
@@ -2565,13 +2717,24 @@ pub fn tick_frame(
                         st.pending_player_board_car = false;
                         set_desired_objective(
                             &mut st,
-                            Some("Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press [Y/E] to get in."),
+                            Some(
+                                "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press [Y/E] to get in.",
+                            ),
                         );
                         undress::request_toast(
                             "STREET CLIENT",
-                            &bbc_mods::i18n::translate("Deal agreed (${rate}, {outfit}). Follow him back to his car!")
-                                .replace("{rate}", &rate.to_string())
-                                .replace("{outfit}", bbc_mods::i18n::translate(if naked { "Naked" } else { "Keep Outfit" })),
+                            &bbc_mods::i18n::translate(
+                                "Deal agreed (${rate}, {outfit}). Follow him back to his car!",
+                            )
+                            .replace("{rate}", &rate.to_string())
+                            .replace(
+                                "{outfit}",
+                                bbc_mods::i18n::translate(if naked {
+                                    "Naked"
+                                } else {
+                                    "Keep Outfit"
+                                }),
+                            ),
                             4.0,
                         );
                         tracing::info!(
@@ -2584,11 +2747,15 @@ pub fn tick_frame(
                     KitchenChoice::Decline => {
                         tracing::info!("intimacy[escort]: player waved off client in modal");
                         release_client_inner(&mut st, true, now);
-                        if st.dance_mode == DanceMode::StreetTwerk && SOLICIT_ENABLED.load(Ordering::Relaxed) {
+                        if st.dance_mode == DanceMode::StreetTwerk
+                            && SOLICIT_ENABLED.load(Ordering::Relaxed)
+                        {
                             st.solicit = SolicitPhase::Soliciting;
                             set_desired_objective(
                                 &mut st,
-                                Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
+                                Some(
+                                    "Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~.",
+                                ),
                             );
                         } else {
                             st.solicit = SolicitPhase::Idle;
@@ -2630,7 +2797,9 @@ pub fn tick_frame(
             }
             return;
         } else {
-            tracing::warn!("intimacy[escort]: start_escort_scene failed -> staying at secluded spot");
+            tracing::warn!(
+                "intimacy[escort]: start_escort_scene failed -> staying at secluded spot"
+            );
         }
     }
 
@@ -2650,7 +2819,11 @@ pub fn tick_frame(
     };
 
     // 1) Scan nearby stripper pole every 250ms when on foot & idle (no active companion / solicitation ride)
-    if in_veh.is_none() && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle && !companion_active {
+    if in_veh.is_none()
+        && st.dance_mode == DanceMode::None
+        && st.solicit == SolicitPhase::Idle
+        && !companion_active
+    {
         if now.saturating_sub(st.last_pole_scan_ms) >= 250 {
             st.last_pole_scan_ms = now;
             let pole = scan_nearby_stripper_pole(ppos, &mut st.snapped_stage_poles);
@@ -2682,14 +2855,20 @@ pub fn tick_frame(
             }
             st.nearby_pole = pole;
         }
-    } else if st.dance_mode != DanceMode::None || in_veh.is_some() || (companion_active && !paying_client_active) {
+    } else if st.dance_mode != DanceMode::None
+        || in_veh.is_some()
+        || (companion_active && !paying_client_active)
+    {
         st.nearby_pole = None;
     }
     NEAR_POLE_FAST.store(st.nearby_pole.is_some(), Ordering::Release);
 
     // 2) Start Street Twerk (`RMB + F` on KB or `LT + Y` on Controller)
     let mut just_started_twerk = false;
-    if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+    if twerk_toggle_pressed
+        && in_veh.is_none()
+        && !companion_active
+        && st.nearby_pole.is_none()
         && can_start_street_twerk(&st, indoors)
         && !club_owns_prompts
         && crate::prompt::street_twerk_entry_accepted()
@@ -2718,7 +2897,10 @@ pub fn tick_frame(
             "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
             st.solicit
         );
-    } else if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+    } else if twerk_toggle_pressed
+        && in_veh.is_none()
+        && !companion_active
+        && st.nearby_pole.is_none()
         && matches!(st.dance_mode, DanceMode::Pole { .. })
     {
         let was_soliciting = st.solicit == SolicitPhase::Soliciting;
@@ -2728,6 +2910,16 @@ pub fn tick_frame(
             set_desired_objective(&mut st, None);
         }
         tracing::info!("intimacy[dance]: stopped dancing via toggle");
+    }
+
+    if st.dance_mode == DanceMode::None
+        && can_start_street_twerk(&st, indoors)
+        && in_veh.is_none()
+        && twerk_aim_held
+        && p_cancel
+    {
+        cycle_solo_outfit(&mut st, player);
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
 
     // 3) Handle Starting Pole Dance (`[X / G] Dance on Pole` avoids apartment interaction conflicts).
@@ -2814,9 +3006,13 @@ pub fn tick_frame(
         {
             st.pole_ground_samples_left = 0;
             st.pole_ground_next_ms = 0;
-            if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
+            if let DanceMode::Pole {
+                pole_pos, floor_z, ..
+            } = st.dance_mode
+            {
                 let ent_d = ppos.sub(pole_pos);
-                let pelv = entity_bone_world_pos(player, joaat32("SKEL_Pelvis")).map(|v| v.sub(pole_pos));
+                let pelv =
+                    entity_bone_world_pos(player, joaat32("SKEL_Pelvis")).map(|v| v.sub(pole_pos));
                 let lhand_w = entity_bone_world_pos(player, joaat32("SKEL_L_Hand"));
                 let rhand_w = entity_bone_world_pos(player, joaat32("SKEL_R_Hand"));
                 let ltoe_w = entity_bone_world_pos(player, joaat32("SKEL_L_Toe0"));
@@ -2902,39 +3098,15 @@ pub fn tick_frame(
                     st.pole_ground_samples_left = 0;
                     queue_move_anim(&mut st, now);
                 } else if p_secondary {
-                    // Cycle Clothed -> TopOff -> FullNude -> Clothed using VISF's 42-slot undress!
-                    st.solo_outfit = match st.solo_outfit {
-                        SoloOutfitStage::Clothed => SoloOutfitStage::TopOff,
-                        SoloOutfitStage::TopOff => SoloOutfitStage::FullNude,
-                        SoloOutfitStage::FullNude => SoloOutfitStage::Clothed,
-                    };
-                    match st.solo_outfit {
-                        SoloOutfitStage::Clothed => {
-                            if crate::strip_club::is_on_shift() {
-                                crate::strip_club::reapply_shift_outfit(player);
-                                undress::request_toast("OUTFIT", "Stage outfit restored", 2.0);
-                            } else {
-                                undress::request_restore_all();
-                                undress::request_toast("OUTFIT", "Outfit restored", 2.0);
-                            }
-                        }
-                        SoloOutfitStage::TopOff => {
-                            undress::request_strip(player, StripLevel::Top, true);
-                            undress::request_toast("OUTFIT", "Top removed", 2.0);
-                        }
-                        SoloOutfitStage::FullNude => {
-                            undress::request_strip(player, StripLevel::Full, true);
-                            undress::request_toast("OUTFIT", "Full nude", 2.0);
-                        }
-                    }
+                    cycle_solo_outfit(&mut st, player);
                 } else if p_cancel {
                     // Stopping twerk cancels Soliciting only if no client has locked on yet; if a
                     // client is already pulling over or walking up, let Lucia stand normally to
                     // meet him! (Use `[X/G] Wave Client Off` to dismiss him.)
                     let was_scanning_only = st.solicit == SolicitPhase::Soliciting;
                     let was_nine1nine_stage = st.dance_mode == DanceMode::Nine1NineStage;
-                    let restore_outfit =
-                        (was_scanning_only || st.solicit == SolicitPhase::Idle) && !crate::strip_club::is_on_shift();
+                    let restore_outfit = (was_scanning_only || st.solicit == SolicitPhase::Idle)
+                        && !crate::strip_club::is_on_shift();
                     stop_dance_inner(&mut st, restore_outfit);
                     if was_scanning_only {
                         st.solicit = SolicitPhase::Idle;
@@ -2960,8 +3132,7 @@ pub fn tick_frame(
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
             } else if now.saturating_sub(st.last_traffic_scan_ms) >= 600 {
                 st.last_traffic_scan_ms = now;
-                let (found, stats) =
-                    scan_passing_male_client(player, ppos, &st.declined_vehs, now);
+                let (found, stats) = scan_passing_male_client(player, ppos, &st.declined_vehs, now);
                 if let Some((driver, veh, vpos)) = found {
                     let pullup = compute_curb_pullup(ppos, vpos);
                     st.client_ped = driver;
@@ -2985,7 +3156,9 @@ pub fn tick_frame(
                     st.desired_blip_pos = Some((vpos, "Client", false));
                     set_desired_objective(
                         &mut st,
-                        Some("A ~COLOR_MISSION_SIDE~client~s~ noticed you. Wait for him to pull over."),
+                        Some(
+                            "A ~COLOR_MISSION_SIDE~client~s~ noticed you. Wait for him to pull over.",
+                        ),
                     );
                     undress::request_toast(
                         "CLIENT APPROACHING",
@@ -3025,8 +3198,8 @@ pub fn tick_frame(
                         st.solicit = SolicitPhase::SpawningClient;
                         st.client_entered_phase_ms = now;
                         st.pullup_pos = compute_curb_pullup(ppos, vpos);
-                        let arch = STREET_CLIENT_ROSTER
-                            [st.spawn_roster_idx % STREET_CLIENT_ROSTER.len()];
+                        let arch =
+                            STREET_CLIENT_ROSTER[st.spawn_roster_idx % STREET_CLIENT_ROSTER.len()];
                         tracing::info!(
                             "intimacy[escort]: no live male driver within 45m -> spawning persistent companion '{}' into nearby car veh={veh:#x} dist={:.1}m",
                             arch.name,
@@ -3072,7 +3245,9 @@ pub fn tick_frame(
                 || !is_vehicle_live(st.spawn_target_veh)
                 || now.saturating_sub(st.client_entered_phase_ms) >= 12_000
             {
-                tracing::warn!("intimacy[escort]: SpawningClient target lost/timed out -> resuming Soliciting");
+                tracing::warn!(
+                    "intimacy[escort]: SpawningClient target lost/timed out -> resuming Soliciting"
+                );
                 st.spawn_target_veh = 0;
                 if st.spawn_model_req.is_some() {
                     st.pending_release_model_req = true;
@@ -3148,7 +3323,9 @@ pub fn tick_frame(
                     st.car_still_since_ms = 0;
                     set_desired_objective(
                         &mut st,
-                        Some("A ~COLOR_MISSION_SIDE~client~s~ pulled over and is walking over to you."),
+                        Some(
+                            "A ~COLOR_MISSION_SIDE~client~s~ pulled over and is walking over to you.",
+                        ),
                     );
                     undress::request_toast(
                         "CLIENT PULLED OVER",
@@ -3183,7 +3360,9 @@ pub fn tick_frame(
                 || is_ped_dead_or_dying(st.client_ped)
                 || !is_vehicle_live(st.client_veh)
             {
-                tracing::info!("intimacy[escort]: walking client lost -> resuming scan if still twerking");
+                tracing::info!(
+                    "intimacy[escort]: walking client lost -> resuming scan if still twerking"
+                );
                 release_client_inner(&mut st, false, now);
                 if st.dance_mode == DanceMode::StreetTwerk {
                     st.solicit = SolicitPhase::Soliciting;
@@ -3196,9 +3375,10 @@ pub fn tick_frame(
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
                 }
-            } else if let (Some(cpos), Some(vpos)) =
-                (entity_world_pos(st.client_ped), entity_world_pos(st.client_veh))
-            {
+            } else if let (Some(cpos), Some(vpos)) = (
+                entity_world_pos(st.client_ped),
+                entity_world_pos(st.client_veh),
+            ) {
                 let d_ped = ppos.dist_2d(cpos);
                 let d_veh = ppos.dist_2d(vpos);
                 let elapsed = now.saturating_sub(st.client_entered_phase_ms);
@@ -3207,7 +3387,8 @@ pub fn tick_frame(
                 // Track car deceleration so TASK_LEAVE_VEHICLE fires cleanly once stopped.
                 if ped_current_vehicle(st.client_ped) == Some(st.client_veh) {
                     if now.saturating_sub(st.last_car_check_ms) >= 250 {
-                        let dt = (now.saturating_sub(st.last_car_check_ms) as f32 / 1000.0).max(0.05);
+                        let dt =
+                            (now.saturating_sub(st.last_car_check_ms) as f32 / 1000.0).max(0.05);
                         let speed = vpos.dist(st.last_car_pos) / dt;
                         st.last_car_pos = vpos;
                         st.last_car_check_ms = now;
@@ -3277,7 +3458,9 @@ pub fn tick_frame(
                 let d_near = d_ped;
                 st.desired_blip_pos = Some((cpos, "Client", false));
                 if d_near > 18.0 || now.saturating_sub(st.client_entered_phase_ms) >= 300_000 {
-                    tracing::info!("intimacy[escort]: waiting client left/timed out (dist={d_near:.1}m)");
+                    tracing::info!(
+                        "intimacy[escort]: waiting client left/timed out (dist={d_near:.1}m)"
+                    );
                     release_client_inner(&mut st, false, now);
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
@@ -3291,7 +3474,9 @@ pub fn tick_frame(
                 } else if d_near <= 4.8 && p_secondary {
                     tracing::info!("intimacy[escort]: player waved off waiting client");
                     release_client_inner(&mut st, true, now);
-                    if st.dance_mode == DanceMode::StreetTwerk && SOLICIT_ENABLED.load(Ordering::Relaxed) {
+                    if st.dance_mode == DanceMode::StreetTwerk
+                        && SOLICIT_ENABLED.load(Ordering::Relaxed)
+                    {
                         st.solicit = SolicitPhase::Soliciting;
                         set_desired_objective(
                             &mut st,
@@ -3370,9 +3555,10 @@ pub fn tick_frame(
                 release_client_inner(&mut st, false, now);
                 st.solicit = SolicitPhase::Idle;
                 set_desired_objective(&mut st, None);
-            } else if let (Some(cpos), Some(vpos)) =
-                (entity_world_pos(st.client_ped), entity_world_pos(st.client_veh))
-            {
+            } else if let (Some(cpos), Some(vpos)) = (
+                entity_world_pos(st.client_ped),
+                entity_world_pos(st.client_veh),
+            ) {
                 let client_in_car = ped_current_vehicle(st.client_ped) == Some(st.client_veh);
                 let player_in_car = in_veh == Some(st.client_veh);
                 let blip_pt = if client_in_car { vpos } else { cpos };
@@ -3382,9 +3568,10 @@ pub fn tick_frame(
                     st.deal_cancelled,
                     client_in_car,
                     now.saturating_sub(st.client_entered_phase_ms),
-                )
-                {
-                    tracing::info!("intimacy[escort]: cancelled-deal client returned to car -> dismissing");
+                ) {
+                    tracing::info!(
+                        "intimacy[escort]: cancelled-deal client returned to car -> dismissing"
+                    );
                     release_client_inner(&mut st, true, now);
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
@@ -3395,11 +3582,7 @@ pub fn tick_frame(
                 // flags (`veh lock flag 44` + `SET_VEHICLE_EXCLUSIVE_DRIVER` + driver door locked once
                 // seated + player config flag `539`), `[Y / E]` boards the front passenger seat via
                 // real `TASK_ENTER_VEHICLE` (`0x0580_3700`, `seat = 0`, `flags = 0x41`) with zero carjacking.
-                if !st.deal_cancelled
-                    && !player_in_car
-                    && ppos.dist_2d(vpos) <= 5.5
-                    && p_primary
-                {
+                if !st.deal_cancelled && !player_in_car && ppos.dist_2d(vpos) <= 5.5 && p_primary {
                     st.pending_player_board_car = true;
                     HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 } else if !player_in_car && p_secondary {
@@ -3421,7 +3604,9 @@ pub fn tick_frame(
                     crate::audio::request_ambient_speech(st.client_ped, speech);
                     set_desired_objective(
                         &mut st,
-                        Some("You cancelled the deal. The ~COLOR_MISSION_SIDE~client~s~ is reacting."),
+                        Some(
+                            "You cancelled the deal. The ~COLOR_MISSION_SIDE~client~s~ is reacting.",
+                        ),
                     );
                     if st.cancel_attacks {
                         undress::request_toast(
@@ -3620,8 +3805,8 @@ pub fn tick_frame(
                         st.car_still_since_ms = 0;
                     }
                 }
-                let settled = st.car_still_since_ms != 0
-                    && now.saturating_sub(st.car_still_since_ms) >= 600;
+                let settled =
+                    st.car_still_since_ms != 0 && now.saturating_sub(st.car_still_since_ms) >= 600;
                 let force_settle = now.saturating_sub(st.client_entered_phase_ms) >= 5_000;
                 if settled || force_settle {
                     st.solicit = SolicitPhase::AtSecludedSpot;
@@ -3648,7 +3833,9 @@ pub fn tick_frame(
                     }
                     set_desired_objective(
                         &mut st,
-                        Some("Start inside the car, or step out and lead the ~COLOR_MISSION_SIDE~client~s~ to a spot (hood, wall, or street)."),
+                        Some(
+                            "Start inside the car, or step out and lead the ~COLOR_MISSION_SIDE~client~s~ to a spot (hood, wall, or street).",
+                        ),
                     );
                     undress::request_toast(
                         "SECLUDED SPOT",
@@ -3673,7 +3860,9 @@ pub fn tick_frame(
                 let client_veh_now = ped_current_vehicle(st.client_ped);
 
                 if d_client > 65.0 {
-                    tracing::info!("intimacy[escort]: Lucia walked >65m away at secluded spot -> releasing client");
+                    tracing::info!(
+                        "intimacy[escort]: Lucia walked >65m away at secluded spot -> releasing client"
+                    );
                     release_client_inner(&mut st, true, now);
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
@@ -3721,7 +3910,9 @@ pub fn tick_frame(
                         st.last_spot_group_check_ms = 0;
                         set_desired_objective(
                             &mut st,
-                            Some("Lead the ~COLOR_MISSION_SIDE~client~s~ to the car hood, a wall, or any street spot and press [Y/E]."),
+                            Some(
+                                "Lead the ~COLOR_MISSION_SIDE~client~s~ to the car hood, a wall, or any street spot and press [Y/E].",
+                            ),
                         );
                         tracing::info!(
                             "intimacy[escort]: Lucia stepped out at secluded spot -> client exiting & following on foot"
@@ -3752,7 +3943,9 @@ pub fn tick_frame(
                             // Launch matched Hood/Trunk/TruckBed/Side/Wall/Furniture target, or open public street scene (`None`).
                             st.pending_launch_scene = Some(st.spot_primary_target);
                         } else if p_cancel {
-                            tracing::info!("intimacy[escort]: Lucia cancelled at secluded spot -> dismissing client without payout");
+                            tracing::info!(
+                                "intimacy[escort]: Lucia cancelled at secluded spot -> dismissing client without payout"
+                            );
                             release_client_inner(&mut st, true, now);
                             st.solicit = SolicitPhase::Idle;
                             set_desired_objective(&mut st, None);
@@ -3772,7 +3965,8 @@ pub fn tick_frame(
         SolicitPhase::InScene => {}
         SolicitPhase::PayoutAndDismiss => {
             // Wait ~1.8s after scene exit for outfit restoration to settle, then send client on his way.
-            if st.pending_payout_usd == 0 && now.saturating_sub(st.client_entered_phase_ms) >= 1_800 {
+            if st.pending_payout_usd == 0 && now.saturating_sub(st.client_entered_phase_ms) >= 1_800
+            {
                 release_client_inner(&mut st, true, now);
                 st.solicit = SolicitPhase::Idle;
                 set_desired_objective(&mut st, None);
@@ -3831,9 +4025,43 @@ fn can_start_street_twerk(st: &EscortState, indoors: bool) -> bool {
     !indoors && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
 }
 
+fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
+    st.solo_outfit = match st.solo_outfit {
+        SoloOutfitStage::Clothed => SoloOutfitStage::TopOff,
+        SoloOutfitStage::TopOff => SoloOutfitStage::FullNude,
+        SoloOutfitStage::FullNude => SoloOutfitStage::Clothed,
+    };
+    match st.solo_outfit {
+        SoloOutfitStage::Clothed => {
+            if crate::strip_club::is_on_shift() {
+                crate::strip_club::reapply_shift_outfit(player);
+                undress::request_toast("OUTFIT", "Stage outfit restored", 2.0);
+            } else {
+                undress::request_restore_all();
+                undress::request_toast("OUTFIT", "Outfit restored", 2.0);
+            }
+        }
+        SoloOutfitStage::TopOff => {
+            undress::request_strip(player, StripLevel::Top, true);
+            undress::request_toast("OUTFIT", "Top removed", 2.0);
+        }
+        SoloOutfitStage::FullNude => {
+            undress::request_strip(player, StripLevel::Full, true);
+            undress::request_toast("OUTFIT", "Full nude", 2.0);
+        }
+    }
+}
+
+fn solo_outfit_action_label(stage: SoloOutfitStage) -> &'static str {
+    match stage {
+        SoloOutfitStage::Clothed => "Strip Top",
+        SoloOutfitStage::TopOff => "Strip Naked",
+        SoloOutfitStage::FullNude => "Put Outfit Back On",
+    }
+}
+
 fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
-    lock_blocked
-        && (st.dance_mode == DanceMode::StreetTwerk || st.solicit != SolicitPhase::Idle)
+    lock_blocked && (st.dance_mode == DanceMode::StreetTwerk || st.solicit != SolicitPhase::Idle)
 }
 
 fn compute_desired_prompts(
@@ -3965,27 +4193,23 @@ fn compute_desired_prompts(
     match st.dance_mode {
         DanceMode::Pole { .. } => (
             Some("Next Pole Move"),
-            Some(match st.solo_outfit {
-                SoloOutfitStage::Clothed => "Strip Top",
-                SoloOutfitStage::TopOff => "Strip Naked",
-                SoloOutfitStage::FullNude => "Put Outfit Back On",
-            }),
+            Some(solo_outfit_action_label(st.solo_outfit)),
             Some("Stop Dancing"),
         ),
         DanceMode::StreetTwerk | DanceMode::Nine1NineStage => (
             Some("Next Twerk Style"),
-            Some(match st.solo_outfit {
-                SoloOutfitStage::Clothed => "Strip Top",
-                SoloOutfitStage::TopOff => "Strip Naked",
-                SoloOutfitStage::FullNude => "Put Outfit Back On",
-            }),
+            Some(solo_outfit_action_label(st.solo_outfit)),
             Some("Stop Twerking"),
         ),
         DanceMode::None => {
             if in_veh.is_none() && st.nearby_pole.is_some() {
                 (None, Some("Dance on Pole"), None)
             } else if in_veh.is_none() && twerk_aim_held && !indoors {
-                (Some("Start Street Twerk"), None, None)
+                (
+                    Some("Start Street Twerk"),
+                    None,
+                    Some(solo_outfit_action_label(st.solo_outfit)),
+                )
             } else {
                 (None, None, None)
             }
@@ -4007,7 +4231,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 1) Sync native `CUiPrompt` slots [6..9] (only if `strip_club` does not currently own them)
     if st.prompts_dirty && !crate::strip_club::owns_escort_prompts() {
-        if crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel) {
+        if crate::prompt::set_escort_prompts(
+            st.prompt_primary,
+            st.prompt_secondary,
+            st.prompt_cancel,
+        ) {
             st.prompts_dirty = false;
         } else {
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -4130,7 +4358,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                 } else if let Some(l) = st.spawn_look12 {
                     if st.spawn_look_wait_ms == 0 {
-                        if let Some((resolved, loaded_now)) = undress::take_preloaded_look(model_idx) {
+                        if let Some((resolved, loaded_now)) =
+                            undress::take_preloaded_look(model_idx)
+                        {
                             st.spawn_look12 = Some(resolved);
                             if loaded_now {
                                 look_ready = true;
@@ -4155,8 +4385,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             spawn_world_ped_stock_locked(model_idx, spawn_pt, vyaw, st.spawn_look12)
                         } {
                             let unlocked = unsafe { unlock_vehicle_doors_locked(target_veh) };
-                            let seated = unsafe { set_ped_into_vehicle_locked(ped, target_veh, -1) };
-                            let (rb, ra, blk) = unsafe { configure_escort_client_ped_locked(ped, true) };
+                            let seated =
+                                unsafe { set_ped_into_vehicle_locked(ped, target_veh, -1) };
+                            let (rb, ra, blk) =
+                                unsafe { configure_escort_client_ped_locked(ped, true) };
                             unsafe {
                                 let _ = set_ped_config_flag_locked(ped, 180, false);
                             }
@@ -4185,11 +4417,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             st.desired_blip_pos = Some((vpos, "Client", false));
                             set_desired_objective(
                                 &mut st,
-                                Some("A ~COLOR_MISSION_SIDE~client~s~ noticed you. Wait for him to pull over."),
+                                Some(
+                                    "A ~COLOR_MISSION_SIDE~client~s~ noticed you. Wait for him to pull over.",
+                                ),
                             );
                             undress::request_toast(
                                 "CLIENT APPROACHING",
-                                &bbc_mods::i18n::translate_owned(&format!("{} spotted you and is pulling up!", arch.name)),
+                                &bbc_mods::i18n::translate_owned(&format!(
+                                    "{} spotted you and is pulling up!",
+                                    arch.name
+                                )),
                                 3.5,
                             );
                             tracing::info!(
@@ -4238,7 +4475,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 4c) Native `camScriptDirector` Third-Person Pole Orbit Camera (`DEFAULT_SCRIPTED_CAMERA`).
     // Runs natively on the script thread so `camFollowPedCamera` + `camCollision` never slam into
     // low nightclub stage canopies or brass poles AND never trigger near-camera ped alpha fade/flashing.
-    let want_pole_cam = if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
+    let want_pole_cam = if let DanceMode::Pole {
+        pole_pos, floor_z, ..
+    } = st.dance_mode
+    {
         if is_first_person_view_active() {
             None
         } else {
@@ -4333,7 +4573,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.pole_cam_ceiling_z = ceil_z;
             st.pole_cam_wall_dist = wall_d;
         }
-        let target_dist = st.pole_cam_wall_dist.min(st.pole_cam_dist).clamp(1.15, 2.35);
+        let target_dist = st
+            .pole_cam_wall_dist
+            .min(st.pole_cam_dist)
+            .clamp(1.15, 2.35);
         st.pole_cam_smooth_dist += (target_dist - st.pole_cam_smooth_dist) * 0.18;
 
         let cam_pos = compute_pole_script_cam_pose(
@@ -4452,7 +4695,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             dance_request_for_mode(st.dance_mode, st.move_idx, now_ms, Some(rem));
                     }
                 } else {
-                    tracing::warn!("intimacy[dance]: exhausted all clips in bank without a live match");
+                    tracing::warn!(
+                        "intimacy[dance]: exhausted all clips in bank without a live match"
+                    );
                     st.anim_req = None;
                 }
             } else {
@@ -4592,20 +4837,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             || now_ms.saturating_sub(last_enter_cmd_ms) >= 2_500)
                     {
                         last_enter_cmd_ms = now_ms;
-                        let ok = unsafe {
-                            task_enter_vehicle_locked(ped, veh, 20_000, -1, 1.0, 0x1000)
-                        };
+                        let ok =
+                            unsafe { task_enter_vehicle_locked(ped, veh, 20_000, -1, 1.0, 0x1000) };
                         tracing::info!(
                             "intimacy[escort]: retrying dismissed client vehicle entry ped={ped:#x} veh={veh:#x} ok={ok}"
                         );
                     }
                     if now_ms.saturating_sub(queued_ms) >= 20_000 {
                         unsafe {
-                            task_wander_standard_locked(
-                                ped,
-                                DEFAULT_NAVMESH_FINAL_HEADING,
-                                0,
-                            );
+                            task_wander_standard_locked(ped, DEFAULT_NAVMESH_FINAL_HEADING, 0);
                         }
                         complete = true;
                         tracing::warn!(
@@ -4639,10 +4879,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let leave_status =
                 unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) };
             let move_active = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
-            let cdist = entity_world_pos(c_ped)
-                .and_then(|cp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(cp)));
-            let vdist = entity_world_pos(c_veh)
-                .and_then(|vp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(vp)));
+            let cdist = entity_world_pos(c_ped).and_then(|cp| {
+                local_player_ped()
+                    .and_then(entity_world_pos)
+                    .map(|pp| pp.dist_2d(cp))
+            });
+            let vdist = entity_world_pos(c_veh).and_then(|vp| {
+                local_player_ped()
+                    .and_then(entity_world_pos)
+                    .map(|pp| pp.dist_2d(vp))
+            });
             tracing::info!(
                 "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
                 st.solicit,
@@ -4667,11 +4913,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 "intimacy[escort]: configured client ped={c_ped:#x} with Taxi neutral rel=0x{rb:08x}->0x{ra:08x} block_events={blk}"
             );
         }
-        let must_stay_on_foot = client_must_stay_on_foot(
-            st.solicit,
-            now_ms,
-            st.client_on_foot_hold_until_ms,
-        );
+        let must_stay_on_foot =
+            client_must_stay_on_foot(st.solicit, now_ms, st.client_on_foot_hold_until_ms);
         if must_stay_on_foot {
             let client_vehicle = ped_current_vehicle(c_ped);
             let entering_vehicle = matches!(
@@ -4717,9 +4960,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
         match st.solicit {
             SolicitPhase::ClientApproaching => {
-                let driving = unsafe {
-                    is_script_task_active_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD)
-                };
+                let driving =
+                    unsafe { is_script_task_active_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD) };
                 if st.last_drive_cmd_ms == 0
                     || (!driving && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 2_500)
                 {
@@ -4783,7 +5025,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 let _ = unlock_vehicle_doors_locked(c_veh);
                                 let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                                 let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
-                                let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
+                                let _ =
+                                    clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                                 task_leave_vehicle_locked(c_ped, c_veh, flags)
                             };
                             tracing::info!(
@@ -4796,10 +5039,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     // `hook_unlock` never spams `TASK_FOLLOW_NAV_MESH_TO_COORD` multiple times per frame!).
                     let since = now_ms.saturating_sub(st.last_drive_cmd_ms);
                     let moving = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
-                    if st.last_drive_cmd_ms == 0
-                        || (!moving && since >= 900)
-                        || since >= 2_500
-                    {
+                    if st.last_drive_cmd_ms == 0 || (!moving && since >= 900) || since >= 2_500 {
                         st.last_drive_cmd_ms = now_ms;
                         let ok = unsafe {
                             task_follow_nav_mesh_to_coord_locked(
@@ -4843,9 +5083,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     // Keep the client standing right in front of Lucia facing her via verified
                     // `TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, `tid = 0x05`) so the game's
                     // idle ambient AI never wanders him away while negotiating!
-                    let facing = unsafe {
-                        is_script_task_active_locked(c_ped, TASK_ID_TURN_TO_FACE_ENTITY)
-                    };
+                    let facing =
+                        unsafe { is_script_task_active_locked(c_ped, TASK_ID_TURN_TO_FACE_ENTITY) };
                     if st.last_drive_cmd_ms == 0
                         || (!facing && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 1_500)
                     {
@@ -4857,9 +5096,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                     clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                             }
                         }
-                        let ok = unsafe {
-                            task_turn_ped_to_face_entity_locked(c_ped, player, 300_000)
-                        };
+                        let ok =
+                            unsafe { task_turn_ped_to_face_entity_locked(c_ped, player, 300_000) };
                         if first_cmd {
                             tracing::info!(
                                 "intimacy[escort]: client standing & facing Lucia ped={c_ped:#x} ok={ok}"
@@ -4886,9 +5124,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             SolicitPhase::FollowToCar => {
                 // Poll real the Xbox title `GET_SCRIPT_TASK_STATUS(..., 0x30)` (`0x044F_5070`) for both peds.
-                let client_enter_st = unsafe {
-                    get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE)
-                };
+                let client_enter_st =
+                    unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) };
                 let client_entering = matches!(client_enter_st, 0 | 1);
                 st.client_enter_task_active = client_entering;
 
@@ -4911,7 +5148,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             };
                             if !facing {
                                 unsafe {
-                                    let _ = task_turn_ped_to_face_entity_locked(c_ped, player, 3_000);
+                                    let _ =
+                                        task_turn_ped_to_face_entity_locked(c_ped, player, 3_000);
                                 }
                             }
                         }
@@ -5034,7 +5272,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 unsafe {
                                     let _ = set_ped_config_flag_locked(player, 539, true);
                                     let _ = set_ped_passenger_opt_locked(player, 3, true, 1);
-                                    let _ = set_vehicle_exclusive_driver_locked(c_veh, Some(c_ped), 0);
+                                    let _ =
+                                        set_vehicle_exclusive_driver_locked(c_veh, Some(c_ped), 0);
                                 }
                             }
                             let ok = unsafe {
@@ -5053,9 +5292,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             SolicitPhase::DrivingToSpot => {
                 let (driver_opt, _) = find_vehicle_front_occupants(c_veh);
-                let drive_st = unsafe {
-                    get_script_task_status_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD)
-                };
+                let drive_st =
+                    unsafe { get_script_task_status_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD) };
                 let drive_active = matches!(drive_st, 0 | 1);
                 if driver_opt == Some(c_ped)
                     && (st.last_drive_cmd_ms == 0
@@ -5135,14 +5373,17 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         {
                             st.last_spot_group_check_ms = now_ms;
                             let in_grp = unsafe {
-                                if let Some(grp) = crate::bootycall::resolve_player_group_locked(player).0 {
+                                if let Some(grp) =
+                                    crate::bootycall::resolve_player_group_locked(player).0
+                                {
                                     if is_ped_in_group_of_locked(c_ped, &grp, false) {
                                         true
                                     } else {
                                         let _ = set_group_separation_range_locked(&grp, 40.0);
                                         let _ = set_group_formation_locked(&grp, 0);
                                         let _ = set_ped_as_group_member_locked(c_ped, &grp);
-                                        let _ = set_ped_never_leaves_group_locked(c_ped, &grp, true);
+                                        let _ =
+                                            set_ped_never_leaves_group_locked(c_ped, &grp, true);
                                         tracing::info!(
                                             "intimacy[escort]: AtSecludedSpot joined client={c_ped:#x} to Lucia CPedGroup (following on foot)"
                                         );
@@ -5443,6 +5684,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stopping_stripped_pole_dance_restores_the_expected_outfit() {
+        assert_eq!(
+            dance_outfit_recovery(false, false, true),
+            DanceOutfitRecovery::None
+        );
+        assert_eq!(
+            dance_outfit_recovery(false, true, true),
+            DanceOutfitRecovery::Shift
+        );
+        assert_eq!(
+            dance_outfit_recovery(true, true, true),
+            DanceOutfitRecovery::Original
+        );
+        assert_eq!(
+            dance_outfit_recovery(false, true, false),
+            DanceOutfitRecovery::None
+        );
+    }
+
+    #[test]
     fn bundled_dance_moves_have_chinese_labels() {
         for label in POLE_MOVES
             .iter()
@@ -5462,12 +5723,8 @@ mod tests {
             TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len()
         );
         for idx in 0..NINE1NINE_STAGE_MOVES.len() {
-            let request = dance_request_for_mode(
-                DanceMode::StreetTwerk,
-                TWERK_MOVES.len() + idx,
-                0,
-                None,
-            );
+            let request =
+                dance_request_for_mode(DanceMode::StreetTwerk, TWERK_MOVES.len() + idx, 0, None);
             assert_eq!(
                 request.map(|request| request.label),
                 Some(TWERK_MOVES[idx % TWERK_MOVES.len()].label)
@@ -5506,7 +5763,7 @@ mod tests {
         assert!(!can_start_street_twerk(&state, true));
         assert_eq!(
             compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
-            (Some("Start Street Twerk"), None, None)
+            (Some("Start Street Twerk"), None, Some("Strip Top"))
         );
         assert_eq!(
             compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, true),
@@ -5538,25 +5795,58 @@ mod tests {
     }
 
     #[test]
+    fn street_twerk_undress_prompt_tracks_all_three_states() {
+        let mut state = EscortState::new();
+        for (stage, label) in [
+            (SoloOutfitStage::Clothed, "Strip Top"),
+            (SoloOutfitStage::TopOff, "Strip Naked"),
+            (SoloOutfitStage::FullNude, "Put Outfit Back On"),
+        ] {
+            state.solo_outfit = stage;
+            assert_eq!(
+                compute_desired_prompts(&state, Vec3::ZERO, None, false, true, false, false,),
+                (Some("Start Street Twerk"), None, Some(label),)
+            );
+        }
+    }
+
+    #[test]
     fn cancelled_client_release_waits_only_for_vehicle_occupancy() {
-        assert!(!should_release_cancelled_client_back_in_car(true, false, 5_000));
-        assert!(!should_release_cancelled_client_back_in_car(true, true, 999));
-        assert!(should_release_cancelled_client_back_in_car(true, true, 1_000));
-        assert!(!should_release_cancelled_client_back_in_car(false, true, 5_000));
+        assert!(!should_release_cancelled_client_back_in_car(
+            true, false, 5_000
+        ));
+        assert!(!should_release_cancelled_client_back_in_car(
+            true, true, 999
+        ));
+        assert!(should_release_cancelled_client_back_in_car(
+            true, true, 1_000
+        ));
+        assert!(!should_release_cancelled_client_back_in_car(
+            false, true, 5_000
+        ));
     }
 
     #[test]
     fn cancelled_attack_ends_on_death_without_waiting_for_distance() {
         assert!(should_end_cancelled_attack(true, true, Some(1.0), 0));
         assert!(should_end_cancelled_attack(false, false, None, 0));
-        assert!(!should_end_cancelled_attack(true, false, Some(12.0), 30_000));
+        assert!(!should_end_cancelled_attack(
+            true,
+            false,
+            Some(12.0),
+            30_000
+        ));
         assert!(should_end_cancelled_attack(true, false, Some(12.0), 75_000));
     }
 
     #[test]
     fn attacking_client_dismissal_cancels_combat_task() {
-        assert!(client_dismiss_needs_combat_cleanup(SolicitPhase::ClientAttacking));
-        assert!(!client_dismiss_needs_combat_cleanup(SolicitPhase::FollowToCar));
+        assert!(client_dismiss_needs_combat_cleanup(
+            SolicitPhase::ClientAttacking
+        ));
+        assert!(!client_dismiss_needs_combat_cleanup(
+            SolicitPhase::FollowToCar
+        ));
         assert!(!client_dismiss_needs_combat_cleanup(SolicitPhase::Idle));
     }
 
@@ -5706,7 +5996,11 @@ mod tests {
             assert!(!mv.dict.contains("vip_pole_dancer@pose_x"));
             assert!(!mv.dict.contains("delights@single_pole_dancer"));
             assert!(!mv.clip.contains("e_low_base"));
-            assert_eq!(mv.base_z_offset, 0.0, "move={} must anchor at standing height", mv.label);
+            assert_eq!(
+                mv.base_z_offset, 0.0,
+                "move={} must anchor at standing height",
+                mv.label
+            );
         }
     }
 
@@ -5722,14 +6016,8 @@ mod tests {
         let m_pose_b = Vec3::new(0.1585, 0.3726, 0.8829);
         for deg in [-135.0f32, -45.0, 0.0, 60.0, 123.6, 180.0] {
             let eff_yaw = deg.to_radians();
-            let (orig, scene_yaw, extract) = compute_native_pole_origin(
-                pole,
-                floor_z,
-                eff_yaw,
-                nudge,
-                Some(m_pose_b),
-                mv,
-            );
+            let (orig, scene_yaw, extract) =
+                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_pose_b), mv);
             assert!(extract);
             assert!((orig.x - (pole.x + nudge.x)).abs() < 1e-4);
             assert!((orig.y - (pole.y + nudge.y)).abs() < 1e-4);
@@ -5740,8 +6028,16 @@ mod tests {
             let rlen = m_pose_b.x.hypot(m_pose_b.y);
             let (sy, cy) = eff_yaw.sin_cos();
             // Expected open-space `away = (+sin(eff_yaw), -cos(eff_yaw)) * rlen`
-            assert!((rx - sy * rlen).abs() < 1e-3, "deg={deg} rx={rx} exp={}", sy * rlen);
-            assert!((ry - (-cy * rlen)).abs() < 1e-3, "deg={deg} ry={ry} exp={}", -cy * rlen);
+            assert!(
+                (rx - sy * rlen).abs() < 1e-3,
+                "deg={deg} rx={rx} exp={}",
+                sy * rlen
+            );
+            assert!(
+                (ry - (-cy * rlen)).abs() < 1e-3,
+                "deg={deg} ry={ry} exp={}",
+                -cy * rlen
+            );
         }
 
         // Standing-origin authored clip (`|xy| > 0.02`, `m.z ~ 0.0`): anchors at `floor_z + 0.965` with extract=true
@@ -5781,7 +6077,8 @@ mod tests {
         );
         assert!(!extract_zero);
         assert!((yaw_zero - 0.75).abs() < 1e-4);
-        let expected_anchor = compute_pole_move_anchor(pole, floor_z, 0.75, mv.grip_right, mv.grip_fwd, 0.0);
+        let expected_anchor =
+            compute_pole_move_anchor(pole, floor_z, 0.75, mv.grip_right, mv.grip_fwd, 0.0);
         assert!((orig_zero.x - expected_anchor.x).abs() < 1e-4);
         assert!((orig_zero.y - expected_anchor.y).abs() < 1e-4);
 
@@ -5815,14 +6112,8 @@ mod tests {
         let rel_len = (m_lucia.x - p_local[0]).hypot(m_lucia.y - p_local[1]);
         for deg in [-135.0f32, -50.18, 0.0, 45.0, 132.9, 180.0] {
             let eff_yaw = deg.to_radians();
-            let (orig, scene_yaw, extract) = compute_native_pole_origin(
-                pole,
-                floor_z,
-                eff_yaw,
-                nudge,
-                Some(m_lucia),
-                *lucia_mv,
-            );
+            let (orig, scene_yaw, extract) =
+                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_lucia), *lucia_mv);
             assert!(extract);
             let (s, c) = scene_yaw.sin_cos();
             // 1) Authored pole `P_local` maps dead-center onto `pole + nudge` (at `floor_z + nudge.z`)!
@@ -5844,11 +6135,17 @@ mod tests {
     }
 
     #[test]
-    fn pole_ground_z_adjustment_snaps_floating_or_sunken_feet_without_breaking_floor_or_aerial_poses() {
+    fn pole_ground_z_adjustment_snaps_floating_or_sunken_feet_without_breaking_floor_or_aerial_poses()
+     {
         let floor_z = 2.86;
         // Standing flush on floor (toes ~0.04m above floor) -> no adjustment
         assert_eq!(
-            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.04), Some(floor_z + 0.11), Some(floor_z + 1.20)),
+            compute_pole_ground_z_adjustment(
+                floor_z,
+                Some(floor_z + 0.04),
+                Some(floor_z + 0.11),
+                Some(floor_z + 1.20)
+            ),
             0.0
         );
         // Floating 18cm above floor -> nudges down by -0.18m
@@ -5875,15 +6172,28 @@ mod tests {
             Some(floor_z + 0.50),
             Some(floor_z + 0.62),
         );
-        assert!((dz_delights - (-0.365)).abs() < 1e-3, "dz_delights={dz_delights}");
+        assert!(
+            (dz_delights - (-0.365)).abs() < 1e-3,
+            "dz_delights={dz_delights}"
+        );
         // Floor-hand pose (Pose A High: left hand resting at +0.05m above floor) -> no adjustment
         assert_eq!(
-            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.30), Some(floor_z + 0.35), Some(floor_z + 0.05)),
+            compute_pole_ground_z_adjustment(
+                floor_z,
+                Some(floor_z + 0.30),
+                Some(floor_z + 0.35),
+                Some(floor_z + 0.05)
+            ),
             0.0
         );
         // High aerial climb (>0.65m above floor) -> untouched
         assert_eq!(
-            compute_pole_ground_z_adjustment(floor_z, Some(floor_z + 0.85), Some(floor_z + 0.92), Some(floor_z + 1.70)),
+            compute_pole_ground_z_adjustment(
+                floor_z,
+                Some(floor_z + 0.85),
+                Some(floor_z + 0.92),
+                Some(floor_z + 1.70)
+            ),
             0.0
         );
     }
@@ -5895,7 +6205,10 @@ mod tests {
         assert!((kept - 0.5).abs() < 1e-4);
         // Blocked front-edge cone (-25..+25 deg around 0.0) rotates cleanly to nearest open angle (+30 deg)
         let rotated = select_open_pole_yaw(0.0, |y| y.abs() > 25.0f32.to_radians());
-        assert!((rotated - 30.0f32.to_radians()).abs() < 1e-3, "rotated={rotated}");
+        assert!(
+            (rotated - 30.0f32.to_radians()).abs() < 1e-3,
+            "rotated={rotated}"
+        );
     }
 
     #[test]
@@ -5913,19 +6226,31 @@ mod tests {
         // Apartment floor at 3.20m; glass coffee table top at +0.45m (3.65m), couch cushion at +0.48m
         let player_floor_z = 3.20;
         let z = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.68, 3.21, 3.19]);
-        assert!((z - 3.20).abs() < 1e-4, "must reject coffee table/couch and average true floor hits, got {z}");
+        assert!(
+            (z - 3.20).abs() < 1e-4,
+            "must reject coffee table/couch and average true floor hits, got {z}"
+        );
 
         // Even if ALL surrounding probes hit elevated furniture around the pole, fall back cleanly
         // to `player_floor_z` instead of floating Lucia 45cm in the air!
         let z_all_high = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.70, 3.55]);
-        assert!((z_all_high - player_floor_z).abs() < 1e-4, "all-high fallback got {z_all_high}");
+        assert!(
+            (z_all_high - player_floor_z).abs() < 1e-4,
+            "all-high fallback got {z_all_high}"
+        );
 
         // Drop-off/basement ray (< player_floor_z - 0.22m) is also rejected
         let z_drop = select_flat_pole_floor_z(player_floor_z, &[1.10, 3.205, 3.65]);
-        assert!((z_drop - 3.205).abs() < 1e-4, "drop-off hit should be rejected, got {z_drop}");
+        assert!(
+            (z_drop - 3.205).abs() < 1e-4,
+            "drop-off hit should be rejected, got {z_drop}"
+        );
 
         // Verify calibrated native grip on Pose C (Low)
-        let pose_c = POLE_MOVES.iter().find(|m| m.clip == "c_low_base_ped_00").unwrap();
+        let pose_c = POLE_MOVES
+            .iter()
+            .find(|m| m.clip == "c_low_base_ped_00")
+            .unwrap();
         assert!((pose_c.grip_right - 0.21).abs() < 1e-4);
         assert!((pose_c.grip_fwd - (-0.10)).abs() < 1e-4);
     }
@@ -5937,9 +6262,17 @@ mod tests {
         let focus = Vec3::new(-684.57, 1218.84, floor_z + 1.85); // Climbed high up pole (4.71m)
         let dist = 1.80;
         let pos = compute_pole_script_cam_pose(focus, floor_z, ceiling_z, 0.5, 0.45, dist);
-        assert!(pos.z <= ceiling_z - 0.299, "cam_z={} exceeded ceiling!", pos.z);
+        assert!(
+            pos.z <= ceiling_z - 0.299,
+            "cam_z={} exceeded ceiling!",
+            pos.z
+        );
         assert!(pos.z >= floor_z + 0.45);
-        assert!((pos.dist(focus) - dist).abs() < 0.05, "dist={}", pos.dist(focus));
+        assert!(
+            (pos.dist(focus) - dist).abs() < 0.05,
+            "dist={}",
+            pos.dist(focus)
+        );
         // Natural indoor framing stays within 1.15m..2.45m even if extreme dist is passed
         let far = compute_pole_script_cam_pose(focus, floor_z, floor_z + 4.80, 0.0, 0.05, 5.0);
         assert!(far.dist(focus) <= 2.46);

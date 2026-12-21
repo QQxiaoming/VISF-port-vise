@@ -27,8 +27,14 @@ pub struct Switch {
 /// C-ABI callback variant for external plugin DLLs (`mods/*.dll`).
 #[derive(Clone, Copy)]
 pub enum SwitchKind {
-    Rust { get: fn() -> bool, set: fn(bool) },
-    C { get: extern "C" fn() -> bool, set: extern "C" fn(bool) },
+    Rust {
+        get: fn() -> bool,
+        set: fn(bool),
+    },
+    C {
+        get: extern "C" fn() -> bool,
+        set: extern "C" fn(bool),
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +165,11 @@ pub fn register_choice(choice: Choice) {
         key: choice.key,
         label: choice.label,
         help: choice.help,
-        kind: ChoiceKind::Rust { values: choice.values, get: choice.get, set: choice.set },
+        kind: ChoiceKind::Rust {
+            values: choice.values,
+            get: choice.get,
+            set: choice.set,
+        },
     });
 }
 
@@ -209,7 +219,12 @@ pub fn tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>)> {
 
 /// Sets a choice by key; false for an unknown key or index.
 pub fn set_choice(key: &str, index: usize) -> bool {
-    let found = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.key == key).copied();
+    let found = CHOICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|c| c.key == key)
+        .copied();
     let Some(c) = found else {
         return false;
     };
@@ -234,7 +249,10 @@ pub fn register(switch: Switch) {
         key: switch.key,
         label: switch.label,
         help: switch.help,
-        kind: SwitchKind::Rust { get: switch.get, set: switch.set },
+        kind: SwitchKind::Rust {
+            get: switch.get,
+            set: switch.set,
+        },
     });
 }
 
@@ -296,8 +314,13 @@ pub fn set(key: &str, on: bool) -> bool {
 
 fn launcher_root_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
-    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
-        dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
+    if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
+        dir.parent()
+            .map(PathBuf::from)
+            .or_else(|| Some(dir.to_path_buf()))
     } else {
         Some(dir.to_path_buf())
     }
@@ -334,14 +357,18 @@ fn saved_value(key: &str) -> Option<bool> {
             && k.trim() == key
         {
             let v = v.trim();
-            return Some(v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"));
+            return Some(
+                v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"),
+            );
         }
     }
     None
 }
 
 fn text() -> String {
-    let mut out = String::from("; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n");
+    let mut out = String::from(
+        "; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n",
+    );
     for (group, list) in groups() {
         out.push_str(&format!("\n; {group}\n"));
         for s in list {
@@ -386,7 +413,9 @@ fn start_saver() {
                     if let Some(path) = ini_path() {
                         match std::fs::write(&path, text()) {
                             Ok(()) => tracing::info!("mod settings: saved {}", path.display()),
-                            Err(e) => tracing::warn!("mod settings: {} not saved: {e}", path.display()),
+                            Err(e) => {
+                                tracing::warn!("mod settings: {} not saved: {e}", path.display())
+                            }
                         }
                     }
                 }
@@ -431,13 +460,18 @@ mod tests {
         let vodka_exe = Path::new(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test\vodka.exe");
         assert_eq!(
             launcher_root_from_exe(vodka_exe),
-            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"))
+            Some(PathBuf::from(
+                r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"
+            ))
         );
 
-        let larp_exe = Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
+        let larp_exe =
+            Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
         assert_eq!(
             launcher_root_from_exe(larp_exe),
-            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"))
+            Some(PathBuf::from(
+                r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"
+            ))
         );
     }
 }

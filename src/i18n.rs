@@ -93,13 +93,15 @@ fn translate_owned_inner(language: &str, text: &str, depth: usize) -> String {
     if let Some(value) = entries.get(text) {
         return value.to_string_lossy().into_owned();
     }
-    let best = entries.iter()
+    let best = entries
+        .iter()
         .filter(|(template, _)| template.contains('{'))
         .filter_map(|(template, translated)| {
             match_template(template, text).map(|values| (template, translated, values))
         })
         .max_by_key(|(template, _, values)| {
-            let literal_bytes = template.len() - values.iter().map(|(key, _)| key.len()).sum::<usize>();
+            let literal_bytes =
+                template.len() - values.iter().map(|(key, _)| key.len()).sum::<usize>();
             (literal_bytes, std::cmp::Reverse(template.as_str()))
         });
     if let Some((_, translated, values)) = best {
@@ -366,15 +368,39 @@ mod tests {
         for (source, chinese) in [
             ("Spend Time With Mandy", "与曼迪共度时光"),
             ("Use Bed with Mandy", "与曼迪使用床"),
-            ("Message Valeria on WhatUp!", "在 WhatUp! 上给瓦莱莉娅发消息"),
-            ("Text Pricilla Pace to Book ($250)", "发消息给普莉希拉·佩斯预约（$250）"),
+            (
+                "Message Valeria on WhatUp!",
+                "在 WhatUp! 上给瓦莱莉娅发消息",
+            ),
+            (
+                "Text Pricilla Pace to Book ($250)",
+                "发消息给普莉希拉·佩斯预约（$250）",
+            ),
             ("Send Unknown Home", "送 Unknown 回家"),
-            ("Mandy is waiting outside her place in Key Lento — go pick her up.", "曼迪正在伦托礁的家外等候，去接对方吧。"),
-            ("Mandy just got to your place — she's heading in.", "曼迪已到你家，正在进来。"),
-            ("Mandy just pulled up outside your place — she's heading over.", "曼迪已到你家外面，正在走过来。"),
-            ("Mandy is coming with you — take her back to your place.", "曼迪正跟着你，带对方回家吧。"),
-            ("Paid Mandy $300 — she's heading home. Hit her up again anytime.", "已支付曼迪 $300，对方正在回家。随时可以再次联系。"),
-            ("Mandy is heading home. Hit her up again anytime.", "曼迪正在回家。随时可以再次联系。"),
+            (
+                "Mandy is waiting outside her place in Key Lento — go pick her up.",
+                "曼迪正在伦托礁的家外等候，去接对方吧。",
+            ),
+            (
+                "Mandy just got to your place — she's heading in.",
+                "曼迪已到你家，正在进来。",
+            ),
+            (
+                "Mandy just pulled up outside your place — she's heading over.",
+                "曼迪已到你家外面，正在走过来。",
+            ),
+            (
+                "Mandy is coming with you — take her back to your place.",
+                "曼迪正跟着你，带对方回家吧。",
+            ),
+            (
+                "Paid Mandy $300 — she's heading home. Hit her up again anytime.",
+                "已支付曼迪 $300，对方正在回家。随时可以再次联系。",
+            ),
+            (
+                "Mandy is heading home. Hit her up again anytime.",
+                "曼迪正在回家。随时可以再次联系。",
+            ),
             ("Flirt (The Jack of Hearts)", "搭讪（红心杰克）"),
         ] {
             assert_eq!(translate_owned_for("zh-CN", source), chinese);
@@ -405,7 +431,10 @@ mod tests {
             ("Lap dance position reset", "贴身舞位置已重置"),
             ("Actor position reset", "角色位置已重置"),
             ("Dismiss All Followers", "遣散全部跟随者"),
-            ("Ready (Step Right to Dismiss)", "准备就绪（向右选择以遣散）"),
+            (
+                "Ready (Step Right to Dismiss)",
+                "准备就绪（向右选择以遣散）",
+            ),
             ("Dismissing All Followers...", "正在遣散全部跟随者……"),
             ("No active followers found.", "未找到正在跟随的角色。"),
             ("Dismissed 1 follower.", "已遣散 1 名跟随者。"),
@@ -426,6 +455,33 @@ mod tests {
         assert_eq!(
             translate_owned_for("zh-CN", "Dismissed 3 followers."),
             "已遣散 3 名跟随者。"
+        );
+    }
+
+    #[test]
+    fn native_objective_blip_and_dance_text_is_translated() {
+        for (source, expected) in [
+            ("Client", "客户"),
+            ("Ending scene...", "正在结束场景……"),
+            ("Finish Dance", "结束舞蹈"),
+            (
+                "Jason's Key Lento Safehouse (Main)",
+                "杰森的伦托礁藏身处（主区）",
+            ),
+            ("Vice Beach Quiet Pull-Off", "罪恶海滩僻静停车点"),
+            (
+                "Give your ~COLOR_MISSION_SIDE~client~s~ a private lap dance — or press [X/G] to upsell a ~COLOR_MONEY~VIP Happy Ending~s~.",
+                "给你的~COLOR_MISSION_SIDE~客户~s~表演私人贴身舞，或按 [X/G] 推荐~COLOR_MONEY~VIP 亲密服务~s~。",
+            ),
+        ] {
+            assert_eq!(translate_owned_for("zh-CN", source), expected);
+        }
+        assert_eq!(
+            translate_owned_for(
+                "zh-CN",
+                "Dancing for Mateo! [Y/E] Next Move | [X/G] VIP Happy Ending (+$250) / Strip | [B] Finish | RB+Sticks: Move",
+            ),
+            "正在为马特奥表演！[Y/E] 下个动作 | [X/G] VIP 亲密服务（+$250）/脱衣 | [B] 结束 | RB+摇杆：移动",
         );
     }
 }

@@ -10,9 +10,9 @@ pub mod pause_entries;
 pub mod settings;
 pub mod switches;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 

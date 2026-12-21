@@ -618,7 +618,7 @@ fn packs() -> &'static Mutex<Vec<AnimPack>> {
 
 /// Returns true if `pack` belongs to the active anchor filter.
 /// - `Some("bed" | "couch" | "chair" | "table")`: strictly matches `pack.anchor_type`.
-/// - `None` (free-standing `Spend Time With <Name>` / `F7` / `F8`): matches general/bed packs (`"bed"` or empty)
+/// - `None` (free-standing `Spend Time With <Name>` / `F5` / `F8`): matches general/bed packs (`"bed"` or empty)
 ///   so furniture-specific couch/chair/table poses never play on an empty floor.
 #[inline]
 fn pack_matches_anchor(pack: &AnimPack, anchor_filter: Option<&str>) -> bool {
@@ -1866,7 +1866,7 @@ fn tick_frame() {
                 }
             }
         }
-        // Open Choice Dialog (KB default F7 / VODKA-Safe F5, optional custom KB+M or controller bind)
+        // Open Choice Dialog (KB default F5, optional custom KB+M or controller bind)
         let quick_uses_shift = binds.get(keybinds::Action::QuickStart).0.modifier == keybinds::VK_SHIFT
             || binds.get(keybinds::Action::QuickStart).1.modifier == keybinds::VK_SHIFT;
         let shift_held = !quick_uses_shift && keys.held(VK_SHIFT as i32);
@@ -1881,7 +1881,8 @@ fn tick_frame() {
                         .or_else(|| find_nearest_ped(player, ppos, 10.0));
                     if let Some((ped, _)) = partner {
                         let is_lucia = rva::is_lucia_ped(player);
-                        let in_house = !is_lucia && mandy_sink::is_in_mandy_house(ppos);
+                        let in_house =
+                            !is_lucia && is_mandy_ped(ped) && mandy_sink::is_in_mandy_house(ppos);
                         if in_house {
                             undress::request_freeze_for_modal(player, ped);
                             mandy_sink::set_mission_paused(true);
@@ -1892,7 +1893,12 @@ fn tick_frame() {
                         } else if rva::is_lucia_ped(ped) {
                             native_ui::open_companion_crib_choice_modal("Lucia", false, false);
                         } else {
-                            native_ui::open_kitchen_choice_modal(false);
+                            let name = bootycall::active_companion_name();
+                            native_ui::open_companion_crib_choice_modal(
+                                name,
+                                is_mandy_ped(ped),
+                                rva::is_ped_male_human(ped),
+                            );
                         }
                     } else {
                         undress::request_toast("INTIMACY", "No partner NPC nearby", 3.0);
@@ -2423,7 +2429,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.enabled",
         label: "Intimacy Framework",
-        help: "Enable paired animation framework (F7 after Mandy's sink, F8 replay near Mandy/NPC, [ ] stages, F6 camera, F10 exit).",
+        help: "Enable paired animation framework (F5 after Mandy's sink, F8 replay near Mandy/NPC, [ ] stages, F6 camera, Backspace exit).",
         get: || ENABLED.load(Ordering::Relaxed),
         set: |on| {
             ENABLED.store(on, Ordering::Relaxed);
@@ -2670,7 +2676,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.key_preset",
         label: "KB+M Preset",
-        help: "Switch all VISF keyboard & mouse binds at once (Default Full KB, TKL/60% without Numpad, VODKA-Safe without F7/F10, or Custom in intimacy-keys.ini / BBC Mod Manager).",
+        help: "Switch all VISF keyboard & mouse binds at once (Default, TKL/60% without Numpad, VODKA-compatible aliases, or Custom in intimacy-keys.ini / BBC Mod Manager).",
         values: || vec![
             keybinds::Preset::Default.label().to_owned(),
             keybinds::Preset::Tkl.label().to_owned(),

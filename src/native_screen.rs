@@ -72,7 +72,10 @@ static ACTIVE_MENU: AtomicUsize = AtomicUsize::new(0);
 static CLOCK: OnceLock<std::time::Instant> = OnceLock::new();
 
 fn now_ms() -> u64 {
-    CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+    CLOCK
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// Asks the next Settings screen to be ours (`SCREEN_MODS`).
@@ -84,7 +87,11 @@ pub(crate) fn request(screen: u32) {
 fn take_pending() -> u32 {
     let screen = PENDING_SCREEN.swap(SCREEN_NONE, Ordering::AcqRel);
     let at = PENDING_MS.swap(0, Ordering::AcqRel);
-    if screen != SCREEN_NONE && now_ms().saturating_sub(at) <= 3_000 { screen } else { SCREEN_NONE }
+    if screen != SCREEN_NONE && now_ms().saturating_sub(at) <= 3_000 {
+        screen
+    } else {
+        SCREEN_NONE
+    }
 }
 
 /// Our labels for `the text lookup` (called by `pause_entries`'s hook): every `0xBEBE_0xxx` hash
@@ -213,18 +220,27 @@ fn push_switch_row(
 /// in order, so a rebuild of the same screen keeps them.
 fn build(kind: u32) -> Screen {
     let mut next = FIRST_DYNAMIC_SLOT;
-    let mut screen = Screen { kind, ..Default::default() };
+    let mut screen = Screen {
+        kind,
+        ..Default::default()
+    };
     if kind == SCREEN_MODS {
         for (group, list, choices) in switches::tabs() {
             let title = alloc_slot(&mut next, group);
             let is_pad_key = |k: &str| k.contains(".pad_") || k.ends_with(".controller_swap");
             let is_kbm_key = |k: &str| k.contains(".key_");
-            let has_keybind_sections = choices.iter().any(|c| is_pad_key(c.key) || is_kbm_key(c.key));
+            let has_keybind_sections = choices
+                .iter()
+                .any(|c| is_pad_key(c.key) || is_kbm_key(c.key));
 
             if has_keybind_sections {
                 let mut sections = Vec::new();
                 let mut main_rows = Vec::new();
-                for c in choices.iter().copied().filter(|c| !is_pad_key(c.key) && !is_kbm_key(c.key)) {
+                for c in choices
+                    .iter()
+                    .copied()
+                    .filter(|c| !is_pad_key(c.key) && !is_kbm_key(c.key))
+                {
                     push_choice_row(&mut next, c, &mut main_rows, &mut screen);
                 }
                 for t in list {
@@ -232,7 +248,10 @@ fn build(kind: u32) -> Screen {
                 }
                 if !main_rows.is_empty() {
                     let title_slot = alloc_slot(&mut next, &group.to_uppercase());
-                    sections.push(ScreenSection { title_slot, rows: main_rows });
+                    sections.push(ScreenSection {
+                        title_slot,
+                        rows: main_rows,
+                    });
                 }
 
                 let mut pad_rows = Vec::new();
@@ -241,7 +260,10 @@ fn build(kind: u32) -> Screen {
                 }
                 if !pad_rows.is_empty() {
                     let title_slot = alloc_slot(&mut next, "CONTROLLER KEYBINDS");
-                    sections.push(ScreenSection { title_slot, rows: pad_rows });
+                    sections.push(ScreenSection {
+                        title_slot,
+                        rows: pad_rows,
+                    });
                 }
 
                 let mut kbm_rows = Vec::new();
@@ -250,10 +272,16 @@ fn build(kind: u32) -> Screen {
                 }
                 if !kbm_rows.is_empty() {
                     let title_slot = alloc_slot(&mut next, "KEYBOARD & MOUSE KEYBINDS");
-                    sections.push(ScreenSection { title_slot, rows: kbm_rows });
+                    sections.push(ScreenSection {
+                        title_slot,
+                        rows: kbm_rows,
+                    });
                 }
 
-                screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, sections });
+                screen.tabs.push(ScreenTab {
+                    cat_id: HASH_PREFIX | title,
+                    sections,
+                });
             } else {
                 let title_slot = alloc_slot(&mut next, &group.to_uppercase());
                 let mut rows = Vec::new();
@@ -263,7 +291,10 @@ fn build(kind: u32) -> Screen {
                 for t in list {
                     push_switch_row(&mut next, t, &mut rows, &mut screen);
                 }
-                screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, sections: vec![ScreenSection { title_slot, rows }] });
+                screen.tabs.push(ScreenTab {
+                    cat_id: HASH_PREFIX | title,
+                    sections: vec![ScreenSection { title_slot, rows }],
+                });
             }
         }
     }
@@ -272,20 +303,32 @@ fn build(kind: u32) -> Screen {
 
 /// A row's value now: a slider's index into its values; a switch's 1 (on) or 0 (off).
 fn row_current(ix: usize) -> i32 {
-    screen_lock().as_ref().and_then(|s| s.rows.get(ix)).map_or(0, |r| {
-        if r.switch { i32::from(r.current == r.on_index) } else { r.current as i32 }
-    })
+    screen_lock()
+        .as_ref()
+        .and_then(|s| s.rows.get(ix))
+        .map_or(0, |r| {
+            if r.switch {
+                i32::from(r.current == r.on_index)
+            } else {
+                r.current as i32
+            }
+        })
 }
 
 fn row_enabled(ix: usize) -> bool {
-    screen_lock().as_ref().and_then(|s| s.rows.get(ix)).is_some_and(|r| r.enabled)
+    screen_lock()
+        .as_ref()
+        .and_then(|s| s.rows.get(ix))
+        .is_some_and(|r| r.enabled)
 }
 
 fn row_max(ix: usize) -> i32 {
     screen_lock()
         .as_ref()
         .and_then(|s| s.rows.get(ix))
-        .map_or(0, |r| r.values.len().saturating_sub(1).min(i32::MAX as usize) as i32)
+        .map_or(0, |r| {
+            r.values.len().saturating_sub(1).min(i32::MAX as usize) as i32
+        })
 }
 
 /// Sets a row from the screen; rebuilds the texts and asks the screen to redraw.
@@ -295,7 +338,15 @@ fn row_set(ix: usize, to: i32) {
         let Some(s) = guard.as_ref() else { return };
         let Some(r) = s.rows.get(ix) else { return };
         // A switch is set with 1 (on) / 0 (off): its value index is `on_index` or the other one.
-        let to = if r.switch { if to != 0 { r.on_index as i32 } else { 1 - r.on_index as i32 } } else { to };
+        let to = if r.switch {
+            if to != 0 {
+                r.on_index as i32
+            } else {
+                1 - r.on_index as i32
+            }
+        } else {
+            to
+        };
         if !r.enabled || to < 0 || to as usize >= r.values.len() || to as usize == r.current {
             return;
         }
@@ -316,7 +367,9 @@ fn row_set(ix: usize, to: i32) {
 }
 
 fn is_our_category(cat_id: u32) -> bool {
-    screen_lock().as_ref().is_some_and(|s| s.tabs.iter().any(|t| t.cat_id == cat_id))
+    screen_lock()
+        .as_ref()
+        .is_some_and(|s| s.tabs.iter().any(|t| t.cat_id == cat_id))
 }
 
 const RVA_ADD_CATEGORY: usize = 0x023A_5790;
@@ -1157,8 +1210,6 @@ unsafe fn push_item_to_section(base: usize, section: *mut Section, item: *mut c_
 // Detour Handlers (`the text lookup`, `tab filling`, `row filling`, `screen update`)
 // ============================================================================
 
-
-
 // ---------------------------------------------------------------- the Settings screen's hooks
 
 /// `the tab-filling function`: the title's own tabs unless the launch asked for ours.
@@ -1199,26 +1250,42 @@ pub(crate) unsafe extern "system" fn hook_fill_tabs(this: *mut c_void) {
     // The stock category container reset + binding (`0x023A_5599..0x023A_55D0`), then our tabs.
     type ClearCategories = unsafe extern "system" fn(*mut c_void);
     type GetBindingCtx = unsafe extern "system" fn() -> *mut c_void;
-    type BindCategories = unsafe extern "system" fn(*mut c_void, i32, *mut c_void, *mut c_void, *const u32);
+    type BindCategories =
+        unsafe extern "system" fn(*mut c_void, i32, *mut c_void, *mut c_void, *const u32);
     type AddCategory = unsafe extern "system" fn(*mut c_void, *const u32, u32, u32, u32);
-    let clear_categories: ClearCategories = unsafe { std::mem::transmute(base + RVA_CLEAR_CATEGORIES) };
+    let clear_categories: ClearCategories =
+        unsafe { std::mem::transmute(base + RVA_CLEAR_CATEGORIES) };
     let get_binding_ctx: GetBindingCtx = unsafe { std::mem::transmute(base + RVA_GET_BINDING_CTX) };
-    let bind_categories: BindCategories = unsafe { std::mem::transmute(base + RVA_BIND_CATEGORIES) };
+    let bind_categories: BindCategories =
+        unsafe { std::mem::transmute(base + RVA_BIND_CATEGORIES) };
     let add_category: AddCategory = unsafe { std::mem::transmute(base + RVA_ADD_CATEGORY) };
     let binding_key = BINDING_CATEGORIES_KEY;
     unsafe {
         clear_categories((this as usize + 0xED8) as *mut c_void);
         let ctx = get_binding_ctx();
-        bind_categories((this as usize + 0x1B6C) as *mut c_void, -1, ctx, (this as usize + 0xE00) as *mut c_void, &binding_key);
+        bind_categories(
+            (this as usize + 0x1B6C) as *mut c_void,
+            -1,
+            ctx,
+            (this as usize + 0xE00) as *mut c_void,
+            &binding_key,
+        );
         for cat in &cats {
             add_category(this, cat, *cat, ICON_TAB, *cat);
         }
     }
-    tracing::info!(screen = kind, tabs = cats.len(), "native_screen: our Settings screen opened");
+    tracing::info!(
+        screen = kind,
+        tabs = cats.len(),
+        "native_screen: our Settings screen opened"
+    );
 }
 
 /// `the row-filling function`: our tab's rows as the title's own items.
-pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat_id_ptr: *const u32) {
+pub(crate) unsafe extern "system" fn hook_fill_rows(
+    page_model: *mut c_void,
+    cat_id_ptr: *const u32,
+) {
     type Orig = unsafe extern "system" fn(*mut c_void, *const u32);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_FILL_ROWS.load(Ordering::Acquire)) };
     if page_model.is_null() || cat_id_ptr.is_null() {
@@ -1236,21 +1303,27 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
     unsafe { orig(page_model, &zero_cat) };
     unsafe { ((page_model as usize + 0x22C) as *mut u32).write(cat_id) };
 
-    type FindOrCreateSection = unsafe extern "system" fn(*mut c_void, *const SectionInfo) -> *mut Section;
+    type FindOrCreateSection =
+        unsafe extern "system" fn(*mut c_void, *const SectionInfo) -> *mut Section;
     type SortAndCountSections = unsafe extern "system" fn(*mut c_void, *mut u32) -> u32;
     type SetRowCount = unsafe extern "system" fn(*mut c_void, u32);
     type SetVisibleItemCount = unsafe extern "system" fn(*mut c_void, u32, u32);
-    let find_or_create: FindOrCreateSection = unsafe { std::mem::transmute(base + RVA_FIND_OR_CREATE_SECTION) };
-    let sort_and_count: SortAndCountSections = unsafe { std::mem::transmute(base + RVA_SORT_AND_COUNT_SECTIONS) };
+    let find_or_create: FindOrCreateSection =
+        unsafe { std::mem::transmute(base + RVA_FIND_OR_CREATE_SECTION) };
+    let sort_and_count: SortAndCountSections =
+        unsafe { std::mem::transmute(base + RVA_SORT_AND_COUNT_SECTIONS) };
     let set_row_count: SetRowCount = unsafe { std::mem::transmute(base + RVA_SET_ROW_COUNT) };
-    let set_visible_count: SetVisibleItemCount = unsafe { std::mem::transmute(base + RVA_SET_VISIBLE_ITEM_COUNT) };
+    let set_visible_count: SetVisibleItemCount =
+        unsafe { std::mem::transmute(base + RVA_SET_VISIBLE_ITEM_COUNT) };
 
     // 2. The tab's sections, in order, each with its rows (built from a copy: no lock held while
     //    the title runs our items' methods).
     let plan: Vec<(u32, Vec<(usize, bool, usize, bool, u32, u32)>)> = {
         let guard = screen_lock();
         let Some(s) = guard.as_ref() else { return };
-        let Some(tab) = s.tabs.iter().find(|t| t.cat_id == cat_id) else { return };
+        let Some(tab) = s.tabs.iter().find(|t| t.cat_id == cat_id) else {
+            return;
+        };
         tab.sections
             .iter()
             .map(|sec| {
@@ -1259,7 +1332,14 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
                     .iter()
                     .map(|&ix| {
                         let r = &s.rows[ix];
-                        (ix, r.switch, r.values.len(), r.enabled, r.label_slot, r.desc_slot)
+                        (
+                            ix,
+                            r.switch,
+                            r.values.len(),
+                            r.enabled,
+                            r.label_slot,
+                            r.desc_slot,
+                        )
                     })
                     .collect();
                 (sec.title_slot, rows)
@@ -1268,13 +1348,29 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
     };
     for (order, (title_slot, rows)) in plan.into_iter().enumerate() {
         let sec = unsafe {
-            find_or_create(page_model, &SectionInfo { header_gxt_hash: HASH_PREFIX | title_slot, sort_order: order as u32 })
+            find_or_create(
+                page_model,
+                &SectionInfo {
+                    header_gxt_hash: HASH_PREFIX | title_slot,
+                    sort_order: order as u32,
+                },
+            )
         };
-        for (n, (ix, switch, count, enabled, label_slot, desc_slot)) in rows.into_iter().enumerate() {
+        for (n, (ix, switch, count, enabled, label_slot, desc_slot)) in rows.into_iter().enumerate()
+        {
             let label = HASH_PREFIX | label_slot;
             let desc = HASH_PREFIX | desc_slot;
             let item = if switch {
-                alloc_toggle(vt, n as u32, label, desc, row_current(ix) != 0, KIND_ROW, ix as u32, !enabled)
+                alloc_toggle(
+                    vt,
+                    n as u32,
+                    label,
+                    desc,
+                    row_current(ix) != 0,
+                    KIND_ROW,
+                    ix as u32,
+                    !enabled,
+                )
             } else {
                 alloc_slider(vt, n as u32, ix, count, label, desc, !enabled)
             };
@@ -1285,12 +1381,25 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
     // 3. Sections, rows and visible items as the title finishes its own tabs.
     let mut visible_items = 0u32;
     let total_rows = unsafe { sort_and_count(page_model, &mut visible_items) };
-    let row_count = if total_rows >= 2 { total_rows - 1 } else { total_rows };
+    let row_count = if total_rows >= 2 {
+        total_rows - 1
+    } else {
+        total_rows
+    };
     unsafe {
         set_row_count(page_model, row_count);
-        set_visible_count((page_model as usize + 0x228) as *mut c_void, visible_items, 0);
+        set_visible_count(
+            (page_model as usize + 0x228) as *mut c_void,
+            visible_items,
+            0,
+        );
     }
-    tracing::info!(cat_id = format_args!("{cat_id:#x}"), total_rows, visible_items, "native_screen: tab filled");
+    tracing::info!(
+        cat_id = format_args!("{cat_id:#x}"),
+        total_rows,
+        visible_items,
+        "native_screen: tab filled"
+    );
 }
 
 /// `the screen update`: after a change, the screen fetches its texts and values again.
@@ -1317,14 +1426,20 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
         let base = IMAGE_BASE.load(Ordering::Acquire);
         if base != 0 {
             type RefreshDesc = unsafe extern "system" fn(*mut c_void);
-            let refresh: RefreshDesc = unsafe { std::mem::transmute(base + RVA_REFRESH_DESCRIPTION) };
+            let refresh: RefreshDesc =
+                unsafe { std::mem::transmute(base + RVA_REFRESH_DESCRIPTION) };
             unsafe { refresh(this) };
         }
     }
 }
 
 /// `the settings app exit slot`: the Settings app closes; the next one is the title's own.
-pub(crate) unsafe extern "system" fn hook_settings_app_exit(app: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+pub(crate) unsafe extern "system" fn hook_settings_app_exit(
+    app: *mut c_void,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> usize {
     ACTIVE_SCREEN.store(SCREEN_NONE, Ordering::Release);
     ACTIVE_MENU.store(0, Ordering::Release);
     type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;

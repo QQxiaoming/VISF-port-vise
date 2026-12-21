@@ -517,9 +517,9 @@ impl Bindings {
     pub fn for_preset(preset: Preset) -> Self {
         let mut keys = [KeyPair::NONE; Action::ALL.len()];
         // Core actions (Default)
-        keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
+        keys[Action::OpenModal.idx()] = KeyPair::single(0x74); // F5
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
-        keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
+        keys[Action::EndScene.idx()] = KeyPair::single(0x08); // Backspace
         // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
         // bind any key here (e.g. E / G) to also trigger with a custom keyboard hotkey.
         keys[Action::SpendTime.idx()] = KeyPair::NONE;
@@ -554,12 +554,6 @@ impl Bindings {
         keys[Action::NudgeRotLeft.idx()] = KeyPair::single(0x6F); // NumpadDiv
         keys[Action::NudgeRotRight.idx()] = KeyPair::single(0x6A); // NumpadMul
         keys[Action::NudgeReset.idx()] = KeyPair::single(0x65); // Numpad5
-
-        // Apply VODKA-Safe overrides (avoid VODKA native F7 First Person & F10 Overlay)
-        if matches!(preset, Preset::VodkaSafe | Preset::VodkaTkl) {
-            keys[Action::OpenModal.idx()] = KeyPair::single(0x74); // F5
-            keys[Action::EndScene.idx()] = KeyPair::single(0x08); // Backspace
-        }
 
         // Apply TKL / 60% overrides (zero Numpad keys required)
         if matches!(preset, Preset::Tkl | Preset::VodkaTkl) {
@@ -624,12 +618,25 @@ impl Bindings {
     }
 
     pub fn detect_preset(&self) -> Preset {
-        for p in [Preset::Default, Preset::Tkl, Preset::VodkaSafe, Preset::VodkaTkl] {
+        for p in [Preset::Default, Preset::Tkl] {
             if Self::for_preset(p).keys == self.keys {
                 return p;
             }
         }
         Preset::Custom
+    }
+
+    fn migrate_legacy_conflicting_defaults(&mut self) -> bool {
+        let mut legacy = Self::for_preset(Preset::Default);
+        legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
+        legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
+        if self.keys != legacy.keys {
+            return false;
+        }
+        self.keys[Action::OpenModal.idx()] = KeyPair::single(0x74);
+        self.keys[Action::EndScene.idx()] = KeyPair::single(0x08);
+        self.preset = Preset::Default;
+        true
     }
 
     #[inline]
@@ -811,6 +818,7 @@ impl Bindings {
         for (pa, pb) in pad_overrides {
             b.pad[pa.idx()] = pb;
         }
+        b.migrate_legacy_conflicting_defaults();
         b.preset = b.detect_preset();
         if b.detect_pad_preset() == "swapped" {
             b.controller_swap_modifiers = true;
@@ -1958,13 +1966,27 @@ mod tests {
 
     #[test]
     fn presets_round_trip_through_ini_and_detect_custom() {
-        for p in [Preset::Default, Preset::Tkl, Preset::VodkaSafe, Preset::VodkaTkl] {
+        for p in [Preset::Default, Preset::Tkl] {
             let b = Bindings::for_preset(p);
             assert_eq!(b.detect_preset(), p);
             let ini = b.to_ini();
             let parsed = Bindings::parse_ini(&ini);
             assert_eq!(parsed, b, "preset {p:?} failed roundtrip");
         }
+        assert_eq!(
+            Bindings::for_preset(Preset::VodkaSafe).keys,
+            Bindings::for_preset(Preset::Default).keys
+        );
+        assert_eq!(
+            Bindings::for_preset(Preset::VodkaTkl).keys,
+            Bindings::for_preset(Preset::Tkl).keys
+        );
+
+        let mut legacy = Bindings::for_preset(Preset::Default);
+        legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76);
+        legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79);
+        let migrated = Bindings::parse_ini(&legacy.to_ini());
+        assert_eq!(migrated, Bindings::for_preset(Preset::Default));
 
         // TKL preset has zero Numpad keys.
         let tkl = Bindings::for_preset(Preset::Tkl);

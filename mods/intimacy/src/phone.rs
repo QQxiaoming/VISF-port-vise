@@ -26,13 +26,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 use crate::math::Vec3;
 use crate::rva::{
-    JASON_MODEL_KEY, LUCIA_MODEL_KEY, MissionProbeSnapshot, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_HASH64_NS,
+    JASON_MODEL_KEY, LUCIA_MODEL_KEY, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_HASH64_NS,
     RVA_PAR_ATTR_BINDING_RW, RVA_PAR_ATTR_BINDING_RW_VTABLE, RVA_PAR_DATAMODEL_BIND, RVA_PAR_MANAGER_PTR,
     RVA_PAR_REGISTER_STATIC, RVA_UI_DATAMODEL_BUILD_PATH, RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP,
     RVA_UI_DATAMODEL_REGISTER_ROOT, RVA_UI_GET_CONTAINER_IFACE_ID, RVA_UI_ITEM_CREATOR_CLEAR_ITEMS,
     RVA_UI_ITEM_CREATOR_CREATE_ITEM, RVA_UI_PATH_DATA_CONTEXT_VTABLE, base, is_cellphone_active, is_jason_ped,
     is_lucia_ped, is_on_mission, is_ped_live, is_pipework_completed, is_valid_ptr, local_player_ped,
-    play_text_alert_sound, probe_mission_candidates, rd, request_cellphone_transition,
+    play_text_alert_sound, rd, request_cellphone_transition,
 };
 use crate::undress::{FemaleNudeProfile, MaleNudeProfile};
 
@@ -767,7 +767,6 @@ static LAST_PIPEWORK_DONE: AtomicBool = AtomicBool::new(false);
 static LAST_UNLOCK_POLL_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_GATE_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_CELLPHONE_ACTIVE: AtomicBool = AtomicBool::new(false);
-static LAST_MISSION_PROBE: Mutex<Option<MissionProbeSnapshot>> = Mutex::new(None);
 static LOGGED_PHONE_REFRESHES: AtomicU32 = AtomicU32::new(0);
 static LOGGED_OBJ_TEMPLATE_REFRESHES: AtomicU32 = AtomicU32::new(0);
 static LOGGED_REG_FAIL: AtomicBool = AtomicBool::new(false);
@@ -935,6 +934,10 @@ fn resolve_deferred_transition_step(
     }
 }
 
+fn should_refresh_after_transition(pending: u32, next: u32, chat_open: bool) -> bool {
+    pending == TRANS_TO_TEXT_MESSENGER_CHATROOM && next == 0 && chat_open
+}
+
 fn queue_deferred_transition(first: u32, second: u32, delay_ms: u64) {
     PENDING_TRANSITION2_HASH.store(second, Ordering::Release);
     PENDING_TRANSITION_RETRIES.store(MAX_DEFERRED_TRANSITION_RETRIES, Ordering::Release);
@@ -1006,6 +1009,7 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
     MANDY_CHAT_OPEN.store(true, Ordering::Release);
     LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+    PENDING_CHAT_REFRESH.store(true, Ordering::Release);
 
     unsafe {
         let root = &mut *ROOT_DATA.get();
@@ -3423,7 +3427,6 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
 
     // Append Lucia's 6 story contacts; Jason's date entries belong only in WhatUp!.
     if expose_lucia && root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
-        let sw = get_ui_datamodel_mgr(b).and_then(|m| find_root_in_swisstable_readonly(m, HASH_ROOT_MANDY));
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
             let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             IN_REFRESH_HOOK.with(|c| c.set(true));
@@ -3442,7 +3445,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             tracing::info!(
-                "intimacy/phone: injected 6 Lucia story males into native Contacts list (count {count_before} -> {count_after}, swiss={sw:?})"
+                "intimacy/phone: injected 6 Lucia story males into native Contacts list (count {count_before} -> {count_after})"
             );
         } else {
             tracing::warn!("intimacy/phone: Contacts OnFullRefresh matched, but query_target_container returned None");
@@ -3450,7 +3453,6 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     }
     // Put Lucia + Mandy's date conversations first for Jason; append story males for Lucia.
     else if root_hash == HASH_UI_TEXT_MESSENGER_APP && prop_hash == HASH_CONVERSATIONS_DATA_LIST {
-        let sw = get_ui_datamodel_mgr(b).and_then(|m| find_root_in_swisstable_readonly(m, HASH_ROOT_MANDY));
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
             let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             IN_REFRESH_HOOK.with(|c| c.set(true));
@@ -3463,7 +3465,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                             container,
                             HASH_FIELD_STORY_CONVS[i],
                             0,
-                            count_before + i as u32,
+                            i as u32,
                         );
                     }
                 } else {
@@ -3475,7 +3477,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             tracing::info!(
-                "intimacy/phone: injected {} into native WhatUp! conversation list (count {count_before} -> {count_after}, swiss={sw:?})",
+                "intimacy/phone: injected {} into native WhatUp! conversation list (count {count_before} -> {count_after})",
                 if expose_lucia { "6 Lucia story males" } else if expose_mandy { "Lucia + Mandy" } else { "Lucia" }
             );
         } else {
@@ -3960,31 +3962,6 @@ pub fn tick() {
                     LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
                 }
             }
-            if let Some(snap) = probe_mission_candidates() {
-                if let Ok(mut last) = LAST_MISSION_PROBE.lock() {
-                    if *last != Some(snap) {
-                        *last = Some(snap);
-                        tracing::info!(
-                            "intimacy/phone: mission_probe prog(+0c={:#x}, +10={:#x}, +14={:#x}, +18={:#x}, +64={:#010x}, +68={:#010x}, +78={:#x}, +258={}, +288={}, +2b8={}, +2d0={}, +3d0={}) misc(a8={}, a9={}, aa={})",
-                            snap.prog_0c,
-                            snap.prog_10,
-                            snap.prog_14,
-                            snap.prog_18,
-                            snap.prog_64,
-                            snap.prog_68,
-                            snap.prog_78,
-                            snap.prog_258,
-                            snap.prog_288,
-                            snap.prog_2b8,
-                            snap.prog_2d0,
-                            snap.prog_3d0,
-                            snap.misc_a8,
-                            snap.misc_a9,
-                            snap.misc_aa,
-                        );
-                    }
-                }
-            }
             if !unlocked && prev && !is_escort_chat_active() {
                 MANDY_CHAT_OPEN.store(false, Ordering::Release);
                 MEDIA_MODAL_OPEN.store(false, Ordering::Release);
@@ -4070,6 +4047,13 @@ pub fn tick() {
                         PENDING_TRANSITION2_HASH.store(0, Ordering::Release);
                     } else {
                         clear_deferred_transitions();
+                        if should_refresh_after_transition(
+                            pending_trans,
+                            next_hash,
+                            MANDY_CHAT_OPEN.load(Ordering::Acquire),
+                        ) {
+                            PENDING_CHAT_REFRESH.store(true, Ordering::Release);
+                        }
                     }
                     let retries_used = MAX_DEFERRED_TRANSITION_RETRIES.saturating_sub(retries_left);
                     tracing::info!(
@@ -4604,6 +4588,21 @@ mod tests {
         assert!(!is_suppressed_during_pending_transition(
             EV_TYPE_ITEM_FOCUSED,
             MANDY_OBJ_ID
+        ));
+        assert!(should_refresh_after_transition(
+            TRANS_TO_TEXT_MESSENGER_CHATROOM,
+            0,
+            true
+        ));
+        assert!(!should_refresh_after_transition(
+            TRANS_TO_TEXT_MESSENGER_CHATROOM,
+            0,
+            false
+        ));
+        assert!(!should_refresh_after_transition(
+            TRANS_TO_APP_TEXT_MESSENGER,
+            TRANS_TO_TEXT_MESSENGER_CHATROOM,
+            true
         ));
     }
 
