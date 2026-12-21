@@ -1,11 +1,8 @@
 //! **Fappages** — 100% native in-game Backpages Parody Smartphone App for VISF.
 //!
 //! Zero savegame mutation, zero external textures, zero fake UI overlays:
-//! - Injects a native `"Fappages"` app tile onto Jason's smartphone home screen
-//!   (`UiHomeScreenApp._homeScreenDynamicAppList` -> `app_tile`, `_cellphoneAppId = 0x4641_5050`,
-//!   custom `"FP"` icon `0x13F9_A5AA_F101_67D0` packed into unused `APP_ICON_GROUP_MESSENGER`
-//!   slot in `ttdb_ui.ttpf`) via the proven
-//!   `fwuiUIItemCreatorConversion::OnFullRefresh` (`0x14100C570`) + `CreateAndInsertUIItem` (`0x141998390`) hook.
+//! - Registers the native `"Fappages"` phone tile through VISE Game UI with the existing `"FP"`
+//!   icon key `0x13F9_A5AA_F101_67D0`; VISE owns Home Grid insertion, focus, and launch events.
 //! - Uses the game's native `app_news` (`to_app_news = 0xC2B1_577A`) — zero splash screen and zero hardcoded
 //!   news logos — as an authentic classic mobile Backpage (`m.backpage.com`) classifieds feed:
 //!   - Row 0 (`BreakingNews` -> `hero_article_card_list_item`): `"SPONSORED • TOP AD • FAPPAGES VICE CITY"`
@@ -22,19 +19,18 @@
 
 use std::cell::UnsafeCell;
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::bootycall::CompanionSpec;
 use crate::math::Vec3;
 use crate::rva::{
-    ActiveProtagonist, RVA_CPAR_DATAMODEL_PROP_VTABLE, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_DYNAMIC_LIST_CTOR,
+    ActiveProtagonist, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_DYNAMIC_LIST_CTOR,
     RVA_DYNAMIC_LIST_GET_PAR_STRUCT, RVA_DYNAMIC_LIST_GET_SLOT, RVA_DYNAMIC_LIST_RESIZE,
     RVA_DYNAMIC_LIST_SET_ELEMENT, RVA_DYNAMIC_LIST_VTABLE, RVA_PAR_ATTR_BINDING_RW,
     RVA_PAR_ATTR_BINDING_RW_VTABLE, RVA_PAR_DATAMODEL_BIND, RVA_PAR_MANAGER_PTR, RVA_PAR_REGISTER_STATIC,
     RVA_PURECALL_STUB, RVA_UI_DATAMODEL_BUILD_PATH, RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP,
-    RVA_UI_DATAMODEL_REGISTER_ROOT, RVA_UI_ITEM_CREATOR_CREATE_ITEM, RVA_UI_PATH_DATA_CONTEXT_VTABLE,
-    active_protagonist, base, is_cellphone_active, is_on_mission, is_ped_live, is_valid_ptr, local_player_ped, rd,
-    request_cellphone_transition,
+    RVA_UI_DATAMODEL_REGISTER_ROOT, active_protagonist, base, is_cellphone_active, is_on_mission,
+    is_ped_live, is_valid_ptr, local_player_ped, rd, request_cellphone_transition,
 };
 use crate::undress::{
     FemaleNudeProfile, ITEM_GENITALS_DEEP_BROWN, ITEM_GENITALS_FAIR_ASIAN, ITEM_GENITALS_LIGHT_CAU,
@@ -1025,16 +1021,6 @@ pub fn active_ad_to_companion_spec(idx: usize) -> CompanionSpec {
 // =================================================================================================
 
 // Native `UiHomeScreenApp` + `app_tile` hashes (verified in `data.rpf/7586dd004de05e68.rpf/f1a2138fa194fa06.zmt`)
-pub const HASH_UI_HOMESCREEN_APP: u32 = 0x5AF9_E133; // CS_JOAAT("UiHomeScreenApp")
-pub const HASH_HOMESCREEN_DYNAMIC_APP_LIST: u32 = 0x5BB4_C195; // CS_JOAAT("_homeScreenDynamicAppList")
-const HASH_FOCUSED_APP_LABEL: u32 = 0xD1DD_B326; // CS_JOAAT("_appHomeScreenFocusedAppLabel") -> TXT_AppName.Text
-const HASH_SHOW_APP_NAME: u32 = 0xFC9C_5015; // CS_JOAAT("_showAppName") -> GRD_AppName.Visible
-const HASH_CELLPHONE_APP_ID: u32 = 0x6F05_0917; // CS_JOAAT("_cellphoneAppId")
-const HASH_APP_TILED_TEX_ID: u32 = 0xB650_AEA9; // CS_JOAAT("_appTiledTextureId")
-const HASH_IS_APP_ENABLED: u32 = 0xEA35_08CA; // CS_JOAAT("_isAppEnabled")
-const HASH_NOTIFICATION_VISIBLE: u32 = 0xF43E_B017; // CS_JOAAT("_notificationVisible")
-const HASH_TRIGGER_PULSE_ANIM: u32 = 0x5FEF_3696; // CS_JOAAT("_triggerPulseAnimation")
-
 // Native `UiNewsApp` + card prefab hashes
 pub const HASH_UI_NEWS_APP: u32 = 0x004B_2A23; // CS_JOAAT("UiNewsApp")
 const HASH_ENABLE_INPUTS: u32 = 0x7199_36F2; // CS_JOAAT("_enableInputs")
@@ -1059,12 +1045,9 @@ const HASH_AUTHOR_TILED_TEX_ID: u32 = 0xFCAB_0136; // CS_JOAAT("_authorTiledText
 
 // Our registered DataModel root & embedded `PAR_TYPE_STRUCT` children
 pub const HASH_ROOT_FAPPAGES: u32 = 0x14B8_E63B; // CS_JOAAT("FappagesRoot")
-const HASH_STRUCT_HOME_TILE: u32 = 0x5F41_CBF5; // CS_JOAAT("FappagesHomeTile")
-const HASH_STRUCT_HOME_BANNER: u32 = 0xD325_43D6; // CS_JOAAT("FappagesHomeBanner")
 const HASH_STRUCT_NEWS_APP: u32 = 0xF6F9_8BC7; // CS_JOAAT("FappagesNewsApp")
 const HASH_STRUCT_AD_ITEM: u32 = 0x03C4_F75D; // CS_JOAAT("FappagesAdItem")
 
-pub const HASH_FIELD_HOME_TILE: u32 = 0xE677_E183; // CS_JOAAT("_homeTile")
 const HASH_FIELD_NEWS: u32 = 0x0B1F_5B0A; // CS_JOAAT("_news")
 const HASH_FIELD_ADS: [u32; AD_COUNT] = [
     0xD8BF_F336, // CS_JOAAT("_ad0")
@@ -1083,17 +1066,11 @@ const HASH_FIELD_ADS: [u32; AD_COUNT] = [
 const HASH_TPL_BREAKING_NEWS_CI: u32 = 0x5CD4_C78B; // CI_JOAAT("BreakingNews")
 const HASH_TPL_STANDARD_CI: u32 = 0xBCF0_3FC1; // CI_JOAAT("Standard")
 
-// Native `DATING` app ID (`CI_JOAAT("DATING") = 0x8E8B_4A97`): uniquely identifies our injected 11th
-// home screen tile; `hook_ui_datamodel_push_prop` (`0x14100AE30`) natively drives `TXT_AppName` ->
-// `"Fappages"` and `GRD_AppName.Visible` -> `true` whenever this tile is focused (KB+M & Controller).
-pub const FAPPAGES_APP_ID: u32 = 0x8E8B_4A97; // CI_JOAAT("DATING")
 pub const FAPPAGES_AD_ID_BASE: u32 = 0x4641_5000; // "FAP\0" + idx (0..9)
 
 // Cellphone `UIScriptEvent` & transition hashes
 const EV_TYPE_ITEM_FOCUSED: u32 = 0x9847_50E7;
 const EV_TYPE_ITEM_SELECTED: u32 = 0xB841_988C;
-const EV_LAUNCH_FOCUSED_CI: u32 = 0xE15D_E0A1; // CI_JOAAT("LaunchFocusedApp")
-const EV_LAUNCH_FOCUSED_CS: u32 = 0x9C7D_AD63; // CS_JOAAT("LaunchFocusedApp")
 const EV_ACCEPT_CI: u32 = 0x5DAF_DC72;
 const EV_ACCEPT_CS: u32 = 0xA67A_ED64;
 const EV_EXIT_CI: u32 = 0x728E_4B44;
@@ -1120,7 +1097,6 @@ const TXT_AD_SUBTITLE_BASE: u32 = 0xBEBE_5330;
 const TXT_AD_BODY_BASE: u32 = 0xBEBE_5340;
 
 const PAR_TYPE_BOOL: u8 = 0x00;
-const PAR_TYPE_INT32: u8 = 0x05;
 const PAR_TYPE_STRING: u8 = 0x0B;
 const PAR_TYPE_STRUCT: u8 = 0x0C;
 const PAR_STR_SUBTYPE_HASH32: u8 = 0x07;
@@ -1139,24 +1115,16 @@ enum FappagesView {
     AdDetail = 2,
 }
 
-pub static ORIG_UI_DATAMODEL_PUSH_PROP: AtomicUsize = AtomicUsize::new(0);
-
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static REGISTERING: AtomicBool = AtomicBool::new(false);
 static LOGGED_REG_FAIL: AtomicBool = AtomicBool::new(false);
-static BANNER_PROPS_READY: AtomicBool = AtomicBool::new(false);
-static PAIR_HS_LABEL_SUB: AtomicU32 = AtomicU32::new(0);
-static PAIR_HS_SHOW_SUB: AtomicU32 = AtomicU32::new(0);
-static LOGGED_BANNER_PUSHES: AtomicU32 = AtomicU32::new(0);
-
-static TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
-static CUSTOM_BANNER_LABEL: AtomicU32 = AtomicU32::new(0);
 static VIEW_STATE: AtomicU8 = AtomicU8::new(FappagesView::Closed as u8);
 static FOCUSED_AD_IDX: AtomicI32 = AtomicI32::new(0);
 static ACTIVE_AD_IDX: AtomicI32 = AtomicI32::new(0);
 static PENDING_DETAILS_NOTIFY: AtomicBool = AtomicBool::new(false);
+static PENDING_VISE_LAUNCH: AtomicBool = AtomicBool::new(false);
 static FAPPAGES_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 static AD_OPENED_AT_MS: AtomicU64 = AtomicU64::new(0);
 static BACK_RETURNED_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -1308,24 +1276,6 @@ impl UiDataModelPathBuf {
     }
 }
 
-#[repr(C, align(8))]
-struct PathDataContext {
-    vtable: usize,
-    refcount: u32,
-    _pad: u32,
-    path: UiDataModelPathBuf,
-}
-
-#[repr(C, align(8))]
-struct UiItemDesc {
-    _unused: [usize; 3],
-    data_context: usize,
-    template_hash: u32,
-    _pad: u32,
-    is_selected: u8,
-    _pad2: [u8; 7],
-}
-
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 struct SharedPtr16 {
@@ -1346,75 +1296,6 @@ impl<T> SyncCell<T> {
 }
 
 // --- DataModel C++ structs ---
-
-#[repr(C, align(8))]
-#[derive(Copy, Clone)]
-struct HomeTileData {
-    cellphone_app_id: u32,
-    is_app_enabled: i32,
-    app_tiled_tex_id: u64,
-    notification_visible: u8,
-    trigger_pulse_anim: u8,
-    _pad: [u8; 6],
-}
-
-/// Backing values for `BANNER_LABEL_PROP` / `BANNER_SHOW_PROP` (`CParDataModelProperty` stand-ins
-/// swapped into `UIDataModel::PushPropertyToTarget` `0x14100AE30` strictly while Fappages is focused).
-#[repr(C, align(8))]
-#[derive(Copy, Clone)]
-struct HomeBannerData {
-    focused_app_label: u32,
-    show_app_name: u8,
-    _pad: [u8; 3],
-}
-
-/// Minimal `CParDataModelProperty` (`vtable 0x1461AB1B0`, `GetSize() = 0x128` @ `0x1422E99A0`).
-/// `CParDataModelProperty::CopyFrom` (`0x14100AEC0 -> 0x14100B0C0`) reads strictly `vtable[10..=13]`
-/// (`+0x50`..`+0x68`), which access only `+0xF8` (`parMember*`) and `+0x100` (`data_ptr`).
-#[repr(C, align(8))]
-struct CParDataModelPropStub {
-    vtable: usize,
-    _pad0: [u8; 0xF0],
-    par_member: usize,
-    data_ptr: usize,
-    _pad1: [u8; 0x20],
-}
-
-impl CParDataModelPropStub {
-    const fn zeroed() -> Self {
-        Self {
-            vtable: 0,
-            _pad0: [0u8; 0xF0],
-            par_member: 0,
-            data_ptr: 0,
-            _pad1: [0u8; 0x20],
-        }
-    }
-}
-
-#[repr(C, packed)]
-struct HomeBannerBlob {
-    blob_flags: u8,
-    member_count: u16,
-    rel_offsets: [u16; 2],
-    m_focused_label: ParMemberStringData,
-    m_show_app_name: ParMemberSimpleData,
-}
-
-impl HomeBannerBlob {
-    const fn new() -> Self {
-        Self {
-            blob_flags: 0,
-            member_count: 2,
-            rel_offsets: [
-                core::mem::offset_of!(Self, m_focused_label) as u16,
-                core::mem::offset_of!(Self, m_show_app_name) as u16,
-            ],
-            m_focused_label: ParMemberStringData::new(HASH_FOCUSED_APP_LABEL, PAR_STR_SUBTYPE_HASH32, 0x0000),
-            m_show_app_name: ParMemberSimpleData::new(HASH_SHOW_APP_NAME, PAR_TYPE_BOOL, 1.0),
-        }
-    }
-}
 
 #[repr(C, align(8))]
 #[derive(Copy, Clone)]
@@ -1447,45 +1328,11 @@ struct NewsAppData {
 
 #[repr(C, align(8))]
 struct FappagesRootData {
-    home_tile: HomeTileData,
     news: NewsAppData,
     ads: [AdItemData; AD_COUNT],
 }
 
 // --- Packed `parStructure` member blobs ---
-
-#[repr(C, packed)]
-struct HomeTileBlob {
-    blob_flags: u8,
-    member_count: u16,
-    rel_offsets: [u16; 5],
-    m_app_id: ParMemberStringData,
-    m_tex_id: ParMemberStringData,
-    m_enabled: ParMemberSimpleData,
-    m_notif: ParMemberSimpleData,
-    m_pulse: ParMemberSimpleData,
-}
-
-impl HomeTileBlob {
-    const fn new() -> Self {
-        Self {
-            blob_flags: 0,
-            member_count: 5,
-            rel_offsets: [
-                core::mem::offset_of!(Self, m_app_id) as u16,
-                core::mem::offset_of!(Self, m_tex_id) as u16,
-                core::mem::offset_of!(Self, m_enabled) as u16,
-                core::mem::offset_of!(Self, m_notif) as u16,
-                core::mem::offset_of!(Self, m_pulse) as u16,
-            ],
-            m_app_id: ParMemberStringData::new(HASH_CELLPHONE_APP_ID, PAR_STR_SUBTYPE_HASH32, 0x0000),
-            m_tex_id: ParMemberStringData::new(HASH_APP_TILED_TEX_ID, PAR_STR_SUBTYPE_HASH64, 0x0002),
-            m_enabled: ParMemberSimpleData::new(HASH_IS_APP_ENABLED, PAR_TYPE_INT32, 1.0),
-            m_notif: ParMemberSimpleData::new(HASH_NOTIFICATION_VISIBLE, PAR_TYPE_BOOL, 0.0),
-            m_pulse: ParMemberSimpleData::new(HASH_TRIGGER_PULSE_ANIM, PAR_TYPE_BOOL, 0.0),
-        }
-    }
-}
 
 #[repr(C, packed)]
 struct AdItemBlob {
@@ -1578,8 +1425,7 @@ impl NewsAppBlob {
 struct FappagesRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 12],
-    m_home_tile: ParMemberStructData,
+    rel_offsets: [u16; 11],
     m_news: ParMemberStructData,
     m_ad0: ParMemberStructData,
     m_ad1: ParMemberStructData,
@@ -1597,9 +1443,8 @@ impl FappagesRootBlob {
     const fn new() -> Self {
         Self {
             blob_flags: 0,
-            member_count: 12,
+            member_count: 11,
             rel_offsets: [
-                core::mem::offset_of!(Self, m_home_tile) as u16,
                 core::mem::offset_of!(Self, m_news) as u16,
                 core::mem::offset_of!(Self, m_ad0) as u16,
                 core::mem::offset_of!(Self, m_ad1) as u16,
@@ -1612,7 +1457,6 @@ impl FappagesRootBlob {
                 core::mem::offset_of!(Self, m_ad8) as u16,
                 core::mem::offset_of!(Self, m_ad9) as u16,
             ],
-            m_home_tile: ParMemberStructData::new_embedded(HASH_FIELD_HOME_TILE),
             m_news: ParMemberStructData::new_embedded(HASH_FIELD_NEWS),
             m_ad0: ParMemberStructData::new_embedded(HASH_FIELD_ADS[0]),
             m_ad1: ParMemberStructData::new_embedded(HASH_FIELD_ADS[1]),
@@ -1633,14 +1477,8 @@ const _: () = {
     assert!(core::mem::size_of::<ParMemberStringData>() == 40);
     assert!(core::mem::size_of::<ParMemberStructData>() == 64);
     assert!(core::mem::size_of::<DynamicListStorage>() == 0x138);
-    assert!(core::mem::size_of::<CParDataModelPropStub>() == 0x128);
-    assert!(core::mem::offset_of!(CParDataModelPropStub, par_member) == 0xF8);
-    assert!(core::mem::offset_of!(CParDataModelPropStub, data_ptr) == 0x100);
     assert!(core::mem::offset_of!(UiDataModelPathBuf, hashes) == 0x10);
     assert!(core::mem::offset_of!(UiDataModelPathBuf, count) == 0xD0);
-    assert!(core::mem::offset_of!(PathDataContext, path) == 0x10);
-    assert!(core::mem::offset_of!(UiItemDesc, data_context) == 0x18);
-    assert!(core::mem::offset_of!(UiItemDesc, template_hash) == 0x20);
 };
 
 // --- Static instances ---
@@ -1670,14 +1508,6 @@ const fn init_ads_data() -> [AdItemData; AD_COUNT] {
 }
 
 static ROOT_DATA: SyncCell<FappagesRootData> = SyncCell::new(FappagesRootData {
-    home_tile: HomeTileData {
-        cellphone_app_id: FAPPAGES_APP_ID,
-        is_app_enabled: 1,
-        app_tiled_tex_id: TEX_APP_ICON_FAPPAGES,
-        notification_visible: 1,
-        trigger_pulse_anim: 0,
-        _pad: [0; 6],
-    },
     news: NewsAppData {
         enable_inputs: 1,
         _pad: [0; 3],
@@ -1699,45 +1529,9 @@ static ROOT_DATA: SyncCell<FappagesRootData> = SyncCell::new(FappagesRootData {
 
 static DYNAMIC_LIST_VTABLE_CLONE: SyncCell<[usize; 24]> = SyncCell::new([0usize; 24]);
 
-static HOME_BANNER_DATA: SyncCell<HomeBannerData> = SyncCell::new(HomeBannerData {
-    focused_app_label: TXT_FAPPAGES_APP_NAME,
-    show_app_name: 1,
-    _pad: [0; 3],
-});
-static HOME_BANNER_BLOB: SyncCell<HomeBannerBlob> = SyncCell::new(HomeBannerBlob::new());
-static HOME_BANNER_STATIC: SyncCell<ParStructureStaticData<2>> = SyncCell::new(ParStructureStaticData {
-    par_struct: 0,
-    blob_ptr: 0,
-    struct_name_hash: HASH_STRUCT_HOME_BANNER,
-    struct_size: core::mem::size_of::<HomeBannerData>() as u32,
-    flags: 0x0180,
-    member_offsets: [
-        core::mem::offset_of!(HomeBannerData, focused_app_label) as u32,
-        core::mem::offset_of!(HomeBannerData, show_app_name) as u32,
-    ],
-});
-static BANNER_LABEL_PROP: SyncCell<CParDataModelPropStub> = SyncCell::new(CParDataModelPropStub::zeroed());
-static BANNER_SHOW_PROP: SyncCell<CParDataModelPropStub> = SyncCell::new(CParDataModelPropStub::zeroed());
-
-static HOME_TILE_BLOB: SyncCell<HomeTileBlob> = SyncCell::new(HomeTileBlob::new());
 static AD_ITEM_BLOB: SyncCell<AdItemBlob> = SyncCell::new(AdItemBlob::new());
 static NEWS_APP_BLOB: SyncCell<NewsAppBlob> = SyncCell::new(NewsAppBlob::new());
 static ROOT_BLOB: SyncCell<FappagesRootBlob> = SyncCell::new(FappagesRootBlob::new());
-
-static HOME_TILE_STATIC: SyncCell<ParStructureStaticData<5>> = SyncCell::new(ParStructureStaticData {
-    par_struct: 0,
-    blob_ptr: 0,
-    struct_name_hash: HASH_STRUCT_HOME_TILE,
-    struct_size: core::mem::size_of::<HomeTileData>() as u32,
-    flags: 0x0180,
-    member_offsets: [
-        core::mem::offset_of!(HomeTileData, cellphone_app_id) as u32,
-        core::mem::offset_of!(HomeTileData, app_tiled_tex_id) as u32,
-        core::mem::offset_of!(HomeTileData, is_app_enabled) as u32,
-        core::mem::offset_of!(HomeTileData, notification_visible) as u32,
-        core::mem::offset_of!(HomeTileData, trigger_pulse_anim) as u32,
-    ],
-});
 
 static AD_ITEM_STATIC: SyncCell<ParStructureStaticData<5>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
@@ -1776,14 +1570,13 @@ static NEWS_APP_STATIC: SyncCell<ParStructureStaticData<12>> = SyncCell::new(Par
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<12>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<11>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_FAPPAGES,
     struct_size: core::mem::size_of::<FappagesRootData>() as u32,
     flags: 0x0180,
     member_offsets: [
-        core::mem::offset_of!(FappagesRootData, home_tile) as u32,
         core::mem::offset_of!(FappagesRootData, news) as u32,
         (core::mem::offset_of!(FappagesRootData, ads) + 0 * core::mem::size_of::<AdItemData>()) as u32,
         (core::mem::offset_of!(FappagesRootData, ads) + 1 * core::mem::size_of::<AdItemData>()) as u32,
@@ -1811,6 +1604,10 @@ pub fn set_enabled(on: bool) {
     }
 }
 
+pub(crate) fn registered() -> bool {
+    REGISTERED.load(Ordering::Acquire)
+}
+
 #[inline]
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Acquire) && crate::is_enabled()
@@ -1819,11 +1616,6 @@ pub fn is_enabled() -> bool {
 #[inline]
 pub fn should_expose_fappages() -> bool {
     is_enabled() && UNLOCKED_CACHED.load(Ordering::Acquire)
-}
-
-#[inline]
-pub fn clear_tile_focus() {
-    TILE_FOCUSED.store(false, Ordering::Release);
 }
 
 #[inline]
@@ -2226,52 +2018,6 @@ pub fn ensure_registered_ui_thread() -> bool {
             return false;
         };
 
-        let Some(tile_ps) =
-            register_par_structure(b, HOME_TILE_STATIC.get(), HOME_TILE_BLOB.get() as *mut u8, rw_attr_ptr)
-        else {
-            REGISTERING.store(false, Ordering::Release);
-            return false;
-        };
-        if let Some(banner_ps) =
-            register_par_structure(b, HOME_BANNER_STATIC.get(), HOME_BANNER_BLOB.get() as *mut u8, rw_attr_ptr)
-        {
-            // Verified `parStructure::AddMember` (`0x14405D470`): `[ps+0x20]` = `parMember**`, `[ps+0x28]` = `u16 count`.
-            let members_ptr = rd::<usize>(banner_ps + 0x20).unwrap_or(0);
-            let member_count = rd::<u16>(banner_ps + 0x28).unwrap_or(0);
-            if is_valid_ptr(members_ptr) && member_count >= 2 {
-                let m_label = rd::<usize>(members_ptr).unwrap_or(0);
-                let m_show = rd::<usize>(members_ptr + 8).unwrap_or(0);
-                if is_valid_ptr(m_label) && is_valid_ptr(m_show) {
-                    let banner_data = HOME_BANNER_DATA.get();
-                    let label_prop = &mut *BANNER_LABEL_PROP.get();
-                    label_prop.vtable = b + RVA_CPAR_DATAMODEL_PROP_VTABLE;
-                    label_prop.par_member = m_label;
-                    label_prop.data_ptr = core::ptr::addr_of!((*banner_data).focused_app_label) as usize;
-
-                    let show_prop = &mut *BANNER_SHOW_PROP.get();
-                    show_prop.vtable = b + RVA_CPAR_DATAMODEL_PROP_VTABLE;
-                    show_prop.par_member = m_show;
-                    show_prop.data_ptr = core::ptr::addr_of!((*banner_data).show_app_name) as usize;
-
-                    let build_path: unsafe extern "win64" fn(*mut [u32; 2], *const u32, usize) =
-                        core::mem::transmute(b + RVA_UI_DATAMODEL_BUILD_PATH);
-                    let mut pair_label = [0u32; 2];
-                    let path_label = [HASH_UI_HOMESCREEN_APP, HASH_FOCUSED_APP_LABEL];
-                    build_path(&mut pair_label, path_label.as_ptr(), path_label.len());
-                    let mut pair_show = [0u32; 2];
-                    let path_show = [HASH_UI_HOMESCREEN_APP, HASH_SHOW_APP_NAME];
-                    build_path(&mut pair_show, path_show.as_ptr(), path_show.len());
-                    PAIR_HS_LABEL_SUB.store(pair_label[1], Ordering::Release);
-                    PAIR_HS_SHOW_SUB.store(pair_show[1], Ordering::Release);
-                    BANNER_PROPS_READY.store(true, Ordering::Release);
-                    tracing::info!(
-                        "intimacy/fappages: home banner props ready (label_sub={:#010x}, show_sub={:#010x})",
-                        pair_label[1],
-                        pair_show[1]
-                    );
-                }
-            }
-        }
         let Some(ad_ps) =
             register_par_structure(b, AD_ITEM_STATIC.get(), AD_ITEM_BLOB.get() as *mut u8, rw_attr_ptr)
         else {
@@ -2290,7 +2036,6 @@ pub fn ensure_registered_ui_thread() -> bool {
         };
 
         let rb = ROOT_BLOB.get();
-        core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_home_tile.structure_ptr), tile_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_news.structure_ptr), news_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_ad0.structure_ptr), ad_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_ad1.structure_ptr), ad_ps as u64);
@@ -2347,116 +2092,9 @@ fn notify_datamodel_property(path: &[u32]) {
     }
 }
 
-/// Triggers the game's native `UIDataModelMgr` refresh of `UiHomeScreenApp._showAppName` and
-/// `UiHomeScreenApp._appHomeScreenFocusedAppLabel` so `GRD_AppName` / `TXT_AppName` immediately
-/// re-sync via `hook_ui_datamodel_push_prop` (`0x14100AE30`).
-#[inline]
-fn refresh_homescreen_banner() {
-    notify_datamodel_property(&[HASH_UI_HOMESCREEN_APP, HASH_SHOW_APP_NAME]);
-    notify_datamodel_property(&[HASH_UI_HOMESCREEN_APP, HASH_FOCUSED_APP_LABEL]);
-}
-
-/// Sets or clears the native home screen `TXT_AppName` / `GRD_AppName` banner override shared by
-/// our injected custom phone apps (Fappages & Pester). Passing `Some(label_hash)` displays that
-/// localized app name; passing `None` immediately restores Rockstar's real `UiHomeScreenApp` state.
-pub fn set_custom_home_banner(label_hash: Option<u32>) {
-    match label_hash {
-        Some(h) => {
-            CUSTOM_BANNER_LABEL.store(h, Ordering::Release);
-            unsafe {
-                (*HOME_BANNER_DATA.get()).focused_app_label = h;
-                (*HOME_BANNER_DATA.get()).show_app_name = 1;
-            }
-            refresh_homescreen_banner();
-        }
-        None => {
-            if CUSTOM_BANNER_LABEL.swap(0, Ordering::AcqRel) != 0 {
-                refresh_homescreen_banner();
-            }
-        }
-    }
-}
-
-/// Detour of `UIDataModel::PushPropertyToTarget` (`0x14100AE30`).
-/// While a custom home screen tile (Fappages or Pester) is focused (`CUSTOM_BANNER_LABEL != 0`),
-/// substitutes our real `CParDataModelProperty` stand-ins (`"Fappages"` / `"Pester"` / `true`) for
-/// `UiHomeScreenApp._appHomeScreenFocusedAppLabel` and `UiHomeScreenApp._showAppName` without ever
-/// mutating Rockstar's GC script heap or redirecting any vanilla `SCRN_HomeScreen` bindings.
-pub unsafe extern "win64" fn hook_ui_datamodel_push_prop(
-    group_count: u32,
-    groups: usize,
-    source_prop: usize,
-    source_pair: *const [u32; 2],
-    target_p0: u32,
-    target_p1: u32,
-) {
-    let mut effective_prop = source_prop;
-    let banner_lbl = CUSTOM_BANNER_LABEL.load(Ordering::Acquire);
-    if banner_lbl != 0
-        && BANNER_PROPS_READY.load(Ordering::Acquire)
-        && is_valid_ptr(source_pair as usize)
-    {
-        let pair = unsafe { *source_pair };
-        if pair[0] == HASH_UI_HOMESCREEN_APP {
-            if pair[1] == PAIR_HS_LABEL_SUB.load(Ordering::Acquire) {
-                unsafe { (*HOME_BANNER_DATA.get()).focused_app_label = banner_lbl };
-                effective_prop = BANNER_LABEL_PROP.get() as usize;
-                if LOGGED_BANNER_PUSHES.fetch_add(1, Ordering::Relaxed) < 12 {
-                    tracing::info!(
-                        "intimacy/fappages: pushed native TXT_AppName -> {banner_lbl:#010x} (target={target_p0:#010x}:{target_p1:#010x})"
-                    );
-                }
-            } else if pair[1] == PAIR_HS_SHOW_SUB.load(Ordering::Acquire) {
-                effective_prop = BANNER_SHOW_PROP.get() as usize;
-                if LOGGED_BANNER_PUSHES.fetch_add(1, Ordering::Relaxed) < 12 {
-                    tracing::info!(
-                        "intimacy/fappages: pushed native GRD_AppName.Visible -> true (target={target_p0:#010x}:{target_p1:#010x})"
-                    );
-                }
-            }
-        }
-    }
-    let orig = ORIG_UI_DATAMODEL_PUSH_PROP.load(Ordering::Acquire);
-    if orig == 0 {
-        return;
-    }
-    let f: unsafe extern "win64" fn(u32, usize, usize, *const [u32; 2], u32, u32) =
-        unsafe { core::mem::transmute(orig) };
-    unsafe { f(group_count, groups, effective_prop, source_pair, target_p0, target_p1) };
-}
-
 // =================================================================================================
 // Native Hooks Called Cleanly From `phone.rs` (Zero Duplicate Detours!)
 // =================================================================================================
-
-/// Injects our native Fappages `app_tile` at the end of `UiHomeScreenApp._homeScreenDynamicAppList`.
-pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize) {
-    TILE_FOCUSED.store(false, Ordering::Release);
-    if !should_expose_fappages() || !ensure_registered_ui_thread() {
-        return;
-    }
-    let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    let mut ctx = PathDataContext {
-        vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
-        refcount: 1,
-        _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_HOME_TILE),
-    };
-    ctx.path.fix_span_ptr();
-    let desc = UiItemDesc {
-        _unused: [0; 3],
-        data_context: (&ctx as *const PathDataContext) as usize,
-        template_hash: 0, // DefaultType = phone/app_homescreen/controls/app_tile
-        _pad: 0,
-        is_selected: 0,
-        _pad2: [0; 7],
-    };
-    let create_item: unsafe extern "win64" fn(usize, usize, *const UiItemDesc, u32) =
-        unsafe { core::mem::transmute(b + RVA_UI_ITEM_CREATOR_CREATE_ITEM) };
-    unsafe { create_item(creator, container, &desc, count_before) };
-    let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    tracing::info!("intimacy/fappages: injected native Fappages home screen tile (count {count_before} -> {count_after})");
-}
 
 #[inline]
 fn is_fappages_news_prop(prop_hash: u32) -> bool {
@@ -2565,6 +2203,46 @@ enum FeedAction {
     ExitFeed,
 }
 
+fn launch_from_home() -> bool {
+    FOCUSED_AD_IDX.store(0, Ordering::Release);
+    sync_roster_for_protagonist(is_lucia_mode());
+    load_ad_into_details(0);
+    apply_stock_news_overrides(true);
+    VIEW_STATE.store(FappagesView::Feed as u8, Ordering::Release);
+    let ok = request_cellphone_transition(TRANS_TO_APP_NEWS);
+    if !ok {
+        apply_stock_news_overrides(false);
+        VIEW_STATE.store(FappagesView::Closed as u8, Ordering::Release);
+    }
+    tracing::info!("intimacy/fappages: launched VISE Fappages tile (ok={ok})");
+    ok
+}
+
+pub(crate) fn pump_vise_home_app() {
+    let desired = should_expose_fappages();
+    let launched = crate::vise_bridge::pump_phone_app(
+        crate::vise_bridge::PhoneApp::Fappages,
+        desired,
+        "visf.fappages",
+        "Fappages",
+        TEX_APP_ICON_FAPPAGES,
+    );
+    if launched {
+        PENDING_VISE_LAUNCH.store(true, Ordering::Release);
+    }
+    if !desired {
+        PENDING_VISE_LAUNCH.store(false, Ordering::Release);
+    }
+    if PENDING_VISE_LAUNCH.load(Ordering::Acquire)
+        && registered()
+        && desired
+        && VIEW_STATE.load(Ordering::Acquire) == FappagesView::Closed as u8
+        && launch_from_home()
+    {
+        PENDING_VISE_LAUNCH.store(false, Ordering::Release);
+    }
+}
+
 /// Pure classifier for `app_news_main` (`FappagesView::Feed`) events (unit-tested offline).
 /// Checks `EXIT` **before** `EV_TYPE_ITEM_SELECTED` because the game's `uiScreenHotkeyBehavior` emits
 /// `event_hash == EV_TYPE_ITEM_SELECTED (0xB841_988C)` with `hash_param == EXIT (0x728E_4B44)` on Back!
@@ -2599,43 +2277,8 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
 
     let view = VIEW_STATE.load(Ordering::Acquire);
 
-    // 1. Home screen focus & launch for our Fappages tile (`FAPPAGES_APP_ID = CI_JOAAT("DATING")`)
+    // Home tile focus and launch are owned by VISE.
     if view == FappagesView::Closed as u8 {
-        if event_hash == EV_TYPE_ITEM_FOCUSED {
-            if hash_param == FAPPAGES_APP_ID {
-                crate::pester::clear_tile_focus();
-                TILE_FOCUSED.store(true, Ordering::Release);
-                set_custom_home_banner(Some(TXT_FAPPAGES_APP_NAME));
-                tracing::info!("intimacy/fappages: home screen tile focused (Fappages) -> refreshing native app name banner");
-                // Swallow so Rockstar's 10-app home screen script does not blank out `_appHomeScreenFocusedAppLabel`
-                // or hide `_showAppName` for our injected custom tiles.
-                return true;
-            } else if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
-                if !crate::pester::is_own_app(hash_param) {
-                    set_custom_home_banner(None);
-                }
-            }
-            return false;
-        }
-        let is_launch = hash_param == EV_LAUNCH_FOCUSED_CI
-            || hash_param == EV_LAUNCH_FOCUSED_CS
-            || event_hash == EV_LAUNCH_FOCUSED_CI
-            || event_hash == EV_LAUNCH_FOCUSED_CS;
-        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && hash_param == FAPPAGES_APP_ID;
-        if (is_launch && TILE_FOCUSED.load(Ordering::Acquire)) || is_direct_click {
-            if ensure_registered_ui_thread() {
-                TILE_FOCUSED.store(false, Ordering::Release);
-                set_custom_home_banner(None);
-                FOCUSED_AD_IDX.store(0, Ordering::Release);
-                sync_roster_for_protagonist(is_lucia_mode());
-                load_ad_into_details(0);
-                apply_stock_news_overrides(true);
-                VIEW_STATE.store(FappagesView::Feed as u8, Ordering::Release);
-                let ok = request_cellphone_transition(TRANS_TO_APP_NEWS);
-                tracing::info!("intimacy/fappages: launched Fappages Backpage feed via to_app_news (ok={ok})");
-                return true;
-            }
-        }
         return false;
     }
 
@@ -2739,16 +2382,12 @@ pub fn tick() {
         tracing::info!("intimacy/fappages: gate state -> unlocked={unlocked}");
     }
     if !unlocked {
-        TILE_FOCUSED.store(false, Ordering::Release);
         close_fappages_state();
         return;
     }
 
-    // If the player pocketed the phone, clear stale home tile focus & restore vanilla News labels.
+    // If the player pocketed the phone, restore the vanilla News screen state.
     if !is_cellphone_active() {
-        if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
-            set_custom_home_banner(None);
-        }
         if is_open() {
             close_fappages_state();
         }
@@ -2959,11 +2598,6 @@ mod tests {
 
     #[test]
     fn datamodel_and_transition_hashes_match_verified_game_strings() {
-        assert_eq!(HASH_UI_HOMESCREEN_APP, joaat_cs("UiHomeScreenApp"));
-        assert_eq!(HASH_HOMESCREEN_DYNAMIC_APP_LIST, joaat_cs("_homeScreenDynamicAppList"));
-        assert_eq!(HASH_FOCUSED_APP_LABEL, joaat_cs("_appHomeScreenFocusedAppLabel"));
-        assert_eq!(HASH_SHOW_APP_NAME, joaat_cs("_showAppName"));
-        assert_eq!(HASH_STRUCT_HOME_BANNER, joaat_cs("FappagesHomeBanner"));
         assert_eq!(HASH_UI_NEWS_APP, joaat_cs("UiNewsApp"));
         assert_eq!(HASH_ITEM_SOURCE_ARTICLES_LIST, joaat_cs("_itemSourceArticlesList"));
         assert_eq!(HASH_DETAILS_HEADER_TEXT, joaat_cs("_detailsViewHeaderText"));
@@ -2971,7 +2605,6 @@ mod tests {
         assert_eq!(HASH_DETAILS_AUTHOR_NAME, joaat_cs("_detailsViewAuthorName"));
         assert_eq!(HASH_DETAILS_BODY_TEXT, joaat_cs("_detailsViewBodyText"));
         assert_eq!(HASH_ROOT_FAPPAGES, joaat_cs("FappagesRoot"));
-        assert_eq!(HASH_FIELD_HOME_TILE, joaat_cs("_homeTile"));
         assert_eq!(HASH_FIELD_NEWS, joaat_cs("_news"));
         assert_eq!(HASH_TPL_BREAKING_NEWS_CI, joaat_ci("BreakingNews"));
         assert_eq!(HASH_TPL_STANDARD_CI, joaat_ci("Standard"));
@@ -3041,7 +2674,6 @@ mod tests {
 
     #[test]
     fn feed_exit_never_reopens_focused_ad_when_hotkey_sends_item_selected() {
-        assert_eq!(FAPPAGES_APP_ID, joaat_ci("DATING"));
         // the game's Back hotkey sends `EV_TYPE_ITEM_SELECTED` with `hash_param == EXIT`: MUST exit, NEVER open!
         assert_eq!(classify_feed_event(EV_TYPE_ITEM_SELECTED, EV_EXIT_CI, 8), FeedAction::ExitFeed);
         assert_eq!(classify_feed_event(EV_TYPE_ITEM_SELECTED, EV_EXIT_CS, 8), FeedAction::ExitFeed);

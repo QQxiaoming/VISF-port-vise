@@ -12,6 +12,26 @@
 4. VISE Game UI 缺失关键能力时插件拒绝启动、明确报错，不伪装成功；
 5. 深层动画、骨骼、服装、任务、摄像机、DualSense 等没有公开 VISE API 的功能继续由 VISF 专用实现负责，但 Hook 仍通过 VISE Host 注册。
 
+## 1.1 不修改用户存档原则
+
+VISF **不得读取、写入或间接修改用户游戏存档**。
+
+- 禁止使用 VISE `save_data_get/save_data_set` 存放 VISF 数据；
+- 禁止借助 VISE/原生 API 修改 story save、autosave、mission flags 或存档内任何字段；
+- 禁止让插件功能、联系人、设置或状态依赖某份存档被修改；
+- 插件自有状态只能使用独立目录、配置文件或进程内状态，且不得接管/替换用户存档文件；
+- Strangers 保持独立 `people.txt` 与照片文件，不写入 VISE/game save；
+- 如未来功能必须持久化，先以“不触碰游戏存档”为前提重新设计；不得为方便实现破坏该原则。
+
+## 1.2 VISE 资源生命周期原则
+
+任何由 VISF native plugin 通过 VISE Game UI 注册的 Prompt、Group、Page、Phone App 或 Contact 都必须满足：
+
+1. 仅在 VISE script thread 注册、轮询、移除；
+2. 禁止在 worker-thread `vise_plugin_shutdown` 中假定 Game UI remove 能成功；
+3. 设置关闭或功能 gate 关闭时，下一次 script tick 必须重试 cleanup，transient `UNAVAILABLE` 不得丢失 handle；
+4. 热重载前必须有 VISE 提供的 script-thread pre-shutdown/owner-cleanup 回调；当前 Host 仅在 worker-thread shutdown 后清除 tick，因此 native owner reload cleanup 尚未满足完整验收。
+
 这不是临时兼容层，而是本分支主动删除独立加载器兼容负担，只保留 VISE 运行模型。
 
 ---
@@ -184,7 +204,14 @@ VISE 标准可选：
 - `ModalDialogFeed` 仅保留给任务剧情暂停；
 - `TargetedInteraction` 后续动作菜单接 VISE Group。
 
-优先级：**已完成（剧情选择例外）**。
+人物锁定后的 Flirt / Flirt Chat 动作选择已迁到 VISE `group_show/group_poll/group_close`：
+
+- Group 只在 VISE script thread 打开、轮询和关闭；
+- 四个选项以内直接映射到 1-based stable choice；
+- Group 选择或关闭都会清理独占状态，不再经过 `ModalDialogFeed`；
+- Story/Mandy 的剧情暂停选择仍保留原生 Modal。
+
+优先级：**已完成（剧情选择例外，Targeted Group 已接入）**。
 
 ### P2：手机 Home App 注册和启动
 
@@ -214,7 +241,16 @@ VISE 标准接口：
 - Home Grid 是其他 mod 最容易冲突的区域；
 - 先迁移 tile 注册即可显著降低同类 mod 冲突。
 
-优先级：**高，但应用内页面仍需分阶段**。
+已迁移：
+
+- Fappages、Pester、Strangers 由 VISE `phone_app_add/remove/poll` 管理；
+- 只在 VISE script thread 注册、移除和消费 launch edge；
+- tile label 通过统一本地化边界传入 VISE；
+- 已删除 `UIItemCreator::OnFullRefresh` Home Grid 追加路径；
+- 已删除 Home focus/banner 的 `UIDataModel::PushPropertyToTarget` Hook；
+- `News` / `Dating` 应用内页面和 stock screen redirect 保持不变。
+
+优先级：**已完成，应用内 DataModel 页面保留**。
 
 ### P2：联系人注册、选择与呼叫
 
@@ -243,7 +279,15 @@ VISE 标准接口：
 
 不要一次迁移整个聊天页面。
 
-优先级：**高；先迁联系人注册与事件消费**。
+已迁移：
+
+- Lucia 的 6 位 story contact 通过 VISE `phone_contact_callable_add/remove/poll` 注册与清理；
+- contact 名称、预览、头像由同一 VISE contact row 承载；
+- VISE Select/Call 事件直接进入现有 WhatUp! chat 状态机；
+- 旧 Contacts `UIItemCreator` 注入和 story contact parStructure 已删除；
+- 自定义 WhatUp! conversation、chatroom、消息、照片继续保留专用 DataModel Hook。
+
+优先级：**已完成；聊天页面保留现有实现**。
 
 ### P2：保存数据
 
@@ -257,14 +301,9 @@ VISE 提供：
 - `save_data_get`
 - `save_data_set`
 
-可评估将 Stranger 联系人元数据迁入 story save blob：
+结论：**不得使用**。即使 VISE 提供 story save blob，也不允许 VISF 将联系人、设置、进度或其他状态写入游戏存档。Strangers 只使用独立 `people.txt` 与照片文件。
 
-- 最大 16 个名称；
-- 每个 blob 4096 bytes；
-- 需要保持现有 `people.txt` 的导入兼容；
-- 大量照片/纹理仍不应进入 save blob。
-
-优先级：**中高；提升存档和其他 mod 的兼容性，但需版本迁移设计**。
+优先级：**明确禁止；维持现有外部数据存储**。
 
 ### P2：图片与纹理
 
@@ -309,6 +348,13 @@ VISE 提供：
 - 不要只替换样式而丢失实体 blip 的更新语义。
 
 优先级：**中**。
+
+当前迁移阻塞：
+
+1. VISE 尚未提供 native caller 的 script-thread pre-shutdown/owner cleanup，热重载可能保留已注册 Phone App/Contact/Prompt；
+2. 在该生命周期缺口解决前，不继续增加新的 VISE 注册资源（含 Map Style/Sprite）；
+3. 下一步先完成禁用/再启用、Hot reload、transition failure 和 transient `UNAVAILABLE` 的运行验证；
+4. 同步确认 News/Dating DataModel 注册只发生在 UI-thread Home refresh。
 
 ### P3：文本服务
 
@@ -359,11 +405,11 @@ VISE 提供：
 1. **VISE Bridge**：作为插件启动强依赖，建立 capability/probe。
 2. **Toast**：已完成并删除旧 Feed Toast。
 3. **Prompt**：Phone Book、Targeted Person、Companion、Furniture、Car、Escort 已迁移；仅自定义组合键保留专用实现。
-4. **Targeted Interaction Group**：人物锁定入口已由 VISE Prompt 托管，下一步接 `group_show/poll/close`。
+4. **Targeted Interaction Group**：已完成；人物锁定入口和 Flirt 动作选择分别由 VISE Prompt/Group 托管。
 5. **通用 Page/Modal**：非任务剧情选择已迁 `page_show`；仅 Mandy mission 保留 Modal。
-6. **Phone Home Tile**：Fappages/Pester/Strangers 只迁 Home 注册和 Launch。
-7. **Phone Contact API**：联系人增加/删除和事件轮询。
-8. **Picture/Text/Save**：按增量方式迁移。
+6. **Phone Home Tile**：已完成；Fappages/Pester/Strangers 的 Home 注册、移除和 Launch 由 VISE 管理。
+7. **Phone Contact API**：已完成；Lucia story contacts 的注册、移除、Select/Call 轮询由 VISE 管理。
+8. **Picture/Text**：固定照片 slot 和 stock text replacement 暂保留；Save Data 明确不迁移。
 9. **Map Style**：替换视觉注册，不替换现有 blip 生命周期。
 10. **保留深层系统**：动画、任务、服装、相机、触觉继续使用专用兼容 Hook。
 
@@ -404,7 +450,7 @@ VISE 提供：
 5. Objective provider；
 6. 自定义 stock phone screen 的深层 DataModel 结构。
 
-`vise_bridge.rs` 已作为 VISE-only 启动依赖完成，Toast 已验证桥接生命周期。下一阶段从普通 Prompt 的单槽迁移继续。
+`vise_bridge.rs` 已作为 VISE-only 启动依赖完成，Toast、Prompt、Page、Targeted Group、Phone Home Tile 与 Contact 均已接入。Save Data 因不得影响用户存档而永久排除。下一阶段迁移 Map Style/Sprite。
 
 ---
 

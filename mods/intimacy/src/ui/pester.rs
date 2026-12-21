@@ -1,10 +1,8 @@
 //! **Pester** — 100% Native in-game Canon Dating App (`app_dating` / `UiDatingApp`) for VISF.
 //!
 //! Coexists cleanly alongside **Fappages** (`app_news`) and **Mandy Bootycall** (`WhatUp!`):
-//! - Injects a native `"Pester"` app tile onto Jason's smartphone home screen
-//!   (`UiHomeScreenApp._homeScreenDynamicAppList` -> `app_tile`, `_cellphoneAppId = CI_JOAAT("PESTER")`,
-//!   custom Tinder-style flame icon `0x59F8_0CD8_5776_D231` packed into unused `APP_ICON_CRYPTO`
-//!   slot in `ttdb_ui.ttpf`).
+//! - Registers native `"Pester"` and `"Strangers"` Home tiles through VISE Game UI using the
+//!   existing title texture keys; VISE owns Home Grid insertion, focus, and launch events.
 //! - Uses the game's actual canon `app_dating` (`to_app_dating = 0xC1B3_C5BE`) flow:
 //!   - `SCRN_App_Dating_Main` (`UiDatingApp`): full-screen vertical swipe card with custom AI-generated
 //!     Vice City `512×1024` profile photo (`_profileTiledTextureId`), name/age (`_profileNameText`),
@@ -29,8 +27,7 @@ use crate::math::Vec3;
 use crate::rva::{
     ActiveProtagonist, RVA_CREATE_PAR_DATAMODEL_NODE, RVA_PAR_ATTR_BINDING_RW, RVA_PAR_ATTR_BINDING_RW_VTABLE,
     RVA_PAR_DATAMODEL_BIND, RVA_PAR_MANAGER_PTR, RVA_PAR_REGISTER_STATIC, RVA_UI_DATAMODEL_BUILD_PATH,
-    RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP, RVA_UI_DATAMODEL_REGISTER_ROOT,
-    RVA_UI_ITEM_CREATOR_CREATE_ITEM, RVA_UI_PATH_DATA_CONTEXT_VTABLE, active_protagonist, base, is_cellphone_active,
+    RVA_UI_DATAMODEL_MGR_PTR, RVA_UI_DATAMODEL_NOTIFY_PROP,     RVA_UI_DATAMODEL_REGISTER_ROOT, active_protagonist, base, is_cellphone_active,
     is_on_mission, is_ped_live, is_valid_ptr, local_player_ped, rd, request_cellphone_transition,
 };
 use crate::undress::{
@@ -1474,7 +1471,6 @@ const PESTER_MALE_NUDE_PROFILES: [MaleNudeProfile; MALE_PROFILE_COUNT] = [
 static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
 /// The app was last opened from the Strangers tile: cards and chats come from the saved strangers.
 static STRANGERS_MODE: AtomicBool = AtomicBool::new(false);
-static STRANGERS_TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
 static REMOVE_ARMED_CARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 static REMOVE_ARMED_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -1540,36 +1536,17 @@ const HASH_PROFILE_TILED_TEX_ID: u32 = 0xFD5B_009D; // CS_JOAAT("_profileTiledTe
 const HASH_FRONT_PROFILE_TILED_TEX_ID: u32 = 0x857E_791E; // CS_JOAAT("_frontProfileTiledTextureId")
 const HASH_REAR_PROFILE_TILED_TEX_ID: u32 = 0x319A_7625; // CS_JOAAT("_rearProfileTiledTextureId")
 
-// Native `app_tile` fields
-const HASH_CELLPHONE_APP_ID: u32 = 0x6F05_0917; // CS_JOAAT("_cellphoneAppId")
-const HASH_APP_TILED_TEX_ID: u32 = 0xB650_AEA9; // CS_JOAAT("_appTiledTextureId")
-const HASH_IS_APP_ENABLED: u32 = 0xEA35_08CA; // CS_JOAAT("_isAppEnabled")
-const HASH_NOTIFICATION_VISIBLE: u32 = 0xF43E_B017; // CS_JOAAT("_notificationVisible")
-const HASH_TRIGGER_PULSE_ANIM: u32 = 0x5FEF_3696; // CS_JOAAT("_triggerPulseAnimation")
-
 // Our registered DataModel root & embedded `PAR_TYPE_STRUCT` children
 pub const HASH_ROOT_PESTER: u32 = 0x37EE_DA44; // CS_JOAAT("PesterRoot")
-const HASH_STRUCT_PESTER_TILE: u32 = 0x3CCC_0232; // CS_JOAAT("PesterHomeTile")
 const HASH_STRUCT_PESTER_DATING: u32 = 0x9A36_E4DF; // CS_JOAAT("PesterDatingApp")
-pub const HASH_FIELD_PESTER_TILE: u32 = 0xB9ED_868A; // CS_JOAAT("_pesterTile")
 const HASH_FIELD_DATING: u32 = 0x1AA6_B381; // CS_JOAAT("_dating")
 
-/// Unique app ID for Pester's home screen tile (`CI_JOAAT("PESTER") = 0xD6DF_6B4A`), disjoint from
-/// Fappages (`0x8E8B_4A97`) and all stock home screen apps.
-pub const PESTER_APP_ID: u32 = 0xD6DF_6B4A;
-/// Home screen id of the Strangers tile: CI_JOAAT("STRANGERS").
-const STRANGERS_APP_ID: u32 = 0xC36F_58B5;
-const HASH_FIELD_STRANGERS_TILE: u32 = 0xF69B_A673; // CS_JOAAT("_strangersTile")
 /// The mod supplies the Strangers artwork for this unused app icon in memory.
 const TEX_APP_ICON_STRANGERS: u64 = 0x7F76_BAFA_77B6_7264;
 const TXT_STRANGERS_APP_NAME: u32 = 0xBEBE_5402;
 const STRANGER_LABEL_ROW: u32 = 128;
 
 // Cellphone `UIScriptEvent` & transition hashes (verified in `d24831fcada6f813.zmt` & `3e82adb79cb1e9d6.zmt`)
-const EV_TYPE_ITEM_FOCUSED: u32 = 0x9847_50E7;
-const EV_TYPE_ITEM_SELECTED: u32 = 0xB841_988C;
-const EV_LAUNCH_FOCUSED_CI: u32 = 0xE15D_E0A1; // CI_JOAAT("LaunchFocusedApp")
-const EV_LAUNCH_FOCUSED_CS: u32 = 0x9C7D_AD63; // CS_JOAAT("LaunchFocusedApp")
 const EV_LIKE_CI: u32 = 0xAA1C_8D48; // CI_JOAAT("LIKE")
 const EV_LIKE_CS: u32 = 0x2AE6_3171; // CS_JOAAT("LIKE")
 const EV_DISLIKE_CI: u32 = 0xE23D_65CC; // CI_JOAAT("DISLIKE")
@@ -1592,8 +1569,6 @@ const TXT_PESTER_OCC_BASE: u32 = 0xBEBE_6200; // +0..255
 const TXT_PESTER_BIO_BASE: u32 = 0xBEBE_6300; // +0..255
 const TXT_PESTER_MATCHED_BASE: u32 = 0xBEBE_6400; // +0..255
 
-const PAR_TYPE_BOOL: u8 = 0x00;
-const PAR_TYPE_INT32: u8 = 0x05;
 const PAR_TYPE_STRING: u8 = 0x0B;
 const PAR_TYPE_STRUCT: u8 = 0x0C;
 const PAR_STR_SUBTYPE_HASH32: u8 = 0x07;
@@ -1618,8 +1593,8 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 static REGISTERING: AtomicBool = AtomicBool::new(false);
 static LOGGED_REG_FAIL: AtomicBool = AtomicBool::new(false);
 
-static TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
 static VIEW_STATE: AtomicU8 = AtomicU8::new(PesterView::Closed as u8);
+static PENDING_VISE_LAUNCH: AtomicU8 = AtomicU8::new(0);
 static ACTIVE_PROFILE_IDX: AtomicI32 = AtomicI32::new(0);
 static CARD_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
 static MATCH_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
@@ -1632,38 +1607,6 @@ static LOGGED_UNHANDLED: AtomicU32 = AtomicU32::new(0);
 // =================================================================================================
 // `rage::parStructure` ABI (Identical to Live-Verified `fappages.rs`)
 // =================================================================================================
-
-#[repr(C, packed)]
-#[derive(Copy, Clone)]
-struct ParMemberSimpleData {
-    extra_attributes: u64,
-    extra_data: u64,
-    offset: u64,
-    name_hash: u32,
-    par_type: u8,
-    par_subtype: u8,
-    flags: u16,
-    visit_flags: u16,
-    extra_flags: u16,
-    init_value: f64,
-}
-
-impl ParMemberSimpleData {
-    const fn new(name_hash: u32, par_type: u8, init_value: f64) -> Self {
-        Self {
-            extra_attributes: 0,
-            extra_data: 0,
-            offset: 0,
-            name_hash,
-            par_type,
-            par_subtype: 0,
-            flags: 0x0001,
-            visit_flags: 0xFFFF,
-            extra_flags: 0,
-            init_value,
-        }
-    }
-}
 
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
@@ -1741,53 +1684,6 @@ struct ParStructureStaticData<const N: usize> {
     member_offsets: [u32; N],
 }
 
-#[repr(C, align(8))]
-struct UiDataModelPathBuf {
-    span_ptr: usize,
-    span_len: usize,
-    hashes: [u32; 48],
-    count: i32,
-    _pad: i32,
-}
-
-impl UiDataModelPathBuf {
-    fn pair(h0: u32, h1: u32) -> Self {
-        let mut hashes = [0u32; 48];
-        hashes[0] = h0;
-        hashes[1] = h1;
-        Self {
-            span_ptr: 0,
-            span_len: 2,
-            hashes,
-            count: 2,
-            _pad: 0,
-        }
-    }
-
-    #[inline]
-    fn fix_span_ptr(&mut self) {
-        self.span_ptr = self.hashes.as_ptr() as usize;
-    }
-}
-
-#[repr(C, align(8))]
-struct PathDataContext {
-    vtable: usize,
-    refcount: u32,
-    _pad: u32,
-    path: UiDataModelPathBuf,
-}
-
-#[repr(C, align(8))]
-struct UiItemDesc {
-    _unused: [usize; 3],
-    data_context: usize,
-    template_hash: u32,
-    _pad: u32,
-    is_selected: u8,
-    _pad2: [u8; 7],
-}
-
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 struct SharedPtr16 {
@@ -1811,17 +1707,6 @@ impl<T> SyncCell<T> {
 
 #[repr(C, align(8))]
 #[derive(Copy, Clone)]
-struct HomeTileData {
-    cellphone_app_id: u32,
-    is_app_enabled: i32,
-    app_tiled_tex_id: u64,
-    notification_visible: u8,
-    trigger_pulse_anim: u8,
-    _pad: [u8; 6],
-}
-
-#[repr(C, align(8))]
-#[derive(Copy, Clone)]
 struct DatingAppData {
     back_prompt_text_label: u32,
     profile_name_text: u32,
@@ -1836,45 +1721,10 @@ struct DatingAppData {
 
 #[repr(C, align(8))]
 struct PesterRootData {
-    home_tile: HomeTileData,
     dating: DatingAppData,
-    strangers_tile: HomeTileData,
 }
 
 // --- Packed `parStructure` member blobs ---
-
-#[repr(C, packed)]
-struct HomeTileBlob {
-    blob_flags: u8,
-    member_count: u16,
-    rel_offsets: [u16; 5],
-    m_app_id: ParMemberStringData,
-    m_tex_id: ParMemberStringData,
-    m_enabled: ParMemberSimpleData,
-    m_notif: ParMemberSimpleData,
-    m_pulse: ParMemberSimpleData,
-}
-
-impl HomeTileBlob {
-    const fn new() -> Self {
-        Self {
-            blob_flags: 0,
-            member_count: 5,
-            rel_offsets: [
-                core::mem::offset_of!(Self, m_app_id) as u16,
-                core::mem::offset_of!(Self, m_tex_id) as u16,
-                core::mem::offset_of!(Self, m_enabled) as u16,
-                core::mem::offset_of!(Self, m_notif) as u16,
-                core::mem::offset_of!(Self, m_pulse) as u16,
-            ],
-            m_app_id: ParMemberStringData::new(HASH_CELLPHONE_APP_ID, PAR_STR_SUBTYPE_HASH32, 0x0000),
-            m_tex_id: ParMemberStringData::new(HASH_APP_TILED_TEX_ID, PAR_STR_SUBTYPE_HASH64, 0x0002),
-            m_enabled: ParMemberSimpleData::new(HASH_IS_APP_ENABLED, PAR_TYPE_INT32, 1.0),
-            m_notif: ParMemberSimpleData::new(HASH_NOTIFICATION_VISIBLE, PAR_TYPE_BOOL, 0.0),
-            m_pulse: ParMemberSimpleData::new(HASH_TRIGGER_PULSE_ANIM, PAR_TYPE_BOOL, 0.0),
-        }
-    }
-}
 
 #[repr(C, packed)]
 struct DatingAppBlob {
@@ -1922,51 +1772,31 @@ impl DatingAppBlob {
 struct PesterRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 3],
-    m_home_tile: ParMemberStructData,
+    rel_offsets: [u16; 1],
     m_dating: ParMemberStructData,
-    m_strangers_tile: ParMemberStructData,
 }
 
 impl PesterRootBlob {
     const fn new() -> Self {
         Self {
             blob_flags: 0,
-            member_count: 3,
+            member_count: 1,
             rel_offsets: [
-                core::mem::offset_of!(Self, m_home_tile) as u16,
                 core::mem::offset_of!(Self, m_dating) as u16,
-                core::mem::offset_of!(Self, m_strangers_tile) as u16,
             ],
-            m_home_tile: ParMemberStructData::new_embedded(HASH_FIELD_PESTER_TILE),
             m_dating: ParMemberStructData::new_embedded(HASH_FIELD_DATING),
-            m_strangers_tile: ParMemberStructData::new_embedded(HASH_FIELD_STRANGERS_TILE),
         }
     }
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ParMemberSimpleData>() == 44);
     assert!(core::mem::size_of::<ParMemberStringData>() == 40);
     assert!(core::mem::size_of::<ParMemberStructData>() == 64);
-    assert!(core::mem::offset_of!(UiDataModelPathBuf, hashes) == 0x10);
-    assert!(core::mem::offset_of!(UiDataModelPathBuf, count) == 0xD0);
-    assert!(core::mem::offset_of!(PathDataContext, path) == 0x10);
-    assert!(core::mem::offset_of!(UiItemDesc, data_context) == 0x18);
-    assert!(core::mem::offset_of!(UiItemDesc, template_hash) == 0x20);
 };
 
 // --- Static instances ---
 
 static ROOT_DATA: SyncCell<PesterRootData> = SyncCell::new(PesterRootData {
-    home_tile: HomeTileData {
-        cellphone_app_id: PESTER_APP_ID,
-        is_app_enabled: 1,
-        app_tiled_tex_id: TEX_APP_ICON_DATING,
-        notification_visible: 1,
-        trigger_pulse_anim: 0,
-        _pad: [0; 6],
-    },
     dating: DatingAppData {
         back_prompt_text_label: TXT_PESTER_BACK,
         profile_name_text: TXT_PESTER_CARD_NAME_BASE,
@@ -1978,34 +1808,10 @@ static ROOT_DATA: SyncCell<PesterRootData> = SyncCell::new(PesterRootData {
         front_profile_tiled_tex_id: PHOTO_VALERIA,
         rear_profile_tiled_tex_id: TEX_CONTACT_JASON,
     },
-    strangers_tile: HomeTileData {
-        cellphone_app_id: STRANGERS_APP_ID,
-        is_app_enabled: 1,
-        app_tiled_tex_id: TEX_APP_ICON_STRANGERS,
-        notification_visible: 0,
-        trigger_pulse_anim: 0,
-        _pad: [0; 6],
-    },
 });
 
-static HOME_TILE_BLOB: SyncCell<HomeTileBlob> = SyncCell::new(HomeTileBlob::new());
 static DATING_APP_BLOB: SyncCell<DatingAppBlob> = SyncCell::new(DatingAppBlob::new());
 static ROOT_BLOB: SyncCell<PesterRootBlob> = SyncCell::new(PesterRootBlob::new());
-
-static HOME_TILE_STATIC: SyncCell<ParStructureStaticData<5>> = SyncCell::new(ParStructureStaticData {
-    par_struct: 0,
-    blob_ptr: 0,
-    struct_name_hash: HASH_STRUCT_PESTER_TILE,
-    struct_size: core::mem::size_of::<HomeTileData>() as u32,
-    flags: 0x0180,
-    member_offsets: [
-        core::mem::offset_of!(HomeTileData, cellphone_app_id) as u32,
-        core::mem::offset_of!(HomeTileData, app_tiled_tex_id) as u32,
-        core::mem::offset_of!(HomeTileData, is_app_enabled) as u32,
-        core::mem::offset_of!(HomeTileData, notification_visible) as u32,
-        core::mem::offset_of!(HomeTileData, trigger_pulse_anim) as u32,
-    ],
-});
 
 static DATING_APP_STATIC: SyncCell<ParStructureStaticData<8>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
@@ -2025,16 +1831,14 @@ static DATING_APP_STATIC: SyncCell<ParStructureStaticData<8>> = SyncCell::new(Pa
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<3>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<1>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_PESTER,
     struct_size: core::mem::size_of::<PesterRootData>() as u32,
     flags: 0x0180,
     member_offsets: [
-        core::mem::offset_of!(PesterRootData, home_tile) as u32,
         core::mem::offset_of!(PesterRootData, dating) as u32,
-        core::mem::offset_of!(PesterRootData, strangers_tile) as u32,
     ],
 });
 
@@ -2061,9 +1865,8 @@ pub fn should_expose_pester() -> bool {
     is_enabled() && UNLOCKED_CACHED.load(Ordering::Acquire)
 }
 
-#[inline]
-pub fn clear_tile_focus() {
-    TILE_FOCUSED.store(false, Ordering::Release);
+pub(crate) fn registered() -> bool {
+    REGISTERED.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -2330,12 +2133,6 @@ pub fn ensure_registered_ui_thread() -> bool {
     }
 
     let ok = unsafe {
-        let Some(tile_ps) =
-            register_par_structure(b, HOME_TILE_STATIC.get(), HOME_TILE_BLOB.get() as *mut u8, rw_attr_ptr)
-        else {
-            REGISTERING.store(false, Ordering::Release);
-            return false;
-        };
         let Some(dating_ps) = register_par_structure(
             b,
             DATING_APP_STATIC.get(),
@@ -2347,9 +2144,7 @@ pub fn ensure_registered_ui_thread() -> bool {
         };
 
         let rb = ROOT_BLOB.get();
-        core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_home_tile.structure_ptr), tile_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_dating.structure_ptr), dating_ps as u64);
-        core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_strangers_tile.structure_ptr), tile_ps as u64);
 
         let Some(root_ps) = register_par_structure(b, ROOT_STATIC.get(), rb as *mut u8, rw_attr_ptr) else {
             REGISTERING.store(false, Ordering::Release);
@@ -2398,42 +2193,6 @@ fn notify_datamodel_property(path: &[u32]) {
 // =================================================================================================
 // Native Hooks Called Cleanly From `phone.rs`
 // =================================================================================================
-
-/// Injects our native Pester `app_tile` onto Jason's smartphone home screen (alongside Fappages!).
-pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize) {
-    TILE_FOCUSED.store(false, Ordering::Release);
-    if !should_expose_pester() || !ensure_registered_ui_thread() {
-        return;
-    }
-    unsafe { inject_tile(b, creator, container, HASH_FIELD_PESTER_TILE) };
-    if !is_lucia_mode() && crate::strangers::enabled() {
-        unsafe { inject_tile(b, creator, container, HASH_FIELD_STRANGERS_TILE) };
-    }
-}
-
-unsafe fn inject_tile(b: usize, creator: usize, container: usize, field: u32) {
-    let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    let mut ctx = PathDataContext {
-        vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
-        refcount: 1,
-        _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, field),
-    };
-    ctx.path.fix_span_ptr();
-    let desc = UiItemDesc {
-        _unused: [0; 3],
-        data_context: (&ctx as *const PathDataContext) as usize,
-        template_hash: 0, // DefaultType = phone/app_homescreen/controls/app_tile
-        _pad: 0,
-        is_selected: 0,
-        _pad2: [0; 7],
-    };
-    let create_item: unsafe extern "win64" fn(usize, usize, *const UiItemDesc, u32) =
-        unsafe { core::mem::transmute(b + RVA_UI_ITEM_CREATOR_CREATE_ITEM) };
-    unsafe { create_item(creator, container, &desc, count_before) };
-    let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    tracing::info!("intimacy/pester: injected native home screen tile {field:#010x} (count {count_before} -> {count_after})");
-}
 
 #[inline]
 fn is_pester_dating_prop(prop_hash: u32) -> bool {
@@ -2546,9 +2305,65 @@ enum SwipeAction {
     Exit,
 }
 
-#[inline]
-pub fn is_own_app(app_id: u32) -> bool {
-    app_id == PESTER_APP_ID || (app_id == STRANGERS_APP_ID && !is_lucia_mode() && crate::strangers::enabled())
+fn launch_from_home(strangers: bool) -> bool {
+    let switched = STRANGERS_MODE.swap(strangers, Ordering::AcqRel) != strangers;
+    let list = active_profiles();
+    let cur = if strangers {
+        list.len() - 1
+    } else if switched {
+        0
+    } else {
+        ACTIVE_PROFILE_IDX
+            .load(Ordering::Acquire)
+            .clamp(0, (list.len() - 1) as i32) as usize
+    };
+    load_profile_into_card(cur);
+    VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
+    let ok = request_cellphone_transition(TRANS_TO_APP_DATING);
+    if !ok {
+        VIEW_STATE.store(PesterView::Closed as u8, Ordering::Release);
+    }
+    tracing::info!(
+        "intimacy/pester: launched VISE {} tile on profile #{cur} '{}' (ok={ok})",
+        if strangers { "Strangers" } else { "Pester" },
+        list[cur].display_name
+    );
+    ok
+}
+
+pub(crate) fn pump_vise_home_apps() {
+    let desired = should_expose_pester();
+    let pester_launch = crate::vise_bridge::pump_phone_app(
+        crate::vise_bridge::PhoneApp::Pester,
+        desired,
+        "visf.pester",
+        "Pester",
+        TEX_APP_ICON_DATING,
+    );
+    let strangers_launch = crate::vise_bridge::pump_phone_app(
+        crate::vise_bridge::PhoneApp::Strangers,
+        desired && !is_lucia_mode() && crate::strangers::enabled(),
+        "visf.strangers",
+        "Strangers",
+        TEX_APP_ICON_STRANGERS,
+    );
+    if pester_launch {
+        PENDING_VISE_LAUNCH.store(1, Ordering::Release);
+    } else if strangers_launch {
+        PENDING_VISE_LAUNCH.store(2, Ordering::Release);
+    }
+    if !desired {
+        PENDING_VISE_LAUNCH.store(0, Ordering::Release);
+    }
+    let pending = PENDING_VISE_LAUNCH.load(Ordering::Acquire);
+    if pending != 0
+        && registered()
+        && desired
+        && VIEW_STATE.load(Ordering::Acquire) == PesterView::Closed as u8
+        && launch_from_home(pending == 2)
+    {
+        PENDING_VISE_LAUNCH.store(0, Ordering::Release);
+    }
 }
 
 /// Pester goes down its list; Strangers goes from the newest person back to the oldest.
@@ -2580,63 +2395,8 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
 
     let view = VIEW_STATE.load(Ordering::Acquire);
 
-    // 1. Home screen focus & launch for our Pester tile (`PESTER_APP_ID`)
+    // Home tile focus and launch are owned by VISE.
     if view == PesterView::Closed as u8 {
-        if event_hash == EV_TYPE_ITEM_FOCUSED {
-            if is_own_app(hash_param) {
-                let strangers = hash_param == STRANGERS_APP_ID;
-                crate::fappages::clear_tile_focus();
-                STRANGERS_TILE_FOCUSED.store(strangers, Ordering::Release);
-                TILE_FOCUSED.store(true, Ordering::Release);
-                crate::fappages::set_custom_home_banner(Some(if strangers {
-                    TXT_STRANGERS_APP_NAME
-                } else {
-                    TXT_PESTER_APP_NAME
-                }));
-                tracing::info!("intimacy/pester: home screen tile focused (Pester) -> refreshing native app name banner");
-                return true;
-            } else if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
-                // Only clear banner if focus did not jump directly to Fappages (Fappages will set its own banner).
-                if hash_param != crate::fappages::FAPPAGES_APP_ID {
-                    crate::fappages::set_custom_home_banner(None);
-                }
-            }
-            return false;
-        }
-        let is_launch = hash_param == EV_LAUNCH_FOCUSED_CI
-            || hash_param == EV_LAUNCH_FOCUSED_CS
-            || event_hash == EV_LAUNCH_FOCUSED_CI
-            || event_hash == EV_LAUNCH_FOCUSED_CS;
-        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && is_own_app(hash_param);
-        if (is_launch && TILE_FOCUSED.load(Ordering::Acquire)) || is_direct_click {
-            if ensure_registered_ui_thread() {
-                TILE_FOCUSED.store(false, Ordering::Release);
-                crate::fappages::set_custom_home_banner(None);
-                let strangers = !is_lucia_mode()
-                    && if is_direct_click {
-                        hash_param == STRANGERS_APP_ID
-                    } else {
-                        STRANGERS_TILE_FOCUSED.load(Ordering::Acquire)
-                    };
-                let switched = STRANGERS_MODE.swap(strangers, Ordering::AcqRel) != strangers;
-                let list = active_profiles();
-                let cur = if strangers {
-                    list.len() - 1 // newest first
-                } else if switched {
-                    0
-                } else {
-                    ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize
-                };
-                load_profile_into_card(cur);
-                VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
-                let ok = request_cellphone_transition(TRANS_TO_APP_DATING);
-                tracing::info!(
-                    "intimacy/pester: launched Pester dating app on profile #{cur} '{}' via to_app_dating (ok={ok})",
-                    list[cur].display_name
-                );
-                return true;
-            }
-        }
         return false;
     }
 
@@ -2762,15 +2522,11 @@ pub fn tick() {
         tracing::info!("intimacy/pester: gate state -> unlocked={unlocked}");
     }
     if !unlocked {
-        TILE_FOCUSED.store(false, Ordering::Release);
         close_pester_state();
         return;
     }
 
     if !is_cellphone_active() {
-        if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
-            crate::fappages::set_custom_home_banner(None);
-        }
         if is_open() {
             close_pester_state();
         }
@@ -2901,13 +2657,8 @@ mod tests {
         assert_eq!(HASH_FRONT_PROFILE_TILED_TEX_ID, joaat_cs("_frontProfileTiledTextureId"));
         assert_eq!(HASH_REAR_PROFILE_TILED_TEX_ID, joaat_cs("_rearProfileTiledTextureId"));
         assert_eq!(HASH_ROOT_PESTER, joaat_cs("PesterRoot"));
-        assert_eq!(HASH_STRUCT_PESTER_TILE, joaat_cs("PesterHomeTile"));
         assert_eq!(HASH_STRUCT_PESTER_DATING, joaat_cs("PesterDatingApp"));
-        assert_eq!(HASH_FIELD_PESTER_TILE, joaat_cs("_pesterTile"));
         assert_eq!(HASH_FIELD_DATING, joaat_cs("_dating"));
-        assert_eq!(PESTER_APP_ID, joaat_ci("PESTER"));
-        assert_eq!(STRANGERS_APP_ID, joaat_ci("STRANGERS"));
-        assert_eq!(HASH_FIELD_STRANGERS_TILE, joaat_cs("_strangersTile"));
         assert_eq!(TRANS_TO_APP_DATING, joaat_ci("to_app_dating"));
         assert_eq!(TRANS_TO_DATING_APP_MATCH, joaat_ci("to_dating_app_match"));
         assert_eq!(TRANS_EXIT_APP, joaat_ci("exit_app"));
@@ -2915,17 +2666,16 @@ mod tests {
         assert_eq!(EV_LIKE_CS, joaat_cs("LIKE"));
         assert_eq!(EV_DISLIKE_CI, joaat_ci("DISLIKE"));
         assert_eq!(EV_DISLIKE_CS, joaat_cs("DISLIKE"));
-        assert_ne!(PESTER_APP_ID, crate::fappages::FAPPAGES_APP_ID);
     }
 
     #[test]
     fn swipe_classifier_handles_like_dislike_and_exit_cleanly() {
-        assert_eq!(classify_swipe_event(EV_TYPE_ITEM_SELECTED, EV_LIKE_CI), SwipeAction::Like);
+        assert_eq!(classify_swipe_event(0xB841_988C, EV_LIKE_CI), SwipeAction::Like);
         assert_eq!(classify_swipe_event(EV_LIKE_CS, 0), SwipeAction::Like);
-        assert_eq!(classify_swipe_event(EV_TYPE_ITEM_SELECTED, EV_DISLIKE_CI), SwipeAction::Dislike);
+        assert_eq!(classify_swipe_event(0xB841_988C, EV_DISLIKE_CI), SwipeAction::Dislike);
         assert_eq!(classify_swipe_event(EV_DISLIKE_CS, 0), SwipeAction::Dislike);
-        assert_eq!(classify_swipe_event(EV_TYPE_ITEM_SELECTED, EV_EXIT_CI), SwipeAction::Exit);
-        assert_eq!(classify_swipe_event(EV_TYPE_ITEM_SELECTED, 0x1234_5678), SwipeAction::Ignore);
+        assert_eq!(classify_swipe_event(0xB841_988C, EV_EXIT_CI), SwipeAction::Exit);
+        assert_eq!(classify_swipe_event(0xB841_988C, 0x1234_5678), SwipeAction::Ignore);
     }
 
     #[test]

@@ -114,7 +114,7 @@ use crate::rva::{
     ENTRY_QUEUE_DESTROY_ENTITY,
     ENTRY_SCR_FIBER_DRAIN, ENTRY_SCR_UPDATE_ALL, ENTRY_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS,
     ENTRY_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_UPDATE_BBOX, ENTRY_STOP_LIVE_SPEECH,
-    ENTRY_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_DATAMODEL_PUSH_PROP, ENTRY_UI_EVENT_BUS_DISPATCH,
+    ENTRY_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_EVENT_BUS_DISPATCH,
     ENTRY_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
     ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
     ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
@@ -128,7 +128,7 @@ use crate::rva::{
     RVA_NATIVE_GET_UNSCALED_TIMER, RVA_PED_SET_MATRIX, RVA_PROPAGATE_FRAME, RVA_QUEUE_DESTROY_ENTITY,
     RVA_SCR_FIBER_DRAIN, RVA_SCR_UPDATE_ALL,
     RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
-    RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE, RVA_UI_DATAMODEL_PUSH_PROP, RVA_UI_EVENT_BUS_DISPATCH,
+    RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE, RVA_UI_EVENT_BUS_DISPATCH,
     RVA_UI_ITEM_CREATOR_COLL_CHANGED, RVA_UI_ITEM_CREATOR_FULL_REFRESH, RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
     RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
     RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
@@ -3073,6 +3073,9 @@ pub fn pump_vise_game_ui() {
     undress::pump_vise_toasts();
     vise_bridge::pump_queued_phone_book_prompt();
     vise_bridge::pump_managed_prompts();
+    fappages::pump_vise_home_app();
+    pester::pump_vise_home_apps();
+    phone::pump_vise_contacts();
     if targeted_interaction::has_script_work() {
         targeted_interaction::pump_script_thread_locked();
     }
@@ -3386,13 +3389,6 @@ pub fn install(base: usize) -> InstallReport {
             ENTRY_UI_DATAMODEL_PATH_CANONICALIZE,
             phone::hook_ui_datamodel_path_canonicalize as *const () as usize,
             &phone::ORIG_UI_DATAMODEL_PATH_CANONICALIZE,
-        ),
-        (
-            "UIDataModel::PushPropertyToTarget (Fappages home screen app banner)",
-            RVA_UI_DATAMODEL_PUSH_PROP,
-            ENTRY_UI_DATAMODEL_PUSH_PROP,
-            fappages::hook_ui_datamodel_push_prop as *const () as usize,
-            &fappages::ORIG_UI_DATAMODEL_PUSH_PROP,
         ),
         (
             "IsJumpOrClimbBlocked (club shift stage climb unlock)",

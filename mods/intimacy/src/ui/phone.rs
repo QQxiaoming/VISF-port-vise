@@ -9,7 +9,7 @@
 //!   (`IntimacyMandyContact`, `IntimacyMandyConv`, `IntimacyMandyMsg0..3`, `IntimacyMandyBody0..3`,
 //!   `IntimacyMandyResp0`) via `parStructure::RegisterStatic` (`0x140C884B0`), `CreateParDataModelNode`
 //!   (`0x1414E7310`), `CParDataModelNode::Bind` (`0x141B18240`), and `UIDataModelMgr::RegisterRoot` (`0x141B18260`).
-//! - Injects Mandy natively into `UiTextMessengerApp._conversationsDataList`
+//! - Injects custom conversations natively into `UiTextMessengerApp._conversationsDataList`
 //!   by detouring `rage::fwuiUIItemCreatorConversion::OnFullRefresh` (`0x14100C570`) and appending at the
 //!   end of the container via `CreateAndInsertUIItem` (`0x141998390`) — preserving all vanilla contact and
 //!   conversation indices 100% intact.
@@ -47,6 +47,8 @@ pub const HASH_LABEL_MANDY: u32 = 0x2CF6_1041;
 /// DataModel root & property CS-JOAAT hashes.
 const HASH_UI_CONTACTS_APP: u32 = 0xC863_AC9E; // CS_JOAAT("UiContactsApp")
 const HASH_CONTACTS_DATA_LIST: u32 = 0x08E2_EDBA; // CS_JOAAT("_contactsDataList")
+const HASH_UI_HOMESCREEN_APP: u32 = 0x5AF9_E133;
+const HASH_HOMESCREEN_DYNAMIC_APP_LIST: u32 = 0x5BB4_C195;
 
 const HASH_UI_TEXT_MESSENGER_APP: u32 = 0xFACE_6FBE; // CS_JOAAT("UiTextMessengerApp")
 const HASH_CONVERSATIONS_DATA_LIST: u32 = 0xB00A_3B5E; // CS_JOAAT("_conversationsDataList")
@@ -185,14 +187,6 @@ fn exit_custom_chatroom(reason: &str) -> bool {
 }
 
 pub const STORY_MALE_COUNT: usize = 6;
-const HASH_FIELD_STORY_CONTACTS: [u32; STORY_MALE_COUNT] = [
-    joaat_cs_const("_storyContact0"),
-    joaat_cs_const("_storyContact1"),
-    joaat_cs_const("_storyContact2"),
-    joaat_cs_const("_storyContact3"),
-    joaat_cs_const("_storyContact4"),
-    joaat_cs_const("_storyContact5"),
-];
 const HASH_FIELD_STORY_CONVS: [u32; STORY_MALE_COUNT] = [
     joaat_cs_const("_storyConv0"),
     joaat_cs_const("_storyConv1"),
@@ -1120,7 +1114,6 @@ fn open_story_male_chat(story_idx: usize, from_contacts: bool) {
 
     unsafe {
         let root = &mut *ROOT_DATA.get();
-        root.story_contacts[idx].new_contact_visible = 0;
         root.story_convs[idx].has_unread = 0;
         root.chat.header_label = name_hash;
         root.chat.icon_tex_id = sm.avatar_tex_id;
@@ -1975,7 +1968,6 @@ struct MandyRootData {
     resp1: MandyRespData,
     image0: MandyImageData,
     media: MandyMediaData,
-    story_contacts: [MandyContactData; STORY_MALE_COUNT],
     story_convs: [MandyConvData; STORY_MALE_COUNT],
     jason_lucia_contact: MandyContactData,
     jason_lucia_conv: MandyConvData,
@@ -1985,7 +1977,7 @@ struct MandyRootData {
 struct MandyRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 29],
+    rel_offsets: [u16; 23],
     m_contact: ParMemberStructData,
     m_conv: ParMemberStructData,
     m_chat: ParMemberStructData,
@@ -2001,7 +1993,6 @@ struct MandyRootBlob {
     m_resp1: ParMemberStructData,
     m_image0: ParMemberStructData,
     m_media: ParMemberStructData,
-    m_story_contacts: [ParMemberStructData; STORY_MALE_COUNT],
     m_story_convs: [ParMemberStructData; STORY_MALE_COUNT],
     m_jason_lucia_contact: ParMemberStructData,
     m_jason_lucia_conv: ParMemberStructData,
@@ -2009,12 +2000,11 @@ struct MandyRootBlob {
 
 impl MandyRootBlob {
     const fn new() -> Self {
-        let sc_base = core::mem::offset_of!(Self, m_story_contacts);
         let sv_base = core::mem::offset_of!(Self, m_story_convs);
         let ps_sz = core::mem::size_of::<ParMemberStructData>();
         Self {
             blob_flags: 0,
-            member_count: 29,
+            member_count: 23,
             rel_offsets: [
                 core::mem::offset_of!(Self, m_contact) as u16,
                 core::mem::offset_of!(Self, m_conv) as u16,
@@ -2031,12 +2021,6 @@ impl MandyRootBlob {
                 core::mem::offset_of!(Self, m_resp1) as u16,
                 core::mem::offset_of!(Self, m_image0) as u16,
                 core::mem::offset_of!(Self, m_media) as u16,
-                (sc_base + 0 * ps_sz) as u16,
-                (sc_base + 1 * ps_sz) as u16,
-                (sc_base + 2 * ps_sz) as u16,
-                (sc_base + 3 * ps_sz) as u16,
-                (sc_base + 4 * ps_sz) as u16,
-                (sc_base + 5 * ps_sz) as u16,
                 (sv_base + 0 * ps_sz) as u16,
                 (sv_base + 1 * ps_sz) as u16,
                 (sv_base + 2 * ps_sz) as u16,
@@ -2061,14 +2045,6 @@ impl MandyRootBlob {
             m_resp1: ParMemberStructData::new_embedded(HASH_FIELD_RESP1),
             m_image0: ParMemberStructData::new_embedded(HASH_FIELD_IMAGE0),
             m_media: ParMemberStructData::new_embedded(HASH_FIELD_MEDIA),
-            m_story_contacts: [
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[0]),
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[1]),
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[2]),
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[3]),
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[4]),
-                ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONTACTS[5]),
-            ],
             m_story_convs: [
                 ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONVS[0]),
                 ParMemberStructData::new_embedded(HASH_FIELD_STORY_CONVS[1]),
@@ -2081,28 +2057,6 @@ impl MandyRootBlob {
             m_jason_lucia_conv: ParMemberStructData::new_embedded(HASH_FIELD_JASON_LUCIA_CONV),
         }
     }
-}
-
-const fn init_story_contacts() -> [MandyContactData; STORY_MALE_COUNT] {
-    let mut out = [MandyContactData {
-        object_id: 0,
-        contact_name_label: 0,
-        contact_icon_tex_id: 0,
-        new_contact_visible: 0,
-        _pad: [0; 7],
-    }; STORY_MALE_COUNT];
-    let mut i = 0;
-    while i < STORY_MALE_COUNT {
-        out[i] = MandyContactData {
-            object_id: STORY_MALE_OBJ_ID_BASE + i as u32,
-            contact_name_label: TXT_STORY_MALE_NAME_BASE + i as u32,
-            contact_icon_tex_id: STORY_MALE_CONTACTS[i].avatar_tex_id,
-            new_contact_visible: 1,
-            _pad: [0; 7],
-        };
-        i += 1;
-    }
-    out
 }
 
 const fn init_story_convs() -> [MandyConvData; STORY_MALE_COUNT] {
@@ -2256,7 +2210,6 @@ static ROOT_DATA: SyncCell<MandyRootData> = SyncCell::new(MandyRootData {
         back_button_visible: 1,
         _pad: 0,
     },
-    story_contacts: init_story_contacts(),
     story_convs: init_story_convs(),
     jason_lucia_contact: MandyContactData {
         object_id: JASON_LUCIA_OBJ_ID,
@@ -2413,7 +2366,7 @@ static CHAT_STATIC: SyncCell<ParStructureStaticData<9>> = SyncCell::new(ParStruc
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<29>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<23>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_MANDY,
@@ -2435,12 +2388,6 @@ static ROOT_STATIC: SyncCell<ParStructureStaticData<29>> = SyncCell::new(ParStru
         core::mem::offset_of!(MandyRootData, resp1) as u32,
         core::mem::offset_of!(MandyRootData, image0) as u32,
         core::mem::offset_of!(MandyRootData, media) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 0 * core::mem::size_of::<MandyContactData>()) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 1 * core::mem::size_of::<MandyContactData>()) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 2 * core::mem::size_of::<MandyContactData>()) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 3 * core::mem::size_of::<MandyContactData>()) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 4 * core::mem::size_of::<MandyContactData>()) as u32,
-        (core::mem::offset_of!(MandyRootData, story_contacts) + 5 * core::mem::size_of::<MandyContactData>()) as u32,
         (core::mem::offset_of!(MandyRootData, story_convs) + 0 * core::mem::size_of::<MandyConvData>()) as u32,
         (core::mem::offset_of!(MandyRootData, story_convs) + 1 * core::mem::size_of::<MandyConvData>()) as u32,
         (core::mem::offset_of!(MandyRootData, story_convs) + 2 * core::mem::size_of::<MandyConvData>()) as u32,
@@ -2709,10 +2656,6 @@ fn ensure_registered_ui_thread() -> bool {
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_image0.structure_ptr), image_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_media.structure_ptr), media_ps as u64);
         for i in 0..STORY_MALE_COUNT {
-            core::ptr::write_unaligned(
-                core::ptr::addr_of_mut!((*rb).m_story_contacts[i].structure_ptr),
-                contact_ps as u64,
-            );
             core::ptr::write_unaligned(
                 core::ptr::addr_of_mut!((*rb).m_story_convs[i].structure_ptr),
                 conv_ps as u64,
@@ -3266,7 +3209,8 @@ unsafe fn populate_mandy_chatroom(b: usize, creator: usize, container: usize) {
 // =================================================================================================
 
 /// Detour of `rage::fwuiUIItemCreatorConversion::OnFullRefresh(creator, source_node, target_ui_obj) -> u32`
-/// (`0x14100C570`). Injects Mandy natively into Contacts, WhatUp! Conversations, and Mandy's Chatroom.
+/// (`0x14100C570`). Injects VISF WhatUp! conversations and renders the active custom chatroom.
+/// Contacts are registered and polled through VISE.
 pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     creator: usize,
     source_node: usize,
@@ -3400,19 +3344,13 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     // Populate vanilla rows first, then insert custom rows at their requested positions.
     let ret = call_orig();
 
-    // Inject native Fappages & Pester tiles at the end of Jason's phone home screen (`UiHomeScreenApp._homeScreenDynamicAppList`)
-    if root_hash == crate::fappages::HASH_UI_HOMESCREEN_APP
-        && prop_hash == crate::fappages::HASH_HOMESCREEN_DYNAMIC_APP_LIST
+    // VISE owns Home Grid tiles, but the stock News/Dating screen DataModels still have to be
+    // registered on the UI thread before a launch can transition into them.
+    if root_hash == HASH_UI_HOMESCREEN_APP
+        && prop_hash == HASH_HOMESCREEN_DYNAMIC_APP_LIST
     {
-        if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
-            IN_REFRESH_HOOK.with(|c| c.set(true));
-            unsafe {
-                crate::fappages::inject_homescreen_tile(b, creator, container);
-                crate::pester::inject_homescreen_tile(b, creator, container);
-            }
-            IN_REFRESH_HOOK.with(|c| c.set(false));
-        }
-        return ret;
+        let _ = crate::fappages::ensure_registered_ui_thread();
+        let _ = crate::pester::ensure_registered_ui_thread();
     }
 
     let expose_mandy = should_expose_mandy();
@@ -3422,34 +3360,8 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
         return ret;
     }
 
-    // Append Lucia's 6 story contacts; Jason's date entries belong only in WhatUp!.
-    if expose_lucia && root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
-        if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
-            let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-            IN_REFRESH_HOOK.with(|c| c.set(true));
-            unsafe {
-                for i in 0..STORY_MALE_COUNT {
-                    insert_native_ui_item(
-                        b,
-                        creator,
-                        container,
-                        HASH_FIELD_STORY_CONTACTS[i],
-                        0,
-                        count_before + i as u32,
-                    );
-                }
-            }
-            IN_REFRESH_HOOK.with(|c| c.set(false));
-            let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-            tracing::info!(
-                "intimacy/phone: injected 6 Lucia story males into native Contacts list (count {count_before} -> {count_after})"
-            );
-        } else {
-            tracing::warn!("intimacy/phone: Contacts OnFullRefresh matched, but query_target_container returned None");
-        }
-    }
     // Put Lucia + Mandy's date conversations first for Jason; append story males for Lucia.
-    else if root_hash == HASH_UI_TEXT_MESSENGER_APP && prop_hash == HASH_CONVERSATIONS_DATA_LIST {
+    if root_hash == HASH_UI_TEXT_MESSENGER_APP && prop_hash == HASH_CONVERSATIONS_DATA_LIST {
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
             let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
             IN_REFRESH_HOOK.with(|c| c.set(true));
@@ -4208,6 +4120,36 @@ pub fn tick() {
         let state = ChatState::from_u8(CHAT_STATE.load(Ordering::Acquire));
         sync_chat_header_props(state.is_typing(), !state.is_typing());
         notify_datamodel_property(&[HASH_ROOT_MANDY, HASH_FIELD_CHAT, HASH_CONVERSATION_VIEW_DATA_LIST]);
+    }
+}
+
+/// Synchronizes Lucia's six story contacts and consumes VISE Select/Call events.
+/// Runs only from the VISE script-thread pump; chat DataModel behavior remains unchanged.
+pub(crate) fn pump_vise_contacts() {
+    let desired = should_expose_lucia_contacts();
+    for (slot, contact) in STORY_MALE_CONTACTS.iter().enumerate() {
+        let name = contact
+            .display_name_cstr
+            .to_str()
+            .expect("static story contact name is UTF-8");
+        let subtitle = contact
+            .preview_cstr
+            .to_str()
+            .expect("static story contact preview is UTF-8");
+        let event = crate::vise_bridge::pump_phone_contact(
+            slot,
+            desired,
+            name,
+            subtitle,
+            contact.avatar_tex_id,
+        );
+        if matches!(
+            event,
+            crate::vise_bridge::PhoneContactEventKind::Select
+                | crate::vise_bridge::PhoneContactEventKind::Call
+        ) {
+            open_story_male_chat(slot, true);
+        }
     }
 }
 

@@ -451,16 +451,6 @@ pub const RVA_UI_DATAMODEL_NOTIFY_PROP: usize = 0x0078_7A70;
 pub const ENTRY_UI_DATAMODEL_NOTIFY_PROP: &[u8] = &[
     0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x80, 0xB9, 0x10, 0x2B, 0x08, 0x00, 0x01,
 ];
-/// `UIDataModel::PushPropertyToTarget(group_count, groups, source_prop, source_pair, target_p0, target_p1)` (`0x14100AE30`).
-/// Called from `UIDataModelMgr::NotifyPropertyChangedInternal` (`0x140787B50` -> `0x1422F9BB0`) to invoke
-/// `target_prop->CopyFrom(source_prop, 6, &source_pair, &target_pair, 0)` on linked UI widget properties.
-/// Exact 13-byte RIP-free prologue (`push rsi; push rdi; push rbx; sub rsp, 0x60; vmovaps [rsp+0x50], xmm6`; within `5..=19` `MAX_DISPLACED`).
-pub const RVA_UI_DATAMODEL_PUSH_PROP: usize = 0x0100_AE30;
-pub const ENTRY_UI_DATAMODEL_PUSH_PROP: &[u8] = &[
-    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x50,
-];
-/// `CParDataModelProperty` vtable (`0x1461AB1B0`, `GetDataPtr` +0x50 / `GetSize` +0x58 / `GetParType` +0x60 / `GetTypeInfo` +0x68).
-pub const RVA_CPAR_DATAMODEL_PROP_VTABLE: usize = 0x061A_B1B0;
 /// `atHashStringNamespace::Hash(ns, cstr) -> u32` (`0x144FC2180`).
 pub const RVA_HASH32_NS: usize = 0x04FC_2180;
 pub const ENTRY_HASH32_NS: &[u8] = &[0x89, 0xC8, 0x48, 0x8B, 0x0D, 0x8F, 0xCB, 0xA3, 0x04];
@@ -2126,11 +2116,6 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             "UIDataModelMgr::NotifyPropertyChanged",
             RVA_UI_DATAMODEL_NOTIFY_PROP,
             ENTRY_UI_DATAMODEL_NOTIFY_PROP,
-        ),
-        (
-            "UIDataModel::PushPropertyToTarget",
-            RVA_UI_DATAMODEL_PUSH_PROP,
-            ENTRY_UI_DATAMODEL_PUSH_PROP,
         ),
         (
             "atHashStringNamespace::Hash",

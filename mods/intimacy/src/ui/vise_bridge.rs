@@ -15,14 +15,28 @@ const VISE_NOTICE_TOAST: i32 = 1;
 const API_BUFFER_WORDS: usize = 512;
 const OFFSET_PROMPT_PRESSED: usize = 72;
 const OFFSET_PROMPT_HIDE: usize = 80;
+const OFFSET_GROUP_SHOW: usize = 88;
+const OFFSET_GROUP_POLL: usize = 96;
+const OFFSET_GROUP_CLOSE: usize = 104;
+const MIN_GROUP_API_SIZE: u32 = 112;
 const OFFSET_PROMPT_SHOW_FOR: usize = 688;
 const MIN_PROMPT_API_SIZE: u32 = 704;
 const OFFSET_PAGE_SHOW: usize = 112;
 const OFFSET_PAGE_CLOSE: usize = 120;
 const OFFSET_PAGE_POLL: usize = 136;
 const MIN_PAGE_API_SIZE: u32 = 144;
+const OFFSET_PHONE_APP_ADD: usize = 144;
+const OFFSET_PHONE_APP_REMOVE: usize = 152;
+const OFFSET_PHONE_APP_POLL: usize = 384;
+const MIN_PHONE_APP_API_SIZE: u32 = 392;
+const OFFSET_PHONE_CONTACT_CALLABLE_ADD: usize = 648;
+const OFFSET_PHONE_CONTACT_CALLABLE_REMOVE: usize = 656;
+const OFFSET_PHONE_CONTACT_CALLABLE_POLL: usize = 672;
+const MIN_PHONE_CONTACT_API_SIZE: u32 = 680;
 const CONTROL_CELLPHONE_SELECT: u32 = 0xDC26_4018;
 const CONTROL_TARGETED_PERSON: u32 = 0xD51B_784F; // INPUT_CONTEXT_Y
+const VISE_ERR_UNAVAILABLE: i32 = 7;
+const VISE_ERR_NOT_FOUND: i32 = 6;
 
 type GetGameUiApi = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type NoticeShow = unsafe extern "C" fn(
@@ -40,6 +54,10 @@ type NoticeCancel = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type PromptPressed = unsafe extern "C" fn(*mut c_void, u32, *mut i32) -> i32;
 type PromptHide = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type PromptShowFor = unsafe extern "C" fn(*mut c_void, *const i8, u32, *mut u32) -> i32;
+type GroupShow =
+    unsafe extern "C" fn(*mut c_void, *const i8, *const *const i8, u32, *mut u32) -> i32;
+type GroupPoll = unsafe extern "C" fn(*mut c_void, u32, *mut i32) -> i32;
+type GroupClose = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type PageShow = unsafe extern "C" fn(
     *mut c_void,
     *const i8,
@@ -52,6 +70,20 @@ type PageShow = unsafe extern "C" fn(
 ) -> i32;
 type PageClose = unsafe extern "C" fn(*mut c_void, u64) -> i32;
 type PagePoll = unsafe extern "C" fn(*mut c_void, u64, *mut i32) -> i32;
+type PhoneAppAdd =
+    unsafe extern "C" fn(*mut c_void, *const i8, *const i8, u64, *mut u32) -> i32;
+type PhoneAppRemove = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type PhoneAppPoll = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32;
+type PhoneContactCallableAdd = unsafe extern "C" fn(
+    *mut c_void,
+    u32,
+    *const i8,
+    *const PhoneContactOpts,
+    *mut u32,
+) -> i32;
+type PhoneContactCallableRemove = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type PhoneContactCallablePoll =
+    unsafe extern "C" fn(*mut c_void, u32, *mut PhoneContactEvent) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -74,9 +106,18 @@ struct GameUiBridge {
     prompt_show_for: PromptShowFor,
     prompt_pressed: PromptPressed,
     prompt_hide: PromptHide,
+    group_show: GroupShow,
+    group_poll: GroupPoll,
+    group_close: GroupClose,
     page_show: PageShow,
     page_close: PageClose,
     page_poll: PagePoll,
+    phone_app_add: PhoneAppAdd,
+    phone_app_remove: PhoneAppRemove,
+    phone_app_poll: PhoneAppPoll,
+    phone_contact_add: PhoneContactCallableAdd,
+    phone_contact_remove: PhoneContactCallableRemove,
+    phone_contact_poll: PhoneContactCallablePoll,
 }
 
 static BRIDGE: OnceLock<Mutex<Option<GameUiBridge>>> = OnceLock::new();
@@ -108,6 +149,18 @@ static MANAGED_PROMPT_TRIGGERED: AtomicU16 = AtomicU16::new(0);
 static MANAGED_PROMPT_DIRTY: AtomicU16 = AtomicU16::new(0);
 static PAGE_STATE: LazyLock<Mutex<PageState>> = LazyLock::new(|| Mutex::new(PageState::new()));
 static PAGE_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+static GROUP_STATE: LazyLock<Mutex<GroupState>> = LazyLock::new(|| Mutex::new(GroupState::new()));
+static GROUP_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+static PHONE_APPS: LazyLock<Mutex<Vec<PhoneAppState>>> = LazyLock::new(|| {
+    Mutex::new(
+        (0..PHONE_APP_COUNT)
+            .map(|_| PhoneAppState::empty())
+            .collect(),
+    )
+});
+const PHONE_CONTACT_COUNT: usize = 6;
+static PHONE_CONTACTS: LazyLock<Mutex<Vec<PhoneContactState>>> =
+    LazyLock::new(|| Mutex::new((0..PHONE_CONTACT_COUNT).map(|_| PhoneContactState::empty()).collect()));
 
 struct PageState {
     handle: u64,
@@ -118,6 +171,107 @@ struct PageRequest {
     heading: String,
     body: String,
     buttons: [String; 3],
+}
+
+struct GroupState {
+    id: u32,
+    pending: Option<GroupRequest>,
+}
+
+struct GroupRequest {
+    heading: String,
+    choices: Vec<String>,
+}
+
+const PHONE_APP_COUNT: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhoneApp {
+    Fappages = 0,
+    Pester = 1,
+    Strangers = 2,
+}
+
+struct PhoneAppState {
+    id: u32,
+    label: String,
+    icon_key: u64,
+}
+
+#[repr(C)]
+struct PhoneContactOpts {
+    size: u32,
+    subtitle: *const i8,
+    icon_key: u64,
+    choices: *const *const i8,
+    choice_count: u32,
+    arm_call: i32,
+}
+
+#[repr(C)]
+struct PhoneContactEvent {
+    size: u32,
+    kind: u32,
+    contact_id: u32,
+    choice: i32,
+    call_id: u32,
+}
+
+impl Default for PhoneContactEvent {
+    fn default() -> Self {
+        Self {
+            size: std::mem::size_of::<Self>() as u32,
+            kind: 0,
+            contact_id: 0,
+            choice: -1,
+            call_id: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhoneContactEventKind {
+    None,
+    Select,
+    Call,
+    Choice(i32),
+}
+
+struct PhoneContactState {
+    id: u32,
+    name: String,
+    subtitle: String,
+    icon_key: u64,
+}
+
+impl PhoneContactState {
+    fn empty() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            subtitle: String::new(),
+            icon_key: 0,
+        }
+    }
+}
+
+impl PhoneAppState {
+    fn empty() -> Self {
+        Self {
+            id: 0,
+            label: String::new(),
+            icon_key: 0,
+        }
+    }
+}
+
+impl GroupState {
+    fn new() -> Self {
+        Self {
+            id: 0,
+            pending: None,
+        }
+    }
 }
 
 impl PageState {
@@ -279,6 +433,41 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
     else {
         return Err("VISE prompt bridge is incomplete");
     };
+    if prefix.size < MIN_GROUP_API_SIZE {
+        return Err("VISE Game UI ABI does not expose interaction groups");
+    }
+    let group_show = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_GROUP_SHOW)
+                .cast::<Option<GroupShow>>(),
+        )
+    };
+    let group_poll = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_GROUP_POLL)
+                .cast::<Option<GroupPoll>>(),
+        )
+    };
+    let group_close = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_GROUP_CLOSE)
+                .cast::<Option<GroupClose>>(),
+        )
+    };
+    let (Some(group_show), Some(group_poll), Some(group_close)) =
+        (group_show, group_poll, group_close)
+    else {
+        return Err("VISE interaction group bridge is incomplete");
+    };
     if prefix.size < MIN_PAGE_API_SIZE {
         return Err("VISE Game UI ABI does not expose pages");
     }
@@ -301,6 +490,76 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
     else {
         return Err("VISE page bridge is incomplete");
     };
+    if prefix.size < MIN_PHONE_APP_API_SIZE {
+        return Err("VISE Game UI ABI does not expose phone apps");
+    }
+    let phone_app_add = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_APP_ADD)
+                .cast::<Option<PhoneAppAdd>>(),
+        )
+    };
+    let phone_app_remove = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_APP_REMOVE)
+                .cast::<Option<PhoneAppRemove>>(),
+        )
+    };
+    let phone_app_poll = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_APP_POLL)
+                .cast::<Option<PhoneAppPoll>>(),
+        )
+    };
+    let (Some(phone_app_add), Some(phone_app_remove), Some(phone_app_poll)) =
+        (phone_app_add, phone_app_remove, phone_app_poll)
+    else {
+        return Err("VISE phone app bridge is incomplete");
+    };
+    if prefix.size < MIN_PHONE_CONTACT_API_SIZE {
+        return Err("VISE Game UI ABI does not expose phone contacts");
+    }
+    let phone_contact_add = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_CONTACT_CALLABLE_ADD)
+                .cast::<Option<PhoneContactCallableAdd>>(),
+        )
+    };
+    let phone_contact_remove = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_CONTACT_CALLABLE_REMOVE)
+                .cast::<Option<PhoneContactCallableRemove>>(),
+        )
+    };
+    let phone_contact_poll = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PHONE_CONTACT_CALLABLE_POLL)
+                .cast::<Option<PhoneContactCallablePoll>>(),
+        )
+    };
+    let (Some(phone_contact_add), Some(phone_contact_remove), Some(phone_contact_poll)) =
+        (phone_contact_add, phone_contact_remove, phone_contact_poll)
+    else {
+        return Err("VISE phone contact bridge is incomplete");
+    };
     let api = GameUiBridge {
         ctx: prefix.ctx as usize,
         notice_show,
@@ -308,9 +567,18 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         prompt_show_for,
         prompt_pressed,
         prompt_hide,
+        group_show,
+        group_poll,
+        group_close,
         page_show,
         page_close,
         page_poll,
+        phone_app_add,
+        phone_app_remove,
+        phone_app_poll,
+        phone_contact_add,
+        phone_contact_remove,
+        phone_contact_poll,
     };
     *cached = Some(api);
     Ok(api)
@@ -652,6 +920,302 @@ pub(crate) fn reset_managed_prompt(prompt: ManagedPrompt) {
     MANAGED_PROMPT_TRIGGERED.fetch_and(!prompt.bit(), Ordering::AcqRel);
 }
 
+pub(crate) fn request_group(heading: &str, choices: &[&str]) -> Result<(), &'static str> {
+    if choices.is_empty() || choices.len() > 4 {
+        return Err("interaction groups require between one and four choices");
+    }
+    let Ok(mut state) = GROUP_STATE.lock() else {
+        return Err("interaction group state mutex poisoned");
+    };
+    state.pending = Some(GroupRequest {
+        heading: heading.to_owned(),
+        choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+    });
+    Ok(())
+}
+
+pub(crate) fn request_close_group() {
+    GROUP_CLOSE_PENDING.store(true, Ordering::Release);
+}
+
+pub(crate) fn group_busy() -> bool {
+    GROUP_STATE
+        .lock()
+        .is_ok_and(|state| state.id != 0 || state.pending.is_some())
+        || GROUP_CLOSE_PENDING.load(Ordering::Acquire)
+}
+
+pub(crate) fn has_group_work() -> bool {
+    group_busy()
+}
+
+/// Opens, polls, and closes VISE interaction groups exclusively on the script thread.
+pub(crate) fn pump_group() -> Option<u8> {
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: interaction group bridge unavailable: {reason}");
+            return None;
+        }
+    };
+    let Ok(mut state) = GROUP_STATE.lock() else {
+        return None;
+    };
+    if GROUP_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+        if state.id != 0 {
+            let status = unsafe { (api.group_close)(api.ctx as *mut c_void, state.id) };
+            if status != VISE_OK {
+                tracing::warn!("intimacy[VISE]: group_close({}) status={status}", state.id);
+                if status != VISE_ERR_NOT_FOUND {
+                    GROUP_CLOSE_PENDING.store(true, Ordering::Release);
+                    return None;
+                }
+            }
+        }
+        state.id = 0;
+        state.pending = None;
+        return None;
+    }
+    if state.id == 0 {
+        let request = state.pending.take()?;
+        let heading = CString::new(request.heading.replace('\0', "")).ok()?;
+        let choices: Vec<CString> = request
+            .choices
+            .iter()
+            .map(|choice| CString::new(choice.replace('\0', "")).unwrap_or_default())
+            .collect();
+        let choice_ptrs: Vec<*const i8> = choices.iter().map(|choice| choice.as_ptr()).collect();
+        let mut id = 0;
+        let status = unsafe {
+            (api.group_show)(
+                api.ctx as *mut c_void,
+                heading.as_ptr(),
+                choice_ptrs.as_ptr(),
+                choice_ptrs.len() as u32,
+                &mut id,
+            )
+        };
+        if status != VISE_OK || id == 0 {
+            tracing::error!("intimacy[VISE]: group_show status={status}, id={id}");
+            return None;
+        }
+        state.id = id;
+    }
+    let mut choice = 0;
+    let status = unsafe { (api.group_poll)(api.ctx as *mut c_void, state.id, &mut choice) };
+    if status != VISE_OK {
+        tracing::warn!("intimacy[VISE]: group_poll({}) status={status}", state.id);
+        if status == VISE_ERR_NOT_FOUND {
+            state.id = 0;
+            state.pending = None;
+        }
+        return None;
+    }
+    if !(1..=4).contains(&choice) {
+        return None;
+    }
+    state.id = 0;
+    Some(choice as u8)
+}
+
+/// Synchronizes one VISE home tile and consumes one launch edge.
+pub(crate) fn pump_phone_app(
+    app: PhoneApp,
+    desired: bool,
+    name: &str,
+    label: &str,
+    icon_key: u64,
+) -> bool {
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: phone app bridge unavailable: {reason}");
+            return false;
+        }
+    };
+    let Ok(mut apps) = PHONE_APPS.lock() else {
+        tracing::error!("intimacy[VISE]: phone app state mutex poisoned");
+        return false;
+    };
+    let state = &mut apps[app as usize];
+    if !desired {
+        if state.id != 0 {
+            let status = unsafe { (api.phone_app_remove)(api.ctx as *mut c_void, state.id) };
+            if status != VISE_OK {
+                tracing::warn!(
+                    "intimacy[VISE]: phone_app_remove({:?}, {}) status={status}",
+                    app,
+                    state.id
+                );
+                if status != VISE_ERR_NOT_FOUND {
+                    return false;
+                }
+            }
+            state.id = 0;
+            state.label.clear();
+            state.icon_key = 0;
+        }
+        return false;
+    }
+
+    let localized_label = localized_prompt_label(label);
+    if state.id == 0 || state.label != localized_label || state.icon_key != icon_key {
+        let Ok(name) = CString::new(name) else {
+            tracing::error!("intimacy[VISE]: phone app name contains NUL");
+            return false;
+        };
+        let Ok(label) = CString::new(localized_label.as_str()) else {
+            tracing::error!("intimacy[VISE]: phone app label contains NUL");
+            return false;
+        };
+        let mut id = 0;
+        let status = unsafe {
+            (api.phone_app_add)(
+                api.ctx as *mut c_void,
+                name.as_ptr(),
+                label.as_ptr(),
+                icon_key,
+                &mut id,
+            )
+        };
+        if !(status == VISE_OK || status == VISE_ERR_UNAVAILABLE) || id == 0 {
+            tracing::warn!(
+                "intimacy[VISE]: phone_app_add({app:?}) status={status}, id={id}"
+            );
+            return false;
+        }
+        state.id = id;
+        state.label.clone_from(&localized_label);
+        state.icon_key = icon_key;
+    }
+
+    let mut opened_id = 0;
+    let status =
+        unsafe { (api.phone_app_poll)(api.ctx as *mut c_void, state.id, &mut opened_id) };
+    if status != VISE_OK {
+        tracing::warn!(
+            "intimacy[VISE]: phone_app_poll({:?}, {}) status={status}",
+            app,
+            state.id
+        );
+        if status == VISE_ERR_NOT_FOUND {
+            *state = PhoneAppState::empty();
+        }
+        return false;
+    }
+    opened_id == state.id
+}
+
+/// Synchronizes a Lucia story contact and consumes one VISE Select/Call event.
+pub(crate) fn pump_phone_contact(
+    slot: usize,
+    desired: bool,
+    name: &str,
+    subtitle: &str,
+    icon_key: u64,
+) -> PhoneContactEventKind {
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: phone contact bridge unavailable: {reason}");
+            return PhoneContactEventKind::None;
+        }
+    };
+    let Ok(mut contacts) = PHONE_CONTACTS.lock() else {
+        tracing::error!("intimacy[VISE]: phone contact state mutex poisoned");
+        return PhoneContactEventKind::None;
+    };
+    let Some(state) = contacts.get_mut(slot) else {
+        tracing::error!("intimacy[VISE]: invalid phone contact slot={slot}");
+        return PhoneContactEventKind::None;
+    };
+    if !desired {
+        if state.id != 0 {
+            let status = unsafe { (api.phone_contact_remove)(api.ctx as *mut c_void, state.id) };
+            if status != VISE_OK {
+                tracing::warn!(
+                    "intimacy[VISE]: phone_contact_remove(slot={slot}, id={}) status={status}",
+                    state.id
+                );
+                if status != VISE_ERR_NOT_FOUND {
+                    return PhoneContactEventKind::None;
+                }
+            }
+            *state = PhoneContactState::empty();
+        }
+        return PhoneContactEventKind::None;
+    }
+
+    let localized_name = localized_prompt_label(name);
+    let localized_subtitle = localized_prompt_label(subtitle);
+    if state.id == 0
+        || state.name != localized_name
+        || state.subtitle != localized_subtitle
+        || state.icon_key != icon_key
+    {
+        let Ok(name) = CString::new(localized_name.as_str()) else {
+            tracing::error!("intimacy[VISE]: phone contact name contains NUL");
+            return PhoneContactEventKind::None;
+        };
+        let Ok(subtitle) = CString::new(localized_subtitle.as_str()) else {
+            tracing::error!("intimacy[VISE]: phone contact subtitle contains NUL");
+            return PhoneContactEventKind::None;
+        };
+        let opts = PhoneContactOpts {
+            size: std::mem::size_of::<PhoneContactOpts>() as u32,
+            subtitle: subtitle.as_ptr(),
+            icon_key,
+            choices: std::ptr::null(),
+            choice_count: 0,
+            arm_call: 0,
+        };
+        let mut id = 0;
+        let status = unsafe {
+            (api.phone_contact_add)(
+                api.ctx as *mut c_void,
+                state.id,
+                name.as_ptr(),
+                &opts,
+                &mut id,
+            )
+        };
+        if status != VISE_OK || id == 0 {
+            tracing::warn!(
+                "intimacy[VISE]: phone_contact_add(slot={slot}) status={status}, id={id}"
+            );
+            return PhoneContactEventKind::None;
+        }
+        state.id = id;
+        state.name.clone_from(&localized_name);
+        state.subtitle.clone_from(&localized_subtitle);
+        state.icon_key = icon_key;
+    }
+
+    let mut event = PhoneContactEvent::default();
+    let status =
+        unsafe { (api.phone_contact_poll)(api.ctx as *mut c_void, state.id, &mut event) };
+    if status != VISE_OK {
+        tracing::warn!(
+            "intimacy[VISE]: phone_contact_poll(slot={slot}, id={}) status={status}",
+            state.id
+        );
+        if status == VISE_ERR_NOT_FOUND {
+            *state = PhoneContactState::empty();
+        }
+        return PhoneContactEventKind::None;
+    }
+    match event.kind {
+        0 => PhoneContactEventKind::None,
+        1 => PhoneContactEventKind::Select,
+        2 => PhoneContactEventKind::Call,
+        3 => PhoneContactEventKind::Choice(event.choice),
+        kind => {
+            tracing::warn!("intimacy[VISE]: unknown phone contact event kind={kind}");
+            PhoneContactEventKind::None
+        }
+    }
+}
+
 pub(crate) fn request_page(
     heading: &str,
     body: &str,
@@ -695,13 +1259,17 @@ pub(crate) fn pump_page() -> Option<u8> {
     let Ok(mut state) = PAGE_STATE.lock() else {
         return None;
     };
-    if PAGE_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+    if PAGE_CLOSE_PENDING.load(Ordering::Acquire) {
         if state.handle != 0 {
             let status = unsafe { (api.page_close)(api.ctx as *mut c_void, state.handle) };
             if status != VISE_OK {
                 tracing::warn!("intimacy[VISE]: page_close({}) status={status}", state.handle);
+                if status != VISE_ERR_NOT_FOUND {
+                    return None;
+                }
             }
         }
+        PAGE_CLOSE_PENDING.store(false, Ordering::Release);
         state.handle = 0;
         state.pending = None;
         return None;
@@ -779,11 +1347,28 @@ mod tests {
         assert_eq!(std::mem::size_of::<GameUiPrefix>(), 48);
         assert_eq!(OFFSET_PROMPT_PRESSED, 72);
         assert_eq!(OFFSET_PROMPT_HIDE, 80);
+        assert_eq!(OFFSET_GROUP_SHOW, 88);
+        assert_eq!(OFFSET_GROUP_POLL, 96);
+        assert_eq!(OFFSET_GROUP_CLOSE, 104);
+        assert_eq!(MIN_GROUP_API_SIZE, 112);
         assert_eq!(OFFSET_PROMPT_SHOW_FOR, 688);
         assert_eq!(MIN_PROMPT_API_SIZE, 704);
         assert_eq!(OFFSET_PAGE_SHOW, 112);
         assert_eq!(OFFSET_PAGE_CLOSE, 120);
         assert_eq!(OFFSET_PAGE_POLL, 136);
         assert_eq!(MIN_PAGE_API_SIZE, 144);
+        assert_eq!(OFFSET_PHONE_APP_ADD, 144);
+        assert_eq!(OFFSET_PHONE_APP_REMOVE, 152);
+        assert_eq!(OFFSET_PHONE_APP_POLL, 384);
+        assert_eq!(MIN_PHONE_APP_API_SIZE, 392);
+        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_ADD, 648);
+        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_REMOVE, 656);
+        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_POLL, 672);
+        assert_eq!(MIN_PHONE_CONTACT_API_SIZE, 680);
+        assert_eq!(std::mem::size_of::<PhoneContactOpts>(), 40);
+        assert_eq!(std::mem::offset_of!(PhoneContactOpts, subtitle), 8);
+        assert_eq!(std::mem::offset_of!(PhoneContactOpts, icon_key), 16);
+        assert_eq!(std::mem::size_of::<PhoneContactEvent>(), 20);
+        assert_eq!(std::mem::offset_of!(PhoneContactEvent, choice), 12);
     }
 }

@@ -106,6 +106,7 @@ const MODAL_KIND_INCALL_STANDING: u8 = 9;
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
 static MODAL_FROM_MISSION: AtomicBool = AtomicBool::new(false);
+static MODAL_USES_VISE_GROUP: AtomicBool = AtomicBool::new(false);
 static MODAL_KIND: AtomicU8 = AtomicU8::new(MODAL_KIND_CRIB);
 static PENDING_CHOICE: AtomicU8 = AtomicU8::new(CHOICE_NONE);
 
@@ -203,6 +204,7 @@ pub fn is_modal_open() -> bool {
     MODAL_HANDLE.load(Ordering::Acquire) != 0
         || MODAL_PENDING_OPEN.load(Ordering::Acquire)
         || crate::vise_bridge::page_busy()
+        || crate::vise_bridge::group_busy()
 }
 
 fn translated(text: &str) -> String {
@@ -218,10 +220,20 @@ fn page_choice_code(slot: u8) -> u8 {
     }
 }
 
+fn group_choice_code(slot: u8) -> u8 {
+    match slot {
+        1 => CHOICE_BIKINI,
+        2 => CHOICE_NUDE,
+        3 => CHOICE_DECLINE,
+        _ => CHOICE_NONE,
+    }
+}
+
 fn queue_vise_page(kind: u8, heading: &str, body: &str, buttons: [&str; 3]) {
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
     MODAL_KIND.store(kind, Ordering::Release);
+    MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     let heading = translated(heading);
     let body = translated(body);
@@ -237,20 +249,54 @@ fn queue_vise_page(kind: u8, heading: &str, body: &str, buttons: [&str; 3]) {
     }
 }
 
+fn queue_vise_group(kind: u8, heading: &str, choices: [&str; 3]) {
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(kind, Ordering::Release);
+    MODAL_USES_VISE_GROUP.store(true, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    let heading = translated(heading);
+    let translated_choices = choices.map(|text| translated(text));
+    let result = crate::vise_bridge::request_group(
+        &heading,
+        &[
+            &translated_choices[0],
+            &translated_choices[1],
+            &translated_choices[2],
+        ],
+    );
+    if let Err(reason) = result {
+        MODAL_PENDING_OPEN.store(false, Ordering::Release);
+        MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+        tracing::error!("intimacy[VISE]: failed to queue interaction group: {reason}");
+    }
+}
+
 pub(crate) fn pump_script_thread_locked() {
-    if let Some(choice) = crate::vise_bridge::pump_page() {
+    let uses_group = MODAL_USES_VISE_GROUP.load(Ordering::Acquire);
+    let choice = if uses_group {
+        crate::vise_bridge::pump_group().map(group_choice_code)
+    } else {
+        crate::vise_bridge::pump_page().map(|slot| page_choice_code(slot))
+    };
+    if let Some(choice) = choice {
         MODAL_PENDING_OPEN.store(false, Ordering::Release);
-        PENDING_CHOICE.store(page_choice_code(choice), Ordering::Release);
-    } else if MODAL_PENDING_OPEN.load(Ordering::Acquire)
-        && !crate::vise_bridge::page_busy()
-    {
+        MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+        PENDING_CHOICE.store(choice, Ordering::Release);
+    } else if uses_group && !crate::vise_bridge::group_busy() {
+        if MODAL_PENDING_OPEN.swap(false, Ordering::AcqRel) {
+            tracing::error!("intimacy[VISE]: interaction group failed before opening");
+        }
+        MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+    } else if MODAL_PENDING_OPEN.load(Ordering::Acquire) && !crate::vise_bridge::page_busy() {
         MODAL_PENDING_OPEN.store(false, Ordering::Release);
-        tracing::error!("intimacy[VISE]: choice page failed before opening");
+        MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+        tracing::error!("intimacy[VISE]: choice UI failed before opening");
     }
 }
 
 pub(crate) fn has_page_work() -> bool {
-    crate::vise_bridge::has_page_work()
+    crate::vise_bridge::has_page_work() || crate::vise_bridge::has_group_work()
 }
 
 /// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
@@ -260,7 +306,15 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(from_mission, Ordering::Release);
-    MODAL_KIND.store(if from_mission { MODAL_KIND_MISSION } else { MODAL_KIND_CRIB }, Ordering::Release);
+    MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+    MODAL_KIND.store(
+        if from_mission {
+            MODAL_KIND_MISSION
+        } else {
+            MODAL_KIND_CRIB
+        },
+        Ordering::Release,
+    );
     if !from_mission {
         queue_vise_page(
             MODAL_KIND_CRIB,
@@ -350,11 +404,6 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     if is_modal_open() {
         return;
     }
-    let title: String = match (is_club, club_name) {
-        (true, Some(club)) => club.to_uppercase(),
-        (true, _) => "CLUB FLIRT".to_owned(),
-        (false, _) => "VICE CITY FLIRT".to_owned(),
-    };
     let body = if is_club {
         "She catches your eye across the club floor. How do you make your move?"
     } else {
@@ -372,9 +421,8 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     };
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(smooth_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(bold_cstr));
-    queue_vise_page(
+    queue_vise_group(
         MODAL_KIND_FLIRT,
-        &title,
         body,
         [
             smooth_cstr.to_str().unwrap_or("Smooth Flirt (Safer)"),
@@ -382,7 +430,9 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
             "Walk Away",
         ],
     );
-    tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
+    tracing::info!(
+        "intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})"
+    );
 }
 
 /// Queues one round of the "work for it" chat after she turned Jason down: her line and two replies.
@@ -399,9 +449,8 @@ pub fn open_flirt_chat_modal(
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(her_line));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(accept));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(option));
-    queue_vise_page(
+    queue_vise_group(
         MODAL_KIND_FLIRT,
-        title.to_str().unwrap_or("FLIRT"),
         her_line.to_str().unwrap_or(""),
         [
             accept.to_str().unwrap_or(""),
@@ -605,6 +654,10 @@ pub(crate) fn on_modal_posted(handle: u32) {
 pub fn dismiss_kitchen_choice_modal() {
     MODAL_PENDING_OPEN.store(false, Ordering::Release);
     crate::mandy_sink::release_modal_pause_token();
+    if crate::vise_bridge::group_busy() {
+        crate::vise_bridge::request_close_group();
+        return;
+    }
     if crate::vise_bridge::page_busy() {
         crate::vise_bridge::request_close_page();
         return;
@@ -748,6 +801,14 @@ mod tests {
         assert_eq!(page_choice_code(1), CHOICE_BIKINI);
         assert_eq!(page_choice_code(2), CHOICE_DECLINE);
         assert_eq!(page_choice_code(3), CHOICE_NUDE);
+    }
+
+    #[test]
+    fn maps_vise_group_slots_in_action_order() {
+        assert_eq!(group_choice_code(1), CHOICE_BIKINI);
+        assert_eq!(group_choice_code(2), CHOICE_NUDE);
+        assert_eq!(group_choice_code(3), CHOICE_DECLINE);
+        assert_eq!(group_choice_code(4), CHOICE_NONE);
     }
 
     #[test]
