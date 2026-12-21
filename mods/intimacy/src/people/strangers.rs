@@ -188,24 +188,17 @@ static BOOK: Mutex<Book> = Mutex::new(Book::new());
 static JOB: Mutex<Option<LookJob>> = Mutex::new(None);
 static HAS_JOB: AtomicBool = AtomicBool::new(false);
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Acquire)
+    art::ready()
 }
-pub fn set_enabled(on: bool) {
-    if on && !art::ready() {
+
+pub(crate) fn initialize() {
+    if !art::ready() {
         tracing::warn!("intimacy/strangers: unavailable on this game or runner build");
         return;
     }
-    if on {
-        // Publish saved photos before the first UI streaming request can cache
-        // a blank card. Keep all filesystem access out of the storage callback.
-        with_book(|_| ());
-    }
-    ENABLED.store(on, Ordering::Release);
-    if !on {
-        photo::cancel();
-    }
+    // Publish saved photos before the first UI streaming request can cache a blank card.
+    with_book(|_| ());
 }
 
 pub(super) fn dir() -> Option<PathBuf> {
@@ -364,8 +357,8 @@ pub fn details(slot: usize) -> Option<String> {
         b.people.iter().find(|p| p.slot == slot).map(|p| {
             let (_, area) = nearest_spot(Vec3::new(p.pos[0], p.pos[1], p.pos[2]));
             format!(
-                "Met near {area} on {}. Press Y or Delete twice to remove.",
-                day_text(p.met_day)
+                "Met near {area} on {date}. Press Y / Delete twice to remove.",
+                date = day_text(p.met_day)
             )
         })
     })

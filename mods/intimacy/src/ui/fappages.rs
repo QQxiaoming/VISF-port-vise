@@ -1115,7 +1115,6 @@ enum FappagesView {
     AdDetail = 2,
 }
 
-static ENABLED: AtomicBool = AtomicBool::new(true);
 static UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static REGISTERING: AtomicBool = AtomicBool::new(false);
@@ -1597,20 +1596,13 @@ static OWN_ROOT_SP: SyncCell<SharedPtr16> = SyncCell::new(SharedPtr16 { ptr: 0, 
 // Public Lifecycle & Labels
 // =================================================================================================
 
-pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Release);
-    if !on {
-        close_fappages_state();
-    }
-}
-
 pub(crate) fn registered() -> bool {
     REGISTERED.load(Ordering::Acquire)
 }
 
 #[inline]
 pub fn is_enabled() -> bool {
-    ENABLED.load(Ordering::Acquire) && crate::is_enabled()
+    crate::is_enabled()
 }
 
 #[inline]

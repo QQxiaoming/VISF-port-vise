@@ -728,7 +728,7 @@ struct EscortState {
     last_objective_sent: String,
     last_objective_ms: u64,
 
-    // Desired native CUiPrompt labels (`slot[6..9]`)
+    // Desired labels for the shared Escort / Dance VISE prompts.
     prompt_primary: Option<&'static str>,
     prompt_secondary: Option<&'static str>,
     prompt_cancel: Option<&'static str>,
@@ -2809,7 +2809,7 @@ pub fn tick_frame(
     let Ok(mut st) = STATE.lock() else { return };
     let followup_blocked = street_followup_blocked(&st, crate::followup_lock_blocked());
 
-    // Poll native CUiPrompt slots [6..9] ONLY when `strip_club` does not own them this frame.
+    // Poll shared VISE prompts only when `strip_club` does not own them this frame.
     let (p_primary, p_secondary, p_cancel) = if club_owns_prompts {
         (false, false, false)
     } else if followup_blocked {
@@ -2923,16 +2923,19 @@ pub fn tick_frame(
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
 
-    // 3) Handle Starting Pole Dance (`[X / G] Dance on Pole` avoids apartment interaction conflicts).
+    // 3) Handle the pole entry action on the slot selected by the VISE prompt arbitration.
     let mut just_started_pole = false;
-    if p_secondary && st.dance_mode == DanceMode::None {
+    if pole_entry_pressed(p_primary, p_secondary, paying_client_active)
+        && st.dance_mode == DanceMode::None
+    {
         tracing::info!(
-            "intimacy[pole-diag]: secondary/XG pressed nearby_pole={} in_vehicle={} solicit={:?} club_owns_prompts={} companion_active={}",
+            "intimacy[pole-diag]: visible VISE pole prompt pressed nearby_pole={} in_vehicle={} solicit={:?} club_owns_prompts={} companion_active={} paying_client_active={}",
             st.nearby_pole.is_some(),
             in_veh.is_some(),
             st.solicit,
             club_owns_prompts,
             companion_active,
+            paying_client_active,
         );
     }
     if st.dance_mode == DanceMode::None
@@ -2941,7 +2944,7 @@ pub fn tick_frame(
         && (!companion_active || paying_client_active)
     {
         if let Some(pole) = st.nearby_pole {
-            if p_secondary {
+            if pole_entry_pressed(p_primary, p_secondary, paying_client_active) {
                 let mv0 = POLE_MOVES[0];
                 let (stand_pos, stand_yaw, exit_pos, exit_yaw) =
                     compute_pole_transforms_live(pole.world_pos, pole.floor_z, ppos, mv0);
@@ -3976,7 +3979,7 @@ pub fn tick_frame(
         }
     }
 
-    // 6) Compute Desired Native Bottom-Right `CUiPrompt`s (`slot[6..9]`)
+    // 6) Compute desired labels for the shared Escort / Dance VISE prompts.
     // Only write prompt slots when `strip_club` is NOT currently owning them for indoor club actions.
     if !club_owns_prompts {
         let handed_back = st.was_club_owned;
@@ -4079,6 +4082,14 @@ fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
     lock_blocked
         && st.dance_mode == DanceMode::None
         && st.solicit != SolicitPhase::Idle
+}
+
+fn pole_entry_pressed(primary: bool, secondary: bool, paying_client_active: bool) -> bool {
+    if paying_client_active {
+        primary
+    } else {
+        secondary
+    }
 }
 
 fn compute_desired_prompts(
@@ -5775,6 +5786,53 @@ mod tests {
         assert_eq!(
             compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
             (None, None, None)
+        );
+    }
+
+    #[test]
+    fn pole_entry_uses_the_prompt_slot_that_visibly_owns_the_action() {
+        assert!(pole_entry_pressed(false, true, false));
+        assert!(!pole_entry_pressed(true, false, false));
+        assert!(pole_entry_pressed(true, false, true));
+        assert!(!pole_entry_pressed(false, true, true));
+
+        let mut state = EscortState::new();
+        state.nearby_pole = Some(StripperPoleTarget {
+            entity: 1,
+            key64: 2,
+            is_building: false,
+            world_pos: Vec3::ZERO,
+            raw_pos: Vec3::ZERO,
+            bb_min: Vec3::ZERO,
+            bb_max: Vec3::ZERO,
+            floor_z: 0.0,
+            dist_2d: 1.0,
+        });
+        assert_eq!(
+            compute_desired_prompts(
+                &state,
+                Vec3::ZERO,
+                None,
+                false,
+                false,
+                false,
+                false,
+                true
+            ),
+            (None, Some("Dance on Pole"), None)
+        );
+        assert_eq!(
+            compute_desired_prompts(
+                &state,
+                Vec3::ZERO,
+                None,
+                true,
+                true,
+                false,
+                false,
+                true
+            ),
+            (Some("Dance on Pole for Client"), None, None)
         );
     }
 

@@ -751,7 +751,6 @@ impl ChatState {
 }
 
 // --- Runtime state ---
-static BOOTYCALL_ENABLED: AtomicBool = AtomicBool::new(true);
 static UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
 static JASON_FREEROAM_UNLOCKED: AtomicBool = AtomicBool::new(false);
 static LUCIA_UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
@@ -800,27 +799,11 @@ thread_local! {
 }
 
 pub fn enabled() -> bool {
-    BOOTYCALL_ENABLED.load(Ordering::Relaxed)
+    true
 }
 
 pub fn is_bootycall_enabled() -> bool {
     enabled()
-}
-
-pub fn set_enabled(on: bool) {
-    BOOTYCALL_ENABLED.store(on, Ordering::Relaxed);
-    crate::fappages::set_enabled(on);
-    crate::pester::set_enabled(on);
-    if !on {
-        MANDY_CHAT_OPEN.store(false, Ordering::Release);
-        MEDIA_MODAL_OPEN.store(false, Ordering::Release);
-        UNLOCKED_CACHED.store(false, Ordering::Release);
-        JASON_FREEROAM_UNLOCKED.store(false, Ordering::Release);
-        LUCIA_UNLOCKED_CACHED.store(false, Ordering::Release);
-        reset_escort_chat_transients();
-        clear_pending_companion_invites();
-        crate::bootycall::request_abort();
-    }
 }
 
 /// Returns true if Mandy has accepted a WhatUp! bootycall invite and is waiting to be picked up / spawned.

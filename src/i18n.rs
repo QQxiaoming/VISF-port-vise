@@ -327,6 +327,13 @@ mod tests {
             translate_for("zh-CN", "Default (Full KB)"),
             "默认（完整键盘）"
         );
+        assert_eq!(
+            translate_owned_for(
+                "zh-CN",
+                "Met near Downtown South on 17 Dec 2026. Press Y / Delete twice to remove."
+            ),
+            "于2026年12月17日在市中心南区附近相遇。连按两次 Y / Delete 可将其移除。"
+        );
     }
 
     #[test]

@@ -72,23 +72,8 @@ const SECONDARY_X_HASHES: &[(&str, u32)] = &[
     ("INPUT_FRONTEND_X", 0x6DB8_C62F),
 ];
 
-/// Non-exit secondary button for inside-car Backseat prompt (`B` / `Circle` on controller),
-/// keeping `Y` / `Triangle` 100% free to enter and exit vehicles cleanly.
-const CAR_SECONDARY_B_HASHES: &[(&str, u32)] = &[
-    ("INPUT_CONTEXT_B", 0x3B24_C470),
-    ("INPUT_CONTEXT_A", 0x5181_713D),
-    ("INPUT_VEH_CIN_CAM", 0xD3D7_6761),
-    ("INPUT_FRONTEND_B", 0xECE6_C475),
-];
-
 const PROMPT_ID_SPEND_TIME: u64 = 0x0000_0000_BEBE_5201;
 const PROMPT_ID_SEND_HOME: u64 = 0x0000_0000_BEBE_5202;
-const PROMPT_ID_FURNITURE: u64 = 0x0000_0000_BEBE_5204;
-const PROMPT_ID_CAR_PRIMARY: u64 = 0x0000_0000_BEBE_5205;
-const PROMPT_ID_CAR_SECONDARY: u64 = 0x0000_0000_BEBE_5206;
-const PROMPT_ID_ESCORT_PRIMARY: u64 = 0x0000_0000_BEBE_5207;
-const PROMPT_ID_ESCORT_SECONDARY: u64 = 0x0000_0000_BEBE_5208;
-const PROMPT_ID_ESCORT_CANCEL: u64 = 0x0000_0000_BEBE_5209;
 /// Data-only registration contract for a native prompt slot.
 /// Runtime ownership and display remain in the prompt manager; feature modules never allocate prompts.
 struct NativePromptSpec {
@@ -103,12 +88,6 @@ struct NativePromptSpec {
 const NATIVE_PROMPT_SPECS: &[NativePromptSpec] = &[
     NativePromptSpec { slot_index: 0, unique_id: PROMPT_ID_SPEND_TIME, controls: PRIMARY_Y_HASHES, initial_label: "Spend Time With Mandy", sort_order: Some(0), native_context: true },
     NativePromptSpec { slot_index: 1, unique_id: PROMPT_ID_SEND_HOME, controls: SECONDARY_X_HASHES, initial_label: "Send Mandy Home", sort_order: Some(1), native_context: false },
-    NativePromptSpec { slot_index: 3, unique_id: PROMPT_ID_FURNITURE, controls: PRIMARY_Y_HASHES, initial_label: "Use Bed with Mandy", sort_order: None, native_context: true },
-    NativePromptSpec { slot_index: 4, unique_id: PROMPT_ID_CAR_PRIMARY, controls: SECONDARY_X_HASHES, initial_label: "Use Front Seat with Mandy", sort_order: None, native_context: false },
-    NativePromptSpec { slot_index: 5, unique_id: PROMPT_ID_CAR_SECONDARY, controls: CAR_SECONDARY_B_HASHES, initial_label: "Use Backseat with Mandy", sort_order: None, native_context: false },
-    NativePromptSpec { slot_index: 6, unique_id: PROMPT_ID_ESCORT_PRIMARY, controls: PRIMARY_Y_HASHES, initial_label: "Dance on Pole", sort_order: Some(0), native_context: true },
-    NativePromptSpec { slot_index: 7, unique_id: PROMPT_ID_ESCORT_SECONDARY, controls: SECONDARY_X_HASHES, initial_label: "Strip / Restore Outfit", sort_order: Some(1), native_context: false },
-    NativePromptSpec { slot_index: 8, unique_id: PROMPT_ID_ESCORT_CANCEL, controls: CAR_SECONDARY_B_HASHES, initial_label: "Stop Dancing", sort_order: Some(2), native_context: false },
 ];
 
 const UIPROMPT_SIZE: usize = 0xD00;
@@ -205,10 +184,27 @@ struct PromptSlot {
     native_context: bool,
 }
 
+impl PromptSlot {
+    const fn new() -> Self {
+        Self {
+            ptr: 0,
+            visible: false,
+            prev_pressed: false,
+            armed_release: false,
+            last_text: String::new(),
+            last_pad_bind: None,
+            shared_control: false,
+            ctrl_count: 1,
+            pad_matched: true,
+            native_context: false,
+        }
+    }
+}
+
 struct PromptManager {
     init_attempted: bool,
     prologues_ok: bool,
-    slots: [PromptSlot; 10],
+    slots: [PromptSlot; 2],
 }
 
 impl PromptManager {
@@ -216,128 +212,7 @@ impl PromptManager {
         Self {
             init_attempted: false,
             prologues_ok: false,
-            slots: [
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-                PromptSlot {
-                    ptr: 0,
-                    visible: false,
-                    prev_pressed: false,
-                    armed_release: false,
-                    last_text: String::new(),
-                    last_pad_bind: None,
-                    shared_control: false,
-                    ctrl_count: 1,
-                    pad_matched: true,
-                    native_context: false,
-                },
-            ],
+            slots: [PromptSlot::new(), PromptSlot::new()],
         }
     }
 }
@@ -679,12 +554,12 @@ impl std::fmt::Debug for ArbitrationDiagnostic {
 }
 
 pub fn diagnostic_entry_arbitration() -> Option<ArbitrationDiagnostic> {
-    let mgr = PROMPTS.try_lock().ok()?;
-    let slot = &mgr.slots[6];
-    is_valid_ptr(slot.ptr).then(|| ArbitrationDiagnostic {
-        requested: slot.visible,
-        rejection: unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) },
-        runtime_flags: unsafe { rd::<u8>(slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF + 1) },
+    Some(ArbitrationDiagnostic {
+        requested: crate::vise_bridge::managed_prompt_active(
+            crate::vise_bridge::ManagedPrompt::EscortPrimary,
+        ),
+        rejection: None,
+        runtime_flags: None,
     })
 }
 
@@ -977,10 +852,7 @@ pub fn reset_trigger_latches() {
     }
 }
 
-/// Polls the game's native `CStandardPromptMode` for the context-specific furniture/wall/car prompts:
-/// - On-foot furniture/wall (`slot[3]`, `[Y / E]`)
-/// - Parked car primary (`slot[4]`, `[X / G]`: Front Seat / Car Hood / Car Trunk / Car Side)
-/// - Parked car secondary (`slot[5]`, `[B]`: Backseat)
+/// Takes VISE edges for the context-specific furniture/wall/car prompts.
 pub fn poll_furniture_triggered() -> (bool, bool) {
     let primary = crate::vise_bridge::take_managed_prompt(
         crate::vise_bridge::ManagedPrompt::FurniturePrimary,
@@ -993,18 +865,18 @@ pub fn poll_furniture_triggered() -> (bool, bool) {
     (primary, secondary)
 }
 
-/// Clears trigger latches on all context-specific furniture/wall/car prompts (`slot[3..6]`).
+/// Clears trigger latches on all context-specific furniture/wall/car VISE prompts.
 pub fn reset_furniture_latch() {
     crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::FurniturePrimary);
     crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::CarPrimary);
     crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::CarSecondary);
 }
 
-/// Shows or hides context-specific furniture/wall/car `CUiPrompt` slots:
-/// - `is_car == false`: shows `slot[3]` (`[Y / E]`) for Bed/Couch/Chair/Table/Counter/Wall, and
-///   optionally keeps `slot[1]` (`Send <Name> Home`, `dismiss_opt`) visible right underneath so
+/// Shows or hides context-specific furniture/wall/car VISE prompts:
+/// - `is_car == false`: shows the primary `[Y / E]` action and optionally keeps the companion
+///   dismiss prompt visible right underneath so
 ///   players can immediately dismiss their date after finishing a truck-bed, wall, or furniture scene.
-/// - `is_car == true`: shows `slot[4]` (`[X / G]`) + optional `slot[5]` (`[B]`) so `[Y]` ALWAYS
+/// - `is_car == true`: shows `[X / G]` + optional `[B]` so `[Y]` ALWAYS
 ///   enters/exits vehicles cleanly with zero conflict.
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
 pub fn set_furniture_prompts(
@@ -1074,9 +946,9 @@ pub fn set_furniture_prompts(
     }
 }
 
-/// Updates the game's native bottom-right `CUiPrompt` slots (must be called on the script thread under `RVA_NATIVES_LOCK`),
+/// Updates companion prompts (must be called on the script thread under `RVA_NATIVES_LOCK`),
 /// dynamically syncing each slot's native button glyphs (`[prompt + 0x30]`) to the player's rebound `PadBind`
-/// and hiding any active furniture/wall/car slots (`slot[3..6]`).
+/// and hiding any active furniture/wall/car VISE prompts.
 pub fn set_prompts_with_binds(
     primary: Option<&str>,
     primary_pad: PadBind,
@@ -1148,9 +1020,6 @@ pub fn set_prompts_with_binds(
     } else if !ensure_initialized(&mut mgr, base) {
         return;
     }
-    apply_slot(base, &mut mgr.slots[3], None);
-    apply_slot(base, &mut mgr.slots[4], None);
-    apply_slot(base, &mut mgr.slots[5], None);
     let allow_shared = primary.is_some()
         && secondary.is_some()
         && slots_share_physical_button(primary_pad, secondary_pad);
@@ -1172,23 +1041,25 @@ pub fn set_prompts_with_binds(
     );
 }
 
-/// Immediately hides all crib & furniture native bottom-right `CUiPrompt` slots (leaving Fappages `slot[2]` untouched).
+/// Immediately hides all companion and furniture prompts.
 pub fn hide_all() {
     set_prompts_with_binds(None, PadBind::NONE, None, PadBind::NONE);
 }
 
-/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is currently visible.
+/// Returns `true` when any Escort / Strip Club VISE prompt is currently requested.
 pub fn has_visible_escort_prompts() -> bool {
-    let Ok(mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    mgr.slots[6..9].iter().any(|s| s.visible)
+    [
+        crate::vise_bridge::ManagedPrompt::EscortPrimary,
+        crate::vise_bridge::ManagedPrompt::EscortSecondary,
+        crate::vise_bridge::ManagedPrompt::EscortCancel,
+    ]
+    .into_iter()
+    .any(crate::vise_bridge::managed_prompt_active)
 }
 
-/// Shows or hides native bottom-right `CUiPrompt` slots for Lucia's Pole Dance, Street Twerk,
-/// and Street Escort loops (`slot[6]` `[Y/E]`, `slot[7]` `[X/G]`, `slot[8]` `[B]`).
+/// Shows or hides VISE prompts for Lucia's Pole Dance, Street Twerk, and Street Escort loops.
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-/// Returns `false` if `PROMPTS` mutex was transiently busy so the caller can retry next tick.
+/// Returns `false` if the VISE request state cannot be updated so the caller can retry next tick.
 pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel: Option<&str>) -> bool {
     let p = crate::vise_bridge::set_managed_prompt(
         crate::vise_bridge::ManagedPrompt::EscortPrimary,
@@ -1208,7 +1079,7 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     true
 }
 
-/// Polls the game's native `CStandardPromptMode` for the Escort / Dance prompts (`slot[6..9]`):
+/// Takes VISE edges for the Escort / Dance prompts:
 /// returns `(primary_y, secondary_x, cancel_b)`.
 pub fn poll_escort_triggered() -> (bool, bool, bool) {
     let p = crate::vise_bridge::take_managed_prompt(
@@ -1223,7 +1094,7 @@ pub fn poll_escort_triggered() -> (bool, bool, bool) {
     (p, s, c)
 }
 
-/// Clears trigger latches on all Escort / Dance prompt slots (`slot[6..9]`).
+/// Clears trigger latches on all Escort / Dance VISE prompts.
 pub fn reset_escort_latches() {
     crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::EscortPrimary);
     crate::vise_bridge::reset_managed_prompt(crate::vise_bridge::ManagedPrompt::EscortSecondary);
@@ -1256,8 +1127,9 @@ mod tests {
 
     #[test]
     fn prompt_ids_are_disjoint_from_burglary() {
+        assert_eq!(NATIVE_PROMPT_SPECS.len(), 2);
         for (i, spec) in NATIVE_PROMPT_SPECS.iter().enumerate() {
-            assert!(spec.slot_index < 9);
+            assert!(spec.slot_index < 2);
             assert!(spec.initial_label.len() > 0);
             assert!(
                 NATIVE_PROMPT_SPECS[..i]
@@ -1266,18 +1138,8 @@ mod tests {
             );
         }
         assert_ne!(PROMPT_ID_SPEND_TIME, PROMPT_ID_SEND_HOME);
-        assert_ne!(PROMPT_ID_FURNITURE, PROMPT_ID_SPEND_TIME);
-        assert_ne!(PROMPT_ID_FURNITURE, PROMPT_ID_SEND_HOME);
-        assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_FURNITURE);
-        assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_SPEND_TIME);
-        assert_ne!(PROMPT_ID_CAR_PRIMARY, PROMPT_ID_SEND_HOME);
-        assert_ne!(PROMPT_ID_CAR_SECONDARY, PROMPT_ID_CAR_PRIMARY);
-        assert_ne!(PROMPT_ID_CAR_SECONDARY, PROMPT_ID_FURNITURE);
         assert!(PROMPT_ID_SPEND_TIME > 0xBEBE_5000);
         assert!(PROMPT_ID_SEND_HOME > 0xBEBE_5000);
-        assert!(PROMPT_ID_FURNITURE > 0xBEBE_5000);
-        assert!(PROMPT_ID_CAR_PRIMARY > 0xBEBE_5000);
-        assert!(PROMPT_ID_CAR_SECONDARY > 0xBEBE_5000);
     }
 
     #[test]

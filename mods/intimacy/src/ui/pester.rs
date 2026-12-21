@@ -1587,7 +1587,6 @@ enum PesterView {
     Matched = 2,
 }
 
-static ENABLED: AtomicBool = AtomicBool::new(true);
 static UNLOCKED_CACHED: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static REGISTERING: AtomicBool = AtomicBool::new(false);
@@ -1848,16 +1847,9 @@ static OWN_ROOT_SP: SyncCell<SharedPtr16> = SyncCell::new(SharedPtr16 { ptr: 0, 
 // Public Lifecycle & Labels
 // =================================================================================================
 
-pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Release);
-    if !on {
-        close_pester_state();
-    }
-}
-
 #[inline]
 pub fn is_enabled() -> bool {
-    ENABLED.load(Ordering::Acquire) && crate::is_enabled()
+    crate::is_enabled()
 }
 
 #[inline]
@@ -2262,7 +2254,11 @@ fn load_profile_into_card(idx: usize) {
     let rear_tex = if is_lucia_mode() { TEX_CONTACT_LUCIA } else { TEX_CONTACT_JASON };
     if let Some(slot) = crate::strangers::slot_of_tex(p.portrait_tex_id) {
         if let Some(detail) = crate::strangers::details(slot) {
-            bbc_mods::pause_entries::set_dynamic_label(TXT_PESTER_BIO_BASE + p.label_row(idx), Some(&detail));
+            let detail = bbc_mods::i18n::translate_owned(&detail);
+            bbc_mods::pause_entries::set_dynamic_label(
+                TXT_PESTER_BIO_BASE + p.label_row(idx),
+                Some(&detail),
+            );
         }
     }
     ACTIVE_PROFILE_IDX.store(idx as i32, Ordering::Release);

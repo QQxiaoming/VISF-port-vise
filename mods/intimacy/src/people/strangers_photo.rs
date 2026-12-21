@@ -30,13 +30,6 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 static SHOT: Mutex<Option<Shot>> = Mutex::new(None);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub fn cancel() {
-    if let Ok(mut guard) = SHOT.lock() {
-        *guard = None;
-        ACTIVE.store(false, Ordering::Release);
-    }
-}
-
 pub fn start(ped: usize, slot: usize, generation: u64) {
     let Some(window) = strangers_frame::foreground() else {
         tracing::info!("intimacy/strangers: game window not in focus, contact retained");

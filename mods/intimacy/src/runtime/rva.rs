@@ -224,8 +224,8 @@ pub const ENTRY_ENTITY_SET_POSITION: &[u8] = &[
 /// Every-frame title callback (`0x140C4CE10`, verified against 1.0.2.1 &
 /// `swap/wears.rs` `EVERY_FRAME_TARGET`). Called every single frame from `0x1421F1FE4` (where
 /// `swap/wears.rs` redirects the call site and calls `0x140C4CE10` directly — zero conflict!).
-/// Live watchdog stacks proved it is unsafe to call `RVA_LOAD_LOOK` here because the callback may
-/// run on a worker participating in a title-main streaming barrier.
+/// Live watchdog stacks proved `RVA_LOAD_LOOK` must wait until the original callback completes;
+/// `undress::hook_every_frame_stream` only submits audited pack requests after that point.
 /// 11-byte entry (`sub rsp, 0x28; mov rax, [rip + 0x08D5DF15]`), RIP-relative disp32 at offset 7.
 pub const RVA_EVERY_FRAME_STREAM: usize = 0x00C4_CE10;
 pub const ENTRY_EVERY_FRAME_STREAM: &[u8] = &[
@@ -2857,11 +2857,8 @@ pub fn item_def_exists(item: u32) -> bool {
 }
 
 /// Submits one low-level look request and immediately balances the native request handle.
-///
-/// This is intentionally not used by gameplay preload paths: live testing proved that
-/// `RVA_LOAD_LOOK` can participate in a frame/worker barrier even with flag `1`. Keep this helper
-/// here only for audited callers that already proved their execution context cannot deadlock.
-#[cfg(test)]
+/// Gameplay callers must use the proven streaming-safe context in
+/// `undress::hook_every_frame_stream`, after the original callback completes.
 unsafe fn submit_load_look_request(
     b: usize,
     model_idx: u32,
@@ -2879,16 +2876,14 @@ unsafe fn submit_load_look_request(
     }
 }
 
-/// Legacy direct preload helper for the exact nude body/genital/nipple packs required by
-/// `target_ped`'s model. It must never be called from a game-frame callback.
+/// Preloads the exact nude body/genital/nipple packs required by `target_ped`'s model.
+/// This must only run from `undress::hook_every_frame_stream`, after the original callback.
 ///
 /// Pack selection is intentionally targeted per character so Mandy (`is_mandy == true`) never loads
 /// `packs.rpf@123e010` (whose `0x7f6cd8ad` `Base` variant overrides `@3a60010`'s `h3` normal map
 /// `0x5091e86de6196bc3` with an unstreamed hash `0x40e7319fd21fc0a5`), while `@123e010` escorts
 /// stream `@123e010` cleanly so their `v2`/`v4` genital variants (`0x9D90_363B` / `0xC152_FDC0`)
 /// and exact skin-tone diffuses are resident.
-#[deprecated(note = "unsafe from game callbacks; requires a proven isolated streaming context")]
-#[cfg(test)]
 pub fn preload_mandy_nude_files(
     target_ped: usize,
     is_mandy: bool,
@@ -3025,15 +3020,13 @@ pub fn preload_mandy_nude_files(
 
 /// Streams the skin-tone-matched named `mr1` male nude pack (`cs_naked_john` / `cs_boobie_ike` /
 /// `cs_omar_dawoud` / `cs_bert`, all inheriting shared `0xDC0F_0754` `bodygenitalsgen_mr1_000`
-/// mesh + `MH_C_Penis*` bones + exact skin-tone diffuse textures) onto `target_ped` from the
-/// frame callback. It must not be called from that callback.
+/// mesh + `MH_C_Penis*` bones + exact skin-tone diffuse textures) onto `target_ped`. This must
+/// only run from `undress::hook_every_frame_stream`, after the original callback.
 ///
 /// Uses the ordinary asynchronous streaming flag (`1`) for every look. The persistent `0x22`
 /// request used by `CPedFactory::CreatePedDirect` can synchronously wait for streaming-worker
 /// completion and deadlocks when this callback is already participating in a game-frame barrier.
 /// Jason's Caucasian looks are intentionally never streamed onto non-Jason male NPCs.
-#[deprecated(note = "unsafe from game callbacks; requires a proven isolated streaming context")]
-#[cfg(test)]
 pub fn preload_male_nude_files(target_ped: usize, genitals_item: u32) {
     let b = base();
     if b == 0 {

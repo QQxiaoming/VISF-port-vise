@@ -1,6 +1,6 @@
 //! the Xbox title Paired Animation Framework & Mandy Sink Mission (`COM_KBOS_NEIGHB`) Scene Mod.
 //!
-//! Opt-in via Mod Settings -> "Intimacy" tab (`intimacy.enabled` in `mods.ini`) or `BBC_MOD_INTIMACY=1`.
+//! VISE loads the framework and keeps it enabled for the lifetime of the game process.
 //! Zero edits to `apps/larp`; every target RVA prologue is verified offline and checked at startup
 //! before placing any detour (`3/3 hooks placed`).
 //!
@@ -137,7 +137,6 @@ use crate::rva::{
 };
 
 static START_INSTANT: OnceLock<Instant> = OnceLock::new();
-static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
 const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
@@ -312,7 +311,7 @@ fn step_pending_user_exit(now_ms: u64, pending_exit_at_ms: u64, exit_pressed: bo
 }
 
 pub(crate) fn is_enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
+    true
 }
 
 pub(crate) fn is_scene_active() -> bool {
@@ -1369,7 +1368,11 @@ fn stop_scene(reason: &str) {
     // Queue clothing restoration BEFORE unlocking so `request_unlock_all` sees pending restore
     // batches and holds `EntityCmd::Unlock` until clothes re-apply (~220 ms), preventing
     // `CEventShockingSeenNaked` flee triggers on companion peds right after scene exit.
-    undress::request_restore_all();
+    if let Some(player) = strip_club::scene_stop_preserve_player_outfit() {
+        undress::request_restore_all_preserving_baseline(player);
+    } else {
+        undress::request_restore_all();
+    }
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();
@@ -1479,15 +1482,6 @@ fn tick_frame() {
     let now = now_ms();
     let prev = LAST_TICK_MS.swap(now, Ordering::Relaxed);
     let dt = if prev == 0 { 0.016 } else { ((now.saturating_sub(prev)) as f32 / 1000.0).clamp(0.001, 0.1) };
-
-    if !ENABLED.load(Ordering::Relaxed) {
-        stop_scene("mod disabled");
-        bootycall::request_abort();
-        escort::request_abort("mod disabled");
-        flirt::request_abort("mod disabled");
-        strip_club::request_abort("mod disabled");
-        return;
-    }
 
     phone::tick();
     fappages::tick();
@@ -2473,32 +2467,9 @@ extern "C" fn hook_propagate_frame_with_tick(frame: usize) {
     camera::hook_propagate_frame(frame);
 }
 
-fn env_on(name: &str) -> Option<bool> {
-    std::env::var(name).ok().map(|v| {
-        let s = v.trim();
-        s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes")
-    })
-}
-
 fn register_switches() {
     use bbc_mods::switches::{Choice, Switch, register, register_choice};
 
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.enabled",
-        label: "Intimacy Framework",
-        help: "Enable paired animation framework (F5 after Mandy's sink, F8 replay near Mandy/NPC, [ ] stages, F6 camera, Backspace exit).",
-        get: || ENABLED.load(Ordering::Relaxed),
-        set: |on| {
-            ENABLED.store(on, Ordering::Relaxed);
-            if !on {
-                stop_scene("switch off");
-                bootycall::request_abort();
-                escort::request_abort("switch off");
-                strip_club::request_abort("switch off");
-            }
-        },
-    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.escort_dance",
@@ -2542,14 +2513,6 @@ fn register_switches() {
         help: "Offer to stay with Mandy after fixing her sink (COM_KBOS_NEIGHB) instead of Jason rejecting her.",
         get: mandy_sink::trigger_enabled,
         set: mandy_sink::set_trigger_enabled,
-    });
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.mandy_bootycall",
-        label: "Mandy Phone Contact (Bootycall)",
-        help: "Add Mandy to Jason's native WhatUp! app after Pipework (COM_KBOS_NEIGHB) so you can text her anytime in free-roam.",
-        get: phone::enabled,
-        set: phone::set_enabled,
     });
     register(Switch {
         group: "Intimacy",
@@ -2639,14 +2602,6 @@ fn register_switches() {
         help: "Show native Flirt prompts on women in Vice City clubs & on the streets — smooth or bold lines with real rejection odds; take her home if she's into you!",
         get: || flirt::is_enabled(),
         set: |on| flirt::set_enabled(on),
-    });
-    register(Switch {
-        group: "Intimacy",
-        key: "intimacy.strangers",
-        label: "Strangers (Jason's Phone)",
-        help: "Save contacts after Jason flirts. Takes one portrait from the game window only. Stored on this PC. Turn off to hide the app and stop saving.",
-        get: strangers::enabled,
-        set: strangers::set_enabled,
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -3096,19 +3051,6 @@ pub fn install(base: usize) -> InstallReport {
         };
     }
     keybinds::init();
-    if env_on("BBC_MOD_INTIMACY") == Some(false) {
-        tracing::info!("intimacy: disabled by BBC_MOD_INTIMACY=0 (no hooks placed)");
-        return InstallReport {
-            placed: 0,
-            total: 0,
-            failures: Vec::new(),
-            disabled: true,
-        };
-    }
-    if env_on("BBC_MOD_INTIMACY") == Some(true) {
-        ENABLED.store(true, Ordering::Relaxed);
-    }
-
     let hooks: &[(&str, usize, &[u8], usize, &AtomicUsize)] = &[
         (
             "crSkeleton::Update",
@@ -3486,6 +3428,7 @@ pub fn install(base: usize) -> InstallReport {
     mouse::start();
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);
+    strangers::initialize();
     register_switches();
     apply_haptics_setting();
     let _ = Duration::from_millis(0);

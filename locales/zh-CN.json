@@ -1615,6 +1615,7 @@
   "Your list is full. Remove someone in the app to add new people.": "名单已满。请先在应用中移除一人，再添加新联系人。",
   "{name}, {age}": "{name}，{age}岁",
   "Met {place} near {area}": "在{area}附近相遇（{place}）",
+  "Met near {area} on {date}. Press Y / Delete twice to remove.": "于{date}在{area}附近相遇。连按两次 Y / Delete 可将其移除。",
   "You met {name} on {date}. Press Y / Delete twice to remove her.": "你于{date}认识了{name}。连按两次 Y / Delete 可将她移除。",
   "{name} still has your number! Press A / Enter to message her on WhatUp!": "{name}还保存了你的号码！按 A / 回车，可在 WhatUp! 给她发消息！",
   "Meet up with {name}!": "和{name}见面！",

@@ -518,6 +518,27 @@ enum BoothFadeStage {
     HoldingBlackBeforeFadeIn,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoothCancelAction {
+    ExitThenClockOut,
+    ClockOutNow,
+}
+
+fn booth_cancel_action(has_return_spot: bool) -> BoothCancelAction {
+    if has_return_spot {
+        BoothCancelAction::ExitThenClockOut
+    } else {
+        BoothCancelAction::ClockOutNow
+    }
+}
+
+fn recover_booth_return(
+    primary: Option<(Vec3, f32)>,
+    backup: Option<(Vec3, f32)>,
+) -> Option<(Vec3, f32)> {
+    primary.or(backup)
+}
+
 #[inline]
 fn nine1nine_phase_after_stage_recovery(
     phase: ClubPhase,
@@ -699,17 +720,20 @@ struct StripClubState {
     active_vip_seat: Option<FurnitureTarget>,
     active_vip_booth_label: &'static str,
     pre_booth_return: Option<(Vec3, f32)>,
+    booth_return_backup: Option<(Vec3, f32)>,
     pre_stage_return: Option<(Vec3, f32)>,
     booth_fade_stage: BoothFadeStage,
     booth_fade_stage_ms: u64,
     screen_faded_by_us: bool,
     screen_faded_since_ms: u64,
     pending_force_fade_in: bool,
+    clock_out_after_booth_exit: bool,
     lap_move_idx: usize,
     lap_strip: LapStripStage,
     lap_started_ms: u64,
     lap_nudge_pos: Vec3,
     lap_nudge_yaw: f32,
+    private_dance_outfit: Vec<crate::undress::Piece>,
     lap_anim_req: Option<PairedAnimReq>,
     lap_active_anim: Option<(u32, u32, u32)>,
     pending_stop_lap_anim: Option<(usize, usize, u32, u32, u32)>,
@@ -793,17 +817,20 @@ impl StripClubState {
             active_vip_seat: None,
             active_vip_booth_label: "",
             pre_booth_return: None,
+            booth_return_backup: None,
             pre_stage_return: None,
             booth_fade_stage: BoothFadeStage::Done,
             booth_fade_stage_ms: 0,
             screen_faded_by_us: false,
             screen_faded_since_ms: 0,
             pending_force_fade_in: false,
+            clock_out_after_booth_exit: false,
             lap_move_idx: 0,
             lap_strip: LapStripStage::ShiftOutfit,
             lap_started_ms: 0,
             lap_nudge_pos: Vec3::ZERO,
             lap_nudge_yaw: 0.0,
+            private_dance_outfit: Vec::new(),
             lap_anim_req: None,
             lap_active_anim: None,
             pending_stop_lap_anim: None,
@@ -1243,6 +1270,30 @@ pub fn is_on_shift() -> bool {
     ON_SHIFT_FLAG.load(Ordering::Acquire)
 }
 
+fn should_preserve_scene_stop_outfit_baseline(
+    phase: ClubPhase,
+    apt_lap_mode: bool,
+    private_snapshot_len: usize,
+) -> bool {
+    phase == ClubPhase::InVisfVipScene && !apt_lap_mode && private_snapshot_len != 0
+}
+
+/// The club's VIP VISF handoff restores the captured stage outfit after the generic scene restore.
+/// Preserve the pre-shift baseline until the later real club clock-out.
+pub(crate) fn scene_stop_preserve_player_outfit() -> Option<usize> {
+    let Ok(st) = STATE.lock() else {
+        return None;
+    };
+    if !should_preserve_scene_stop_outfit_baseline(
+        st.phase,
+        st.apt_lap_mode,
+        st.private_dance_outfit.len(),
+    ) {
+        return None;
+    }
+    local_player_ped()
+}
+
 pub fn owns_targeted_private_dance_prompt() -> bool {
     TARGETED_INVITE_OWNED.load(Ordering::Acquire)
         && crate::targeted_interaction::is_owned_by(
@@ -1261,6 +1312,10 @@ pub fn request_leave_nine1nine_stage() {
 /// or mid-dance tease): restores stripped underwear/heels first, then re-strips outerwear cleanly.
 pub fn reapply_shift_outfit(player: usize) {
     let Ok(mut st) = STATE.lock() else { return };
+    if !phase_allows_shift_reapply(st.phase) {
+        st.pending_reapply_shift_outfit_at_ms = 0;
+        return;
+    }
     match st.shift_outfit {
         ShiftOutfit::StageLingerie => {
             undress::request_strip(player, StripLevel::StageLingerie, true);
@@ -1270,6 +1325,10 @@ pub fn reapply_shift_outfit(player: usize) {
             undress::request_restore_ped(player);
         }
     }
+}
+
+fn phase_allows_shift_reapply(phase: ClubPhase) -> bool {
+    !matches!(phase, ClubPhase::OffShift | ClubPhase::ClockInModal)
 }
 
 // ============================================================================
@@ -1474,12 +1533,14 @@ pub fn start_apartment_lap_dance(
     st.active_vip_seat = Some(seat);
     st.active_vip_booth_label = "Apartment Couch";
     st.pre_booth_return = None;
+    st.booth_return_backup = None;
     st.booth_fade_stage = BoothFadeStage::Done;
     st.lap_move_idx = 0;
     st.lap_strip = LapStripStage::ShiftOutfit;
     st.lap_started_ms = now;
     st.lap_nudge_pos = Vec3::ZERO;
     st.lap_nudge_yaw = 0.0;
+    st.private_dance_outfit = undress::worn_pieces(player);
     st.shift_outfit = ShiftOutfit::KeepCurrent;
     st.phase = ClubPhase::LapDancing;
     LAP_DANCING_FAST.store(true, Ordering::Release);
@@ -2010,6 +2071,31 @@ fn stop_lap_dance_locks_inner(st: &mut StripClubState, player: usize, teleport_t
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
+fn restore_private_dance_outfit_inner(st: &mut StripClubState, player: usize) {
+    let snapshot = std::mem::take(&mut st.private_dance_outfit);
+    if !snapshot.is_empty() {
+        undress::request_restore_outfit_snapshot(player, &snapshot);
+    }
+}
+
+fn begin_booth_exit(st: &mut StripClubState, now_ms: u64, clock_out_after_exit: bool) {
+    if st.pre_booth_return.is_none() {
+        st.pre_booth_return = recover_booth_return(st.pre_booth_return, st.booth_return_backup);
+        if st.pre_booth_return.is_some() {
+            tracing::warn!(
+                "intimacy[club]: recovered missing VIP booth return spot from persistent backup"
+            );
+        }
+    }
+    st.clock_out_after_booth_exit = clock_out_after_exit;
+    st.phase = ClubPhase::LeavingVipBooth;
+    st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
+    st.booth_fade_stage_ms = now_ms;
+    set_desired_prompts(st, None, None, None);
+    set_desired_objective(st, None);
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+}
+
 fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str, show_summary: bool, now_ms: u64) {
     let was_on_shift = !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal) && !st.apt_lap_mode;
     if st.phase == ClubPhase::LapDancing || st.phase == ClubPhase::UpsellModal {
@@ -2072,10 +2158,13 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
     st.shift_dances_count = 0;
     st.shift_vip_count = 0;
     st.lap_strip = LapStripStage::ShiftOutfit;
+    st.private_dance_outfit.clear();
     st.pre_booth_return = None;
+    st.booth_return_backup = None;
     st.pre_stage_return = None;
     st.booth_fade_stage = BoothFadeStage::Done;
     st.booth_fade_stage_ms = 0;
+    st.clock_out_after_booth_exit = false;
     if st.screen_faded_by_us {
         st.pending_force_fade_in = true;
     }
@@ -2159,6 +2248,7 @@ pub fn on_scene_stopped(user_exit: bool) {
         st.active_vip_seat = None;
         st.active_vip_booth_label = "";
         st.lap_strip = LapStripStage::ShiftOutfit;
+        st.private_dance_outfit.clear();
         st.phase = ClubPhase::OffShift;
         LAP_DANCING_FAST.store(false, Ordering::Release);
         set_desired_objective(&mut st, None);
@@ -2187,10 +2277,10 @@ pub fn on_scene_stopped(user_exit: bool) {
         st.pending_force_fade_in = true;
     }
     st.lap_strip = LapStripStage::ShiftOutfit;
-    if st.shift_outfit == ShiftOutfit::StageLingerie {
-        // Re-apply Stage Lingerie after `stop_scene`'s ~220ms outfit restore & unlock settles!
-        st.pending_reapply_shift_outfit_at_ms = now.saturating_add(750);
+    if let Some(player) = local_player_ped() {
+        restore_private_dance_outfit_inner(&mut st, player);
     }
+    st.pending_reapply_shift_outfit_at_ms = 0;
     if st.pre_booth_return.is_some() {
         st.phase = ClubPhase::InVipBoothIdle;
         st.client_agreed_vip_upfront = false;
@@ -2457,13 +2547,16 @@ pub fn tick_frame(
                             };
                             if let Some((booth_label, seat)) = chosen {
                                 if !already_in_booth {
-                                    st.pre_booth_return = Some((ppos, entity_yaw(player)));
+                                    let return_spot = (ppos, entity_yaw(player));
+                                    st.pre_booth_return = Some(return_spot);
+                                    st.booth_return_backup = Some(return_spot);
                                 }
                                 st.active_vip_seat = Some(seat);
                                 st.active_vip_booth_label = booth_label;
                                 st.client_agreed_vip_upfront = vip_upfront;
                                 st.client_configured = false;
                                 st.client_entered_phase_ms = now;
+                                st.private_dance_outfit = undress::worn_pieces(player);
                                 st.last_client_cmd_ms = 0;
                                 st.phase = ClubPhase::EnteringVipBooth;
                                 st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
@@ -2602,16 +2695,17 @@ pub fn tick_frame(
                                     undress::request_toast("VIP TEASE", "Fully nude!", 2.5);
                                 }
                                 LapStripStage::ShiftOutfit => {
-                                    if st.shift_outfit == ShiftOutfit::StageLingerie {
-                                        undress::request_strip(
+                                    if !st.private_dance_outfit.is_empty() {
+                                        undress::request_restore_outfit_snapshot(
                                             player,
-                                            StripLevel::StageLingerie,
-                                            true,
+                                            &st.private_dance_outfit,
                                         );
-                                        st.pending_reapply_shift_outfit_at_ms = 0;
+                                    } else if st.shift_outfit == ShiftOutfit::StageLingerie {
+                                        undress::request_strip(player, StripLevel::StageLingerie, true);
                                     } else {
                                         undress::request_restore_ped(player);
                                     }
+                                    st.pending_reapply_shift_outfit_at_ms = 0;
                                     undress::request_toast(
                                         "VIP TEASE",
                                         if st.apt_lap_mode { "Outfit restored" } else { "Stage outfit restored" },
@@ -3304,17 +3398,30 @@ pub fn tick_frame(
         }
         ClubPhase::InVipBoothIdle => {
             if p_cancel {
-                clock_out_inner(&mut st, Some(player), "player clocked out from VIP booth", true, now);
+                match booth_cancel_action(
+                    st.pre_booth_return.is_some() || st.booth_return_backup.is_some(),
+                ) {
+                    BoothCancelAction::ExitThenClockOut => {
+                        begin_booth_exit(&mut st, now, true);
+                        tracing::info!(
+                            "intimacy[club]: Lucia chose Clock Out from VIP booth -> LeavingVipBooth before clock-out"
+                        );
+                    }
+                    BoothCancelAction::ClockOutNow => {
+                        clock_out_inner(
+                            &mut st,
+                            Some(player),
+                            "player clocked out from VIP booth",
+                            true,
+                            now,
+                        );
+                    }
+                }
                 return;
             }
             if p_primary {
                 if st.pre_booth_return.is_some() {
-                    st.phase = ClubPhase::LeavingVipBooth;
-                    st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
-                    st.booth_fade_stage_ms = now;
-                    set_desired_prompts(&mut st, None, None, None);
-                    set_desired_objective(&mut st, None);
-                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    begin_booth_exit(&mut st, now, false);
                     tracing::info!("intimacy[club]: Lucia chose Leave Private Booth -> LeavingVipBooth (fade-to-black)");
                 } else {
                     release_client_inner(&mut st, true, now);
@@ -3350,6 +3457,7 @@ pub fn tick_frame(
             let cped = st.client_ped;
             if cped == 0 || !is_ped_live(cped) || is_ped_dead_or_dying(cped) {
                 stop_lap_dance_locks_inner(&mut st, player, true);
+                restore_private_dance_outfit_inner(&mut st, player);
                 LAP_DANCING_FAST.store(false, Ordering::Release);
                 if st.apt_lap_mode {
                     st.apt_lap_mode = false;
@@ -3417,15 +3525,9 @@ pub fn tick_frame(
                 let elapsed = now.saturating_sub(st.lap_started_ms);
                 stop_lap_dance_locks_inner(&mut st, player, true);
                 LAP_DANCING_FAST.store(false, Ordering::Release);
-                if st.lap_strip != LapStripStage::ShiftOutfit {
-                    st.lap_strip = LapStripStage::ShiftOutfit;
-                    if st.shift_outfit == ShiftOutfit::StageLingerie {
-                        undress::request_strip(player, StripLevel::StageLingerie, true);
-                        st.pending_reapply_shift_outfit_at_ms = 0;
-                    } else {
-                        undress::request_restore_ped(player);
-                    }
-                }
+                restore_private_dance_outfit_inner(&mut st, player);
+                st.lap_strip = LapStripStage::ShiftOutfit;
+                st.pending_reapply_shift_outfit_at_ms = 0;
                 if st.apt_lap_mode {
                     let rate = st.apt_lap_rate_usd;
                     let already_paid = st.apt_lap_already_paid_base;
@@ -3640,6 +3742,29 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         );
 
         st.booth_fade_stage = BoothFadeStage::Done;
+
+        if st.clock_out_after_booth_exit && st.phase == ClubPhase::LeavingVipBooth {
+            if let (Some(player), Some((ret_pos, ret_yaw))) =
+                (local_player_ped(), st.pre_booth_return.take())
+            {
+                unsafe {
+                    let _ = clear_ped_tasks_real_locked(player);
+                    set_entity_coords_locked(player, ret_pos, ret_yaw);
+                }
+                tracing::warn!(
+                    "intimacy[club]: booth exit fail-safe teleported Lucia to saved floor spot before clock-out"
+                );
+            }
+            let player = local_player_ped();
+            clock_out_inner(
+                &mut st,
+                player,
+                "player clocked out after booth exit fade fail-safe",
+                true,
+                now_ms,
+            );
+            return;
+        }
 
         // Preserve existing VIP recovery.
         if matches!(
@@ -4004,6 +4129,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             ret_pos.z,
                             ret_yaw
                         );
+                        st.booth_return_backup = None;
+                    } else if st.booth_return_backup.is_some() {
+                        st.pre_booth_return = st.booth_return_backup;
+                        tracing::warn!(
+                            "intimacy[club]: booth exit return teleport not ready; preserving return spot for retry"
+                        );
                     }
                     release_client_inner(&mut st, true, now_ms);
                     st.booth_fade_stage = BoothFadeStage::HoldingBlackBeforeFadeIn;
@@ -4016,16 +4147,30 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     st.screen_faded_by_us = false;
                     st.booth_fade_stage = BoothFadeStage::Done;
                     st.phase = ClubPhase::OnShiftFloor;
-                    set_desired_objective(
-                        &mut st,
-                        Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
-                    );
-                    undress::request_toast(
-                        "BACK ON THE FLOOR",
-                        "Returned to the main club floor.",
-                        3.0,
-                    );
-                    tracing::info!("intimacy[club]: booth exit fade-in started ({BOOTH_FADE_IN_MS}ms) -> OnShiftFloor");
+                    if std::mem::take(&mut st.clock_out_after_booth_exit) {
+                        let player = local_player_ped();
+                        clock_out_inner(
+                            &mut st,
+                            player,
+                            "player clocked out after leaving VIP booth",
+                            true,
+                            now_ms,
+                        );
+                        tracing::info!(
+                            "intimacy[club]: booth exit fade-in started ({BOOTH_FADE_IN_MS}ms) -> OffShift"
+                        );
+                    } else {
+                        set_desired_objective(
+                            &mut st,
+                            Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                        );
+                        undress::request_toast(
+                            "BACK ON THE FLOOR",
+                            "Returned to the main club floor.",
+                            3.0,
+                        );
+                        tracing::info!("intimacy[club]: booth exit fade-in started ({BOOTH_FADE_IN_MS}ms) -> OnShiftFloor");
+                    }
                 }
             }
             BoothFadeStage::Done => {
@@ -4867,6 +5012,33 @@ mod tests {
     }
 
     #[test]
+    fn only_club_vip_scene_exit_preserves_clock_out_baseline() {
+        assert!(should_preserve_scene_stop_outfit_baseline(
+            ClubPhase::InVisfVipScene,
+            false,
+            40
+        ));
+        assert!(!should_preserve_scene_stop_outfit_baseline(
+            ClubPhase::InVisfVipScene,
+            true,
+            40
+        ));
+        assert!(!should_preserve_scene_stop_outfit_baseline(
+            ClubPhase::InVisfVipScene,
+            false,
+            0
+        ));
+        assert!(!should_preserve_scene_stop_outfit_baseline(
+            ClubPhase::InVipBoothIdle,
+            false,
+            40
+        ));
+        assert!(!phase_allows_shift_reapply(ClubPhase::OffShift));
+        assert!(!phase_allows_shift_reapply(ClubPhase::ClockInModal));
+        assert!(phase_allows_shift_reapply(ClubPhase::OnShiftFloor));
+    }
+
+    #[test]
     fn private_booth_lifecycle_retains_the_active_shift_venue() {
         for phase in [
             ClubPhase::EnteringVipBooth,
@@ -4909,6 +5081,26 @@ mod tests {
         ));
         assert!(!should_begin_fade_in(false, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MAX_MS));
         assert!(should_begin_fade_in(false, BOOTH_HOLD_LAP_MAX_MS, BOOTH_HOLD_LAP_MIN_MS, BOOTH_HOLD_LAP_MAX_MS));
+    }
+
+    #[test]
+    fn booth_cancel_returns_to_floor_before_clocking_out() {
+        assert_eq!(
+            booth_cancel_action(true),
+            BoothCancelAction::ExitThenClockOut
+        );
+        assert_eq!(booth_cancel_action(false), BoothCancelAction::ClockOutNow);
+    }
+
+    #[test]
+    fn booth_exit_recovers_a_persistent_return_spot() {
+        let primary = None;
+        let backup = Some((Vec3::new(1.0, 2.0, 3.0), 0.5));
+        assert_eq!(recover_booth_return(primary, backup), backup);
+        assert_eq!(
+            recover_booth_return(Some((Vec3::new(4.0, 5.0, 6.0), 0.75)), backup),
+            Some((Vec3::new(4.0, 5.0, 6.0), 0.75))
+        );
     }
 
     #[test]

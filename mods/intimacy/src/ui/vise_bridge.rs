@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 const VISE_GAMEUI_API_VERSION: u32 = 1;
 const VISE_OK: i32 = 0;
 const VISE_NOTICE_TOAST: i32 = 1;
+const VISE_PAGE_PRIORITY: u32 = 0;
+const VISE_PAGE_BACKGROUND: u32 = 6;
 const API_BUFFER_WORDS: usize = 512;
 const OFFSET_PROMPT_PRESSED: usize = 72;
 const OFFSET_PROMPT_HIDE: usize = 80;
@@ -322,6 +324,7 @@ impl ManagedPrompt {
     }
 }
 
+#[derive(Clone)]
 struct ManagedPromptState {
     id: u32,
     action: u32,
@@ -839,21 +842,29 @@ pub(crate) fn pump_managed_prompts() {
     let Ok(api) = bridge() else {
         return;
     };
-    let Ok(mut prompts) = MANAGED_PROMPTS.lock() else {
-        return;
-    };
     let dirty = MANAGED_PROMPT_DIRTY.swap(0, Ordering::AcqRel);
-    for (index, state) in prompts.iter_mut().enumerate() {
+    for index in 0..MANAGED_PROMPT_COUNT {
         let bit = 1u16 << index;
+        let Ok(prompts) = MANAGED_PROMPTS.lock() else {
+            return;
+        };
+        let state = prompts[index].clone();
+        drop(prompts);
+
         if dirty & bit != 0 {
             if state.desired.is_empty() {
+                MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel);
                 if state.id != 0 {
                     let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
                 }
-                state.id = 0;
-                state.action = 0;
-                state.label.clear();
-                MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel);
+                if let Ok(mut prompts) = MANAGED_PROMPTS.lock() {
+                    let current = &mut prompts[index];
+                    if current.id == state.id {
+                        current.id = 0;
+                        current.action = 0;
+                        current.label.clear();
+                    }
+                }
                 continue;
             }
             if state.id == 0 || state.action != ManagedPrompt::from_index(index).action()
@@ -882,26 +893,33 @@ pub(crate) fn pump_managed_prompts() {
                     MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
                     continue;
                 }
-                state.id = id;
-                state.action = ManagedPrompt::from_index(index).action();
-                state.label.clear();
-                state.label.push_str(&state.desired);
+                if let Ok(mut prompts) = MANAGED_PROMPTS.lock() {
+                    let current = &mut prompts[index];
+                    if current.id == state.id {
+                        current.id = id;
+                        current.action = ManagedPrompt::from_index(index).action();
+                        current.label.clone_from(&state.desired);
+                    }
+                }
             }
         }
-        if state.id == 0 {
+        let Some(id) = MANAGED_PROMPTS
+            .lock()
+            .ok()
+            .map(|prompts| prompts[index].id)
+            .filter(|id| *id != 0)
+        else {
             continue;
-        }
+        };
         let mut pressed = 0;
-        let status =
-            unsafe { (api.prompt_pressed)(api.ctx as *mut c_void, state.id, &mut pressed) };
+        let status = unsafe { (api.prompt_pressed)(api.ctx as *mut c_void, id, &mut pressed) };
         if status == VISE_OK {
             if pressed != 0 {
-                MANAGED_PROMPT_TRIGGERED.fetch_or(1u16 << index, Ordering::Release);
+                MANAGED_PROMPT_TRIGGERED.fetch_or(bit, Ordering::Release);
             }
         } else {
             tracing::warn!(
-                "intimacy[VISE]: managed prompt_pressed({}) status={status}",
-                state.id
+                "intimacy[VISE]: managed prompt_pressed({id}) status={status}"
             );
         }
     }
@@ -1290,8 +1308,8 @@ pub(crate) fn pump_page() -> Option<u8> {
                 body.as_ptr(),
                 button_ptrs.as_ptr(),
                 3,
-                255,
-                0,
+                VISE_PAGE_PRIORITY,
+                VISE_PAGE_BACKGROUND,
                 &mut handle,
             )
         };
@@ -1370,5 +1388,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(PhoneContactOpts, icon_key), 16);
         assert_eq!(std::mem::size_of::<PhoneContactEvent>(), 20);
         assert_eq!(std::mem::offset_of!(PhoneContactEvent, choice), 12);
+        assert_eq!(VISE_PAGE_PRIORITY, 0);
+        assert_eq!(VISE_PAGE_BACKGROUND, 6);
     }
 }

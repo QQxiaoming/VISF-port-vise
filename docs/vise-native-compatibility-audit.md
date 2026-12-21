@@ -28,9 +28,10 @@ VISF **不得读取、写入或间接修改用户游戏存档**。
 任何由 VISF native plugin 通过 VISE Game UI 注册的 Prompt、Group、Page、Phone App 或 Contact 都必须满足：
 
 1. 仅在 VISE script thread 注册、轮询、移除；
-2. 禁止在 worker-thread `vise_plugin_shutdown` 中假定 Game UI remove 能成功；
-3. 设置关闭或功能 gate 关闭时，下一次 script tick 必须重试 cleanup，transient `UNAVAILABLE` 不得丢失 handle；
-4. 热重载前必须有 VISE 提供的 script-thread pre-shutdown/owner-cleanup 回调；当前 Host 仅在 worker-thread shutdown 后清除 tick，因此 native owner reload cleanup 尚未满足完整验收。
+2. VISF 按进程驻留插件设计，不承诺热重载/热卸载；Game UI 资源随游戏进程退出由 VISE 收回；
+3. 禁止在 worker-thread `vise_plugin_shutdown` 中假定 Game UI remove 能成功，进程退出时不依赖该 cleanup；
+4. 功能 gate 变化时，下一次 script tick 必须重试 cleanup，transient `UNAVAILABLE` 不得丢失 handle；
+5. VISF、Phone Home App、Contacts 与 Strangers 固定启用，不提供运行时全局禁用/再启用设置。
 
 这不是临时兼容层，而是本分支主动删除独立加载器兼容负担，只保留 VISE 运行模型。
 
@@ -351,10 +352,10 @@ VISE 提供：
 
 当前迁移阻塞：
 
-1. VISE 尚未提供 native caller 的 script-thread pre-shutdown/owner cleanup，热重载可能保留已注册 Phone App/Contact/Prompt；
-2. 在该生命周期缺口解决前，不继续增加新的 VISE 注册资源（含 Map Style/Sprite）；
-3. 下一步先完成禁用/再启用、Hot reload、transition failure 和 transient `UNAVAILABLE` 的运行验证；
-4. 同步确认 News/Dating DataModel 注册只发生在 UI-thread Home refresh。
+1. 下一步先完成完整重启游戏、transition failure 和 transient `UNAVAILABLE` 的运行验证；
+2. 确认 News/Dating DataModel 注册只发生在 UI-thread Home refresh；
+3. 上述运行验证通过后，继续迁移 Map Style/Sprite；
+4. VISF 及其 VISE UI 功能固定启用；Hot reload/热卸载不属于当前支持范围，不作为验收项。
 
 ### P3：文本服务
 

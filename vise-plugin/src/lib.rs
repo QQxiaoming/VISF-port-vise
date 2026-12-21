@@ -1,7 +1,6 @@
 use std::ffi::CString;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -339,7 +338,7 @@ fn plugin_dir_for_path(path: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 fn ensure_default_settings(path: &std::path::Path) -> Result<(), String> {
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
+    let file = match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let metadata = std::fs::metadata(path)
@@ -351,8 +350,7 @@ fn ensure_default_settings(path: &std::path::Path) -> Result<(), String> {
         }
         Err(error) => return Err(format!("cannot create {}: {error}", path.display())),
     };
-    file.write_all(b"intimacy.enabled=1\n")
-        .and_then(|_| file.sync_all())
+    file.sync_all()
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
@@ -1012,10 +1010,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("mods.ini");
         ensure_default_settings(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "intimacy.enabled=1\n");
-        std::fs::write(&path, "intimacy.enabled=0\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        std::fs::write(&path, "intimacy.flirt=0\n").unwrap();
         ensure_default_settings(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "intimacy.enabled=0\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "intimacy.flirt=0\n");
         std::fs::remove_file(path).unwrap();
         assert!(ensure_default_settings(&dir).is_err());
         std::fs::remove_dir(dir).unwrap();
