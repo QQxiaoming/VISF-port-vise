@@ -23,6 +23,8 @@ The current VISE build targets VISE ABI 1.6+ and game build `1.0.2.1`. A user re
 
 Pending port fixes are tracked in [docs/port-fixes.md](docs/port-fixes.md).
 
+The VISE build only accepts Street Twerk and Flirt input after their own prompt has been accepted by the game's prompt system. This prevents a rejected prompt from responding, but native-interaction priority in every competing-prompt case still needs in-game verification.
+
 ---
 
 ## Current Features (v0.1.24-wip)
@@ -62,7 +64,7 @@ Pending port fixes are tracked in [docs/port-fixes.md](docs/port-fixes.md).
 
 - **Lucia Street Escort, Stripper Pole Dancing & Street Twerk (Lucia, Mandy & Vicki):**
   - **Native Stripper Pole Dancing:** Walk up to real stripper poles (including Jack of Hearts stage poles on shift and Lucia's apartment pole) for native `CUiPrompt` controls (`[Y / E]` Dance / Next Move, `[X / G]` Strip Top / Strip Naked / Restore, `[B]` Stop) with VI CBBE & jiggle physics.
-  - **Street Twerk & Paid Client Pickups:** Hold the game's aim / target-lock control to show the native **Start Street Twerk** prompt, then press **`F`** (KB) or **`Y`** (Controller); no NPC needs to be targeted. Outdoors, twerking attracts a male driver. He pulls over, exits, walks up to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal), waits for you to board passenger via **`[Y / E]`**, and drives you to a secluded spot (or pull over early via **`[X / G]`** *Tell Client to Park Here*).
+  - **Street Twerk & Paid Client Pickups:** While outdoors, hold the game's aim / target-lock control to show the native **Start Street Twerk** prompt, then press **`F`** (KB) or **`Y`** (Controller); no NPC needs to be targeted. Indoors, the prompt is hidden and the input cannot start the feature. After starting, release target lock to use dance, client, or companion prompts; use the **Stop Twerking** prompt to stop. Twerking attracts a male driver. He pulls over, exits, walks up to negotiate (**`$200`** Keep Outfit / **`$350`** Nude via the game's native choice modal), waits for you to board passenger via **`[Y / E]`**, and drives you to a secluded spot (or pull over early via **`[X / G]`** *Tell Client to Park Here*).
   - **Secluded-Spot Car, Hood, Wall & Street Sessions + Real Payout:** Once parked at the secluded spot, start inside the car (**`[X / G]`** Front Seat, **`[B]`** Backseat / Truck Bed) **or** step out of the car so he follows you on foot (`CPedGroup`) for paid **Car Hood / Trunk / Truck Bed / Side**, **Wall**, or open **Street** scenes (`[Y / E]`), crediting real persisted cash (`+$200` / `+$350`) on completion.
 
 - **Playable Lucia Protagonist Support (Including Character-Swapped Mandy & Vicki):**

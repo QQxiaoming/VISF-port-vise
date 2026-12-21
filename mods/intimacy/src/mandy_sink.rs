@@ -871,7 +871,11 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
                 "intimacy: paused full mission engine (sm_Threads active={active}, active_convs={active_convs}, froze block vehs={frozen_vehs} npcs={frozen_npcs})"
             );
         }
-        crate::undress::pump_under_natives_lock();
+        // Pipework remains frozen, but VISF-owned entity/outfit or safe tid0 dance work must
+        // continue draining; skip the lock/pump entirely when those queues are idle.
+        if crate::undress::has_work() || crate::escort::has_tid0_work() {
+            crate::undress::pump_under_natives_lock();
+        }
         crate::audio::tick_on_main_thread(crate::now_ms());
         return;
     }

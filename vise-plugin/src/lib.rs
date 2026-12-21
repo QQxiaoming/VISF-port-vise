@@ -931,9 +931,11 @@ fn host_init(host: &HostApi, info: &mut PluginInfo) -> Status {
     if let Err(error) =
         bbc_mods::pause_entries::install_vise_text_lookup(image.base_address as usize)
     {
-        return abort_plugin_init(&format!(
-            "VISF could not install VISE-managed text lookup hook: {error}"
-        ));
+        let message = format!(
+            "VISF could not install its optional VISE text lookup hook; gameplay remains enabled: {error}"
+        );
+        tracing::warn!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
     }
     SETTINGS_READY.store(true, Ordering::Release);
     tracing::info!("VISF gameplay hooks and VISE settings integration initialized");

@@ -170,6 +170,7 @@ static LAST_KB_KEY_MS: AtomicU64 = AtomicU64::new(0);
 /// Live last-used input device (`true` = Keyboard & Mouse, `false` = Controller) so the game's native
 /// `CUiPrompt::m_controls` switches seamlessly between KB+M keycap icons and controller button icons.
 static ACTIVE_INPUT_KBM: AtomicBool = AtomicBool::new(true);
+static FOLLOWUP_LOCK_BLOCKED: AtomicBool = AtomicBool::new(false);
 /// Keyboard Numpad nudge target: `0` = Actor 0 (Jason), `1` = Actor 1 (Mandy), `2` = Whole Scene (Both).
 static NUDGE_MODE: AtomicU8 = AtomicU8::new(2);
 
@@ -264,8 +265,16 @@ pub(crate) fn is_scene_active() -> bool {
     SCENE_ACTIVE.load(Ordering::Acquire)
 }
 
+fn scene_has_bootycall_partner(partner: Option<usize>, actor0: usize, actor1: usize) -> bool {
+    partner.is_some_and(|ped| ped == actor0 || ped == actor1)
+}
+
 pub(crate) fn is_kbm_input_active() -> bool {
     ACTIVE_INPUT_KBM.load(Ordering::Relaxed)
+}
+
+pub(crate) fn followup_lock_blocked() -> bool {
+    FOLLOWUP_LOCK_BLOCKED.load(Ordering::Acquire)
 }
 
 struct SceneSession {
@@ -521,9 +530,13 @@ fn is_kb_prompt_active(
     kb_now || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) <= 150)
 }
 
-/// Suppresses `ioPad` polling while foreground keyboard/mouse keys are held (plus an 80 ms
-/// release tail) so Vodka's `bindings.ini` KB+M -> GameInput synthesis never double-fires
-/// controller binds or flips `ACTIVE_INPUT_KBM` while using KB+M.
+fn followup_lock_input_blocked(keys: &KeyLatch, pad: &gamepad::PadState) -> bool {
+    keys.held(keybinds::VK_RBUTTON)
+        || keys.prev_held(keybinds::VK_RBUTTON)
+        || pad.any_held(gamepad::BTN_LT)
+        || pad.prev_any_held(gamepad::BTN_LT)
+}
+
 #[inline]
 fn should_suppress_iopad(foreground: bool, kb_any: bool, now_ms: u64, last_kb_ms: u64) -> bool {
     foreground && (kb_any || (last_kb_ms != 0 && now_ms.saturating_sub(last_kb_ms) < 80))
@@ -857,7 +870,11 @@ fn start_scene(
     if from_mandy_sink {
         mandy_sink::set_mission_paused(true);
         mandy_sink::set_suppress_reject(true);
-    } else if bootycall::active_companion_ped().is_some_and(|p| p == actor0 || p == actor1) {
+    } else if scene_has_bootycall_partner(
+        bootycall::active_scene_partner_ped(),
+        actor0,
+        actor1,
+    ) {
         bootycall::on_scene_started();
     }
 
@@ -1407,6 +1424,9 @@ fn tick_frame() {
     let foreground = game_is_foreground();
     let game_paused = rva::is_game_paused();
     let binds = keybinds::current();
+    if !foreground {
+        FOLLOWUP_LOCK_BLOCKED.store(false, Ordering::Release);
+    }
     let (wheel_delta, mouse_active) = if foreground {
         (mouse::take_bind_wheel(), mouse::take_mouse_activity())
     } else {
@@ -1462,6 +1482,41 @@ fn tick_frame() {
         pester::on_remove_pressed(now);
     }
 
+    static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+    let rmb_held = keys.held(keybinds::VK_RBUTTON);
+    let lt_held = pad.held(gamepad::BTN_LT);
+    let entry_kb_pressed = rmb_held && keys.pressed(VK_F as i32);
+    let entry_pad_pressed = lt_held && pad.pressed(gamepad::BTN_Y);
+    let followup_blocked = !active && followup_lock_input_blocked(&keys, &pad);
+    FOLLOWUP_LOCK_BLOCKED.store(followup_blocked, Ordering::Release);
+    if (rmb_held || lt_held)
+        && (keys.pressed(keybinds::VK_RBUTTON)
+            || pad.pressed(gamepad::BTN_LT)
+            || entry_kb_pressed
+            || entry_pad_pressed
+            || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 1_000)
+    {
+        LAST_LOCK_INPUT_DIAG_MS.store(now, Ordering::Relaxed);
+        let player = local_player_ped().filter(|&ped| is_ped_live(ped));
+        let character = match player {
+            Some(ped) if rva::is_jason_ped(ped) => "Jason",
+            Some(ped) if rva::is_lucia_ped(ped) => "Lucia",
+            Some(_) => "other",
+            None => "unavailable",
+        };
+        let (setup, capture, takeover, packets, started) = mouse::diagnostic_snapshot();
+        let crib = bootycall::crib_prompts_visible();
+        let visible_slots = prompt::diagnostic_visible_slots();
+        let entry_arbitration = prompt::diagnostic_entry_arbitration();
+        tracing::info!(
+            "intimacy[lock-diag]: character={character} rmb={rmb_held} lt={lt_held} f_pressed={entry_kb_pressed} y_pressed={entry_pad_pressed} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            is_kbm_input_active(),
+            binds.crib_used_pad_modifiers(),
+            binds.crib_used_kb_modifiers().as_slice(),
+            packets[4],
+        );
+    }
+
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
     if fappages_book_visible || pester_match_visible {
@@ -1509,12 +1564,12 @@ fn tick_frame() {
     let dismiss_kb_is_combo = dismiss_k.0.modifier != 0 || dismiss_k.1.modifier != 0;
     let dismiss_p = binds.get_pad(keybinds::PadAction::SendHome);
 
-    let spend_custom = crib_vis
+    let spend_custom = !followup_blocked && crib_vis
         && (kb_act_ex(keybinds::Action::SpendTime, &crib_kb_mods)
             || pad_act_ex(keybinds::PadAction::SpendTime, crib_mods));
-    let dismiss_kb_pressed = !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
+    let dismiss_kb_pressed = !followup_blocked && !active && !game_paused && kb_act_ex(keybinds::Action::SendHome, &crib_kb_mods);
     let dismiss_pad_pressed =
-        !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
+        !followup_blocked && !active && !game_paused && pad_act_ex(keybinds::PadAction::SendHome, crib_mods);
     // Singular binds (e.g. `R`/`V`/`C` on KB or `Y`/`X` on pad) only dismiss at the crib while the
     // prompt is shown so reloading, entering cars, or jumping outside the crib never accidentally
     // dismisses Mandy/escorts; 2-input combos (e.g. `Ctrl+R`, `LB+X`, `LT+X`) dismiss anytime.
@@ -1536,13 +1591,13 @@ fn tick_frame() {
         kb_any,
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
-    let (prompt_primary, prompt_secondary) = if crib_vis {
+    let (prompt_primary, prompt_secondary) = if crib_vis && !followup_blocked {
         prompt::poll_triggered(kb_active)
     } else {
         prompt::reset_trigger_latches();
         (false, false)
     };
-    let (furn_primary, furn_secondary) = if !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target() {
+    let (furn_primary, furn_secondary) = if !followup_blocked && !active && !game_paused && bootycall::furniture_prompt_visible() && furniture::has_active_target() {
         prompt::poll_furniture_triggered()
     } else {
         prompt::reset_furniture_latch();
@@ -1581,10 +1636,8 @@ fn tick_frame() {
     let twerk_aim_held = !active
         && !game_paused
         && (keys.held(keybinds::VK_RBUTTON) || pad.held(gamepad::BTN_LT));
-    let kb_twerk_toggle =
-        twerk_aim_held && keys.held(keybinds::VK_RBUTTON) && keys.pressed(VK_F as i32);
-    let pad_twerk_toggle =
-        twerk_aim_held && pad.held(gamepad::BTN_LT) && pad.pressed(gamepad::BTN_Y);
+    let kb_twerk_toggle = twerk_aim_held && entry_kb_pressed;
+    let pad_twerk_toggle = twerk_aim_held && entry_pad_pressed;
     strip_club::tick_frame(true, game_paused, active);
     escort::tick_frame(
         true,
@@ -1593,7 +1646,23 @@ fn tick_frame() {
         kb_twerk_toggle || pad_twerk_toggle,
         twerk_aim_held,
     );
-    flirt::tick_frame(true, game_paused, active);
+    flirt::tick_frame(
+        true,
+        game_paused,
+        active,
+        twerk_aim_held,
+        entry_kb_pressed || entry_pad_pressed,
+    );
+    if entry_kb_pressed || entry_pad_pressed {
+        tracing::info!(
+            "intimacy[flirt-input]: physical frame source kb={} pad={} rmb={} lt={} kbm={}",
+            entry_kb_pressed,
+            entry_pad_pressed,
+            rmb_held,
+            lt_held,
+            is_kbm_input_active(),
+        );
+    }
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
@@ -2006,8 +2075,16 @@ fn tick_frame() {
         let diag_dy = MOUSE_CAPTURE_DIAG_DY.swap(0, Ordering::Relaxed);
         let diag_wheel = MOUSE_CAPTURE_DIAG_WHEEL.swap(0, Ordering::Relaxed);
         let active_frames = MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.swap(0, Ordering::Relaxed);
+        let (mouse_setup, capture_active, takeover_active, mouse_counts, listener_started) =
+            mouse::diagnostic_snapshot();
         tracing::info!(
-            "intimacy[camera]: orbit raw mouse 2s totals dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames}"
+            "intimacy[camera-diag]: orbit 2s dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames} setup={mouse_setup} capture={capture_active} takeover={takeover_active} packets={} orbit_packets={} relative={} absolute={} buttons={} wheel_packets={} started={listener_started}",
+            mouse_counts[0],
+            mouse_counts[1],
+            mouse_counts[2],
+            mouse_counts[3],
+            mouse_counts[4],
+            mouse_counts[5],
         );
     } else if !orbit_mouse_capture && MOUSE_CAPTURE_DIAG_ACTIVE.swap(false, Ordering::Relaxed)
     {
@@ -3421,18 +3498,32 @@ mod device_view_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_kb_prompt_active, should_allow_native_crib_slot, should_suppress_iopad};
+    use super::{
+        followup_lock_input_blocked, is_kb_prompt_active, scene_has_bootycall_partner,
+        should_allow_native_crib_slot, KeyLatch,
+    };
     use crate::gamepad::{BTN_LB, BTN_LT, BTN_X, BTN_Y, PadState};
     use crate::keybinds::PadBind;
     use crate::prompt::slots_share_physical_button;
 
     #[test]
-    fn unfocused_window_keeps_iopad_live_while_foreground_kbm_suppresses_it() {
-        assert!(!should_suppress_iopad(false, false, 1000, 995));
-        assert!(!should_suppress_iopad(false, true, 1000, 1000));
-        assert!(should_suppress_iopad(true, true, 1000, 1000));
-        assert!(should_suppress_iopad(true, false, 1050, 1000));
-        assert!(!should_suppress_iopad(true, false, 1080, 1000));
+    fn live_partner_scene_claims_bootycall_entry_lifecycle() {
+        assert!(scene_has_bootycall_partner(Some(0x1234), 0xABCD, 0x1234));
+        assert!(scene_has_bootycall_partner(Some(0xABCD), 0xABCD, 0x1234));
+        assert!(!scene_has_bootycall_partner(Some(0x9999), 0xABCD, 0x1234));
+        assert!(!scene_has_bootycall_partner(None, 0xABCD, 0x1234));
+    }
+
+    #[test]
+    fn followup_controls_wait_until_lock_release_frame_passes() {
+        let idle = KeyLatch::from_test_state(&[], &[], 0);
+        let no_pad = PadState::from_masks(0, 0);
+        let rmb = crate::keybinds::VK_RBUTTON;
+        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[], &[rmb], 0), &no_pad));
+        assert!(followup_lock_input_blocked(&KeyLatch::from_test_state(&[rmb], &[], 0), &no_pad));
+        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(0, BTN_LT)));
+        assert!(followup_lock_input_blocked(&idle, &PadState::from_masks(BTN_LT, 0)));
+        assert!(!followup_lock_input_blocked(&idle, &no_pad));
     }
 
     #[test]

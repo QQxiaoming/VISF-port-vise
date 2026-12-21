@@ -14,7 +14,7 @@
 //!    - In-dance native `CUiPrompt` controls: `[Y/E] Next Pole Move`, `[X/G] Strip / Restore Outfit`,
 //!      `[B] Stop Dancing` (KB+M & Controller).
 //! 2. **Twerk Anywhere (On Foot):**
-//!    - While aiming / holding target lock, press **`F`** (KB) or **`Y`** (Controller) to toggle street twerking;
+//!    - While aiming / holding target lock, press **`F`** (KB) or **`Y`** (Controller) to start street twerking;
 //!      no NPC needs to be targeted.
 //!    - Streams/plays the game's real `scripted@non_interactive_events@ped_twerk@showoff_twerk` (standing &
 //!      hands-on-ground twerk loops) and `ambient@scenarios@stand@dance@twerk@female_a/b` clips.
@@ -44,7 +44,7 @@ use crate::rva::{
     ANIM_FLAG_EXTRACT_INITIAL_OFFSET, ANIM_FLAG_LOOPING, ANIM_FLAG_NOT_INTERRUPTABLE,
     ANIM_FLAG_OVERRIDE_PHYSICS, ANIM_FLAG_USE_KINEMATIC_PHYSICS, DEFAULT_NAVMESH_FINAL_HEADING,
     DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT,
-    TASK_ID_ENTER_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
+    TASK_ID_ENTER_VEHICLE, TASK_ID_LEAVE_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
     TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
     add_native_blip_modifier_locked, add_player_cash_locked, clear_native_blip_route_locked,
     clear_native_objective_text, clear_ped_tasks_immediately_real_locked,
@@ -108,9 +108,8 @@ fn client_dismiss_needs_combat_cleanup(phase: SolicitPhase) -> bool {
 }
 
 fn client_must_stay_on_foot(phase: SolicitPhase, now_ms: u64, hold_until_ms: u64) -> bool {
-    phase == SolicitPhase::ClientWalkingToPlayer
-        || (matches!(phase, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
-            && now_ms < hold_until_ms)
+    matches!(phase, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
+        && now_ms < hold_until_ms
 }
 
 const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
@@ -580,6 +579,7 @@ struct EscortState {
     pending_player_board_car: bool,
     client_entered_phase_ms: u64,
     client_on_foot_hold_until_ms: u64,
+    last_client_diag_ms: u64,
     last_traffic_scan_ms: u64,
     last_scan_log_ms: u64,
     last_drive_cmd_ms: u64,
@@ -681,6 +681,7 @@ impl EscortState {
             pending_player_board_car: false,
             client_entered_phase_ms: 0,
             client_on_foot_hold_until_ms: 0,
+            last_client_diag_ms: 0,
             last_traffic_scan_ms: 0,
             last_scan_log_ms: 0,
             last_drive_cmd_ms: 0,
@@ -2076,6 +2077,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.player_enter_task_active = false;
     st.pending_player_board_car = false;
     st.client_on_foot_hold_until_ms = 0;
+    st.last_client_diag_ms = 0;
     st.deal_cancelled = false;
     st.cancel_attacks = false;
     st.cancel_attack_started = false;
@@ -2427,6 +2429,7 @@ pub fn tick_frame(
         return;
     };
     let in_veh = ped_current_vehicle(player);
+    let indoors = get_interior_at_coords(ppos) != 0;
     let companion_active = crate::bootycall::active_companion_ped().is_some();
     let paying_client_active = companion_active && crate::bootycall::is_paying_client_active_fast();
 
@@ -2526,21 +2529,21 @@ pub fn tick_frame(
 
     let club_owns_prompts = crate::strip_club::owns_escort_prompts();
 
+    let Ok(mut st) = STATE.lock() else { return };
+    let followup_blocked = street_followup_blocked(&st, crate::followup_lock_blocked());
+
     // Poll native CUiPrompt slots [6..9] ONLY when `strip_club` does not own them this frame.
     let (p_primary, p_secondary, p_cancel) = if club_owns_prompts {
+        (false, false, false)
+    } else if followup_blocked || twerk_toggle_pressed {
+        crate::prompt::reset_escort_latches();
         (false, false, false)
     } else {
         crate::prompt::poll_escort_triggered()
     };
 
-    let Ok(mut st) = STATE.lock() else { return };
-
-    // 1) Scan nearby stripper pole every 250ms when on foot & idle (allowed solo OR with a paying incall client!)
-    if in_veh.is_none()
-        && st.dance_mode == DanceMode::None
-        && st.solicit == SolicitPhase::Idle
-        && (!companion_active || paying_client_active)
-    {
+    // 1) Scan nearby stripper pole every 250ms when on foot & idle (no active companion / solicitation ride)
+    if in_veh.is_none() && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle && !companion_active {
         if now.saturating_sub(st.last_pole_scan_ms) >= 250 {
             st.last_pole_scan_ms = now;
             let pole = scan_nearby_stripper_pole(ppos, &mut st.snapped_stage_poles);
@@ -2577,60 +2580,61 @@ pub fn tick_frame(
     }
     NEAR_POLE_FAST.store(st.nearby_pole.is_some(), Ordering::Release);
 
-    // 2) Handle Street Twerk Toggle (`RMB + F` on KB or `LT + Y` on Controller)
-    if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none() {
-        match st.dance_mode {
-            DanceMode::None if st.solicit == SolicitPhase::Idle => {
-                st.dance_mode = DanceMode::StreetTwerk;
-                st.move_idx = 0;
-                queue_move_anim(&mut st, now);
-                if paying_client_active {
-                    undress::request_toast(
-                        "PRIVATE DANCE SHOW",
-                        "Dancing for your client! [Y/E] Next Dance, [X/G] Strip, [B] Finish & Collect Cash",
-                        4.0,
-                    );
-                    tracing::info!("intimacy[dance]: started Private Floor/Twerk Show for paying client via toggle");
-                } else {
-                    let indoors = get_interior_at_coords(ppos) != 0;
-                    if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
-                        st.solicit = SolicitPhase::Soliciting;
-                        st.client_entered_phase_ms = now;
-                        st.last_traffic_scan_ms = 0;
-                        set_desired_objective(
-                            &mut st,
-                            Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
-                        );
-                        undress::request_toast(
-                            "STREET SOLICITING",
-                            "Twerking on the street! Wait for a guy to pull up.",
-                            3.5,
-                        );
-                    } else {
-                        undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
-                    }
-                    tracing::info!(
-                        "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
-                        st.solicit
-                    );
-                }
-            }
-            DanceMode::StreetTwerk | DanceMode::Pole { .. } => {
-                let was_soliciting = st.solicit == SolicitPhase::Soliciting;
-                let restore_outfit = !crate::strip_club::is_on_shift();
-                stop_dance_inner(&mut st, restore_outfit);
-                if was_soliciting {
-                    st.solicit = SolicitPhase::Idle;
-                    set_desired_objective(&mut st, None);
-                }
-                tracing::info!("intimacy[dance]: stopped dancing via toggle");
-            }
-            _ => {}
+    // 2) Start Street Twerk (`RMB + F` on KB or `LT + Y` on Controller)
+    let mut just_started_twerk = false;
+    if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+        && can_start_street_twerk(&st, indoors)
+        && !club_owns_prompts
+        && crate::prompt::street_twerk_entry_accepted()
+    {
+        st.dance_mode = DanceMode::StreetTwerk;
+        just_started_twerk = true;
+        st.move_idx = 0;
+        queue_move_anim(&mut st, now);
+        if SOLICIT_ENABLED.load(Ordering::Relaxed) {
+            st.solicit = SolicitPhase::Soliciting;
+            st.client_entered_phase_ms = now;
+            st.last_traffic_scan_ms = 0;
+            set_desired_objective(
+                &mut st,
+                Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
+            );
+            undress::request_toast(
+                "STREET SOLICITING",
+                "Twerking on the street! Wait for a guy to pull up.",
+                3.5,
+            );
+        } else {
+            undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
         }
+        tracing::info!(
+            "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
+            st.solicit
+        );
+    } else if twerk_toggle_pressed && in_veh.is_none() && !companion_active && st.nearby_pole.is_none()
+        && matches!(st.dance_mode, DanceMode::Pole { .. })
+    {
+        let was_soliciting = st.solicit == SolicitPhase::Soliciting;
+        stop_dance_inner(&mut st, !crate::strip_club::is_on_shift());
+        if was_soliciting {
+            st.solicit = SolicitPhase::Idle;
+            set_desired_objective(&mut st, None);
+        }
+        tracing::info!("intimacy[dance]: stopped dancing via toggle");
     }
 
     // 3) Handle Starting Pole Dance (`[X / G] Dance on Pole` avoids apartment interaction conflicts).
     let mut just_started_pole = false;
+    if p_secondary && st.dance_mode == DanceMode::None {
+        tracing::info!(
+            "intimacy[pole-diag]: secondary/XG pressed nearby_pole={} in_vehicle={} solicit={:?} club_owns_prompts={} companion_active={}",
+            st.nearby_pole.is_some(),
+            in_veh.is_some(),
+            st.solicit,
+            club_owns_prompts,
+            companion_active,
+        );
+    }
     if st.dance_mode == DanceMode::None
         && st.solicit == SolicitPhase::Idle
         && in_veh.is_none()
@@ -2659,6 +2663,11 @@ pub fn tick_frame(
                 st.pending_clear_player_tasks = true;
                 st.pending_clear_force_idle = false;
                 queue_move_anim(&mut st, now);
+                tracing::info!(
+                    "intimacy[pole-diag]: X/G pole start accepted pole_ent={:#x} key={:#018x}",
+                    pole.entity,
+                    pole.key64,
+                );
                 just_started_pole = true;
                 undress::request_toast(
                     "STRIPPER POLE",
@@ -2681,7 +2690,7 @@ pub fn tick_frame(
     }
 
     // 4) Handle In-Dance Controls (Cycle Move / Strip Outfit / Stop)
-    if st.dance_mode != DanceMode::None && !just_started_pole {
+    if st.dance_mode != DanceMode::None && !just_started_pole && !just_started_twerk {
         // Ensure script-thread native pole camera keeps ticking every frame while on a pole.
         if matches!(st.dance_mode, DanceMode::Pole { .. }) {
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -2848,6 +2857,7 @@ pub fn tick_frame(
                     st.client_exited_car_cmd_sent = false;
                     st.pending_player_board_car = false;
                     st.client_on_foot_hold_until_ms = 0;
+                    st.last_client_diag_ms = 0;
                     st.pullup_pos = pullup;
                     st.solicit = SolicitPhase::ClientApproaching;
                     st.client_entered_phase_ms = now;
@@ -3669,6 +3679,8 @@ pub fn tick_frame(
             companion_active,
             paying_client_active,
             twerk_aim_held,
+            crate::followup_lock_blocked(),
+            indoors,
         );
         set_desired_prompts(&mut st, want_p, want_s, want_c);
         if handed_back {
@@ -3702,6 +3714,15 @@ pub fn tick_frame(
     }
 }
 
+fn can_start_street_twerk(st: &EscortState, indoors: bool) -> bool {
+    !indoors && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
+}
+
+fn street_followup_blocked(st: &EscortState, lock_blocked: bool) -> bool {
+    lock_blocked
+        && (st.dance_mode == DanceMode::StreetTwerk || st.solicit != SolicitPhase::Idle)
+}
+
 fn compute_desired_prompts(
     st: &EscortState,
     ppos: Vec3,
@@ -3709,7 +3730,12 @@ fn compute_desired_prompts(
     companion_active: bool,
     paying_client_active: bool,
     twerk_aim_held: bool,
+    lock_blocked: bool,
+    indoors: bool,
 ) -> (Option<&'static str>, Option<&'static str>, Option<&'static str>) {
+    if street_followup_blocked(st, lock_blocked) {
+        return (None, None, None);
+    }
     if companion_active {
         if !paying_client_active {
             return (None, None, None);
@@ -3845,7 +3871,7 @@ fn compute_desired_prompts(
         DanceMode::None => {
             if in_veh.is_none() && st.nearby_pole.is_some() {
                 (None, Some("Dance on Pole"), None)
-            } else if in_veh.is_none() && twerk_aim_held {
+            } else if in_veh.is_none() && twerk_aim_held && !indoors {
                 (Some("Start Street Twerk"), None, None)
             } else {
                 (None, None, None)
@@ -4038,6 +4064,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             st.pullup_pos = compute_curb_pullup(ppos, vpos);
                             st.solicit = SolicitPhase::ClientApproaching;
                             st.client_entered_phase_ms = now_ms;
+                            st.last_client_diag_ms = 0;
                             st.last_drive_cmd_ms = 0;
                             st.last_car_pos = vpos;
                             st.last_car_check_ms = now_ms;
@@ -4447,8 +4474,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             if clear_combat {
                 unsafe {
-                    let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-                    let _ = clear_ped_tasks_real_locked(ped);
+                    let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
                 }
                 clear_combat = false;
                 tracing::info!(
@@ -4511,6 +4537,26 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let c_ped = st.client_ped;
     let c_veh = st.client_veh;
     if c_ped != 0 && c_veh != 0 && is_ped_live(c_ped) && is_vehicle_live(c_veh) {
+        if now_ms.saturating_sub(st.last_client_diag_ms) >= 1_000 {
+            st.last_client_diag_ms = now_ms;
+            let current_veh = ped_current_vehicle(c_ped);
+            let enter_status =
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) };
+            let leave_status =
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) };
+            let move_active = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
+            let cdist = entity_world_pos(c_ped)
+                .and_then(|cp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(cp)));
+            let vdist = entity_world_pos(c_veh)
+                .and_then(|vp| local_player_ped().and_then(entity_world_pos).map(|pp| pp.dist_2d(vp)));
+            tracing::info!(
+                "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
+                st.solicit,
+                now_ms.saturating_sub(st.client_entered_phase_ms),
+                st.client_on_foot_hold_until_ms,
+                st.last_drive_cmd_ms,
+            );
+        }
         if !st.client_configured {
             st.client_configured = true;
             let (rb, ra, blk) = unsafe {
@@ -4538,16 +4584,20 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) },
                 0 | 1
             );
+            let leaving_vehicle = matches!(
+                unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) },
+                0 | 1
+            );
             if entering_vehicle && client_vehicle != Some(c_veh) {
                 unsafe {
                     let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                    let _ = clear_ped_tasks_real_locked(c_ped);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                 }
                 tracing::info!(
                     "intimacy[escort]: cancelled ambient vehicle re-entry task for negotiation client ped={c_ped:#x}"
                 );
             } else if client_vehicle == Some(c_veh)
+                && !leaving_vehicle
                 && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 900
             {
                 let flags = if now_ms.saturating_sub(st.client_entered_phase_ms) >= 2_800 {
@@ -4556,13 +4606,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     0
                 };
                 st.last_drive_cmd_ms = now_ms;
+                st.client_exited_car_cmd_sent = true;
                 let ok = unsafe {
                     let _ = unlock_vehicle_doors_locked(c_veh);
                     let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                     let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
                     let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                    let _ = clear_ped_tasks_real_locked(c_ped);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                     task_leave_vehicle_locked(c_ped, c_veh, flags)
                 };
                 tracing::info!(
@@ -4605,6 +4655,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             SolicitPhase::ClientWalkingToPlayer => {
                 if ped_current_vehicle(c_ped) == Some(c_veh) {
+                    let leaving_vehicle = matches!(
+                        unsafe { get_script_task_status_locked(c_ped, TASK_ID_LEAVE_VEHICLE) },
+                        0 | 1
+                    );
                     // First bring the car to a smooth stop; then task client out via TASK_LEAVE_VEHICLE.
                     if st.last_drive_cmd_ms == 0 {
                         st.last_drive_cmd_ms = now_ms;
@@ -4620,6 +4674,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         let elapsed = now_ms.saturating_sub(st.client_entered_phase_ms);
                         let ready_to_exit = car_slow || elapsed >= 1_600;
                         if ready_to_exit
+                            && !leaving_vehicle
                             && (!st.client_exited_car_cmd_sent
                                 || now_ms.saturating_sub(st.last_drive_cmd_ms) >= 2_800)
                         {
@@ -4634,8 +4689,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 let _ = unlock_vehicle_doors_locked(c_veh);
                                 let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                                 let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
-                                let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
-                                let _ = clear_ped_tasks_real_locked(c_ped);
+                                let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                                 task_leave_vehicle_locked(c_ped, c_veh, flags)
                             };
                             tracing::info!(
@@ -4684,7 +4738,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         st.last_drive_cmd_ms = now_ms;
                         let ok = unsafe {
                             let _ = unlock_vehicle_doors_locked(c_veh);
-                            let _ = clear_ped_tasks_immediately_real_locked(c_ped, false);
+                            let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                             task_leave_vehicle_locked(c_ped, c_veh, 0)
                         };
                         tracing::info!(
@@ -4706,8 +4760,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         if first_cmd {
                             unsafe {
                                 let _ =
-                                    clear_ped_tasks_immediately_real_locked(c_ped, false);
-                                let _ = clear_ped_tasks_real_locked(c_ped);
+                                    clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                             }
                         }
                         let ok = unsafe {
@@ -5320,14 +5373,52 @@ mod tests {
         let mut state = EscortState::new();
         state.solicit = SolicitPhase::FollowToCar;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
             (None, Some("Cancel Deal"), None)
         );
 
         state.deal_cancelled = true;
         assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false),
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
             (None, None, None)
+        );
+    }
+
+    #[test]
+    fn street_followups_yield_to_target_lock_without_disabling_start() {
+        let mut state = EscortState::new();
+        assert!(can_start_street_twerk(&state, false));
+        assert!(!can_start_street_twerk(&state, true));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
+            (Some("Start Street Twerk"), None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, true),
+            (None, None, None)
+        );
+
+        state.dance_mode = DanceMode::StreetTwerk;
+        assert!(!can_start_street_twerk(&state, false));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
+            (None, None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false).0,
+            Some("Next Twerk Style")
+        );
+
+        state.dance_mode = DanceMode::None;
+        state.solicit = SolicitPhase::FollowToCar;
+        assert!(!can_start_street_twerk(&state, false));
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, true, true, false),
+            (None, None, None)
+        );
+        assert_eq!(
+            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false),
+            (None, Some("Cancel Deal"), None)
         );
     }
 
@@ -5357,7 +5448,11 @@ mod tests {
     #[test]
     fn client_stays_out_of_car_through_five_minute_negotiation_window() {
         let deadline = 10_000 + CLIENT_NEGOTIATION_HOLD_MS;
-        assert!(client_must_stay_on_foot(SolicitPhase::ClientWalkingToPlayer, 0, 0));
+        assert!(!client_must_stay_on_foot(
+            SolicitPhase::ClientWalkingToPlayer,
+            0,
+            0
+        ));
         assert!(client_must_stay_on_foot(
             SolicitPhase::ClientWaiting,
             deadline - 1,

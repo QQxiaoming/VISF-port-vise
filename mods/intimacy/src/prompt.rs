@@ -65,6 +65,15 @@ const PRIMARY_Y_HASHES: &[(&str, u32)] = &[
     ("INPUT_FRONTEND_Y", 0x7C01_62C0),
 ];
 
+/// Same physical F/Y binding as `INPUT_CONTEXT_Y`, but a distinct native input identity.
+/// This lets Flirt coexist in the HUD without replacing the target's native context prompt.
+const FLIRT_Y_HASHES: &[(&str, u32)] = &[
+    ("INPUT_PICKUP", 0xE636_0A8E),
+    ("INPUT_ENTER", 0xCEFD_9220),
+    ("INPUT_FRONTEND_Y", 0x7C01_62C0),
+    ("INPUT_CONTEXT_Y", 0xD51B_784F),
+];
+
 const SECONDARY_X_HASHES: &[(&str, u32)] = &[
     ("INPUT_CONTEXT_X", 0xE3BF_959B),
     ("INPUT_JUMP", 0xD9D0_E1C0),
@@ -99,6 +108,37 @@ const PROMPT_ID_ESCORT_SECONDARY: u64 = 0x0000_0000_BEBE_5208;
 const PROMPT_ID_ESCORT_CANCEL: u64 = 0x0000_0000_BEBE_5209;
 const PROMPT_ID_FLIRT: u64 = 0x0000_0000_BEBE_520A;
 
+/// Reusable prompt contract for interactions selected from the player's targeted person.
+pub(crate) struct TargetedPersonPrompt {
+    slot_index: usize,
+    diagnostic_name: &'static str,
+    unique_id: u64,
+    arbitration_controls: &'static [(&'static str, u32)],
+    display_controls: &'static [(&'static str, u32)],
+    initial_label: &'static str,
+}
+
+pub(crate) const TARGETED_PERSON_PROMPT: TargetedPersonPrompt = TargetedPersonPrompt {
+    slot_index: 9,
+    diagnostic_name: "Flirt",
+    unique_id: PROMPT_ID_FLIRT,
+    arbitration_controls: FLIRT_Y_HASHES,
+    display_controls: PRIMARY_Y_HASHES,
+    initial_label: "Flirt",
+};
+
+pub(crate) struct TargetedPromptTrigger {
+    pub physical: bool,
+    pub polled: bool,
+}
+
+impl TargetedPromptTrigger {
+    #[inline]
+    pub fn triggered(self) -> bool {
+        self.physical || self.polled
+    }
+}
+
 const UIPROMPT_SIZE: usize = 0xD00;
 /// `CUiPrompt::m_controls` (`ControlEntry[4]` at `+0x30..+0x3F`, `count: i32` at `+0x40`),
 /// verified directly in `CUiPrompt::AddControl` (`0x140508D50` -> `0x140508EF0`).
@@ -106,6 +146,8 @@ const UIPROMPT_CONTROLS_OFF: usize = 0x30;
 const UIPROMPT_CONTROL_COUNT_OFF: usize = 0x40;
 const UIPROMPT_TEXT_OFF: usize = 0xB50;
 const UIPROMPT_DIRTY_OFF: usize = 0x124;
+/// Candidate rejection code written by `CPromptSystem` during control-bucket resolution.
+const UIPROMPT_REJECTION_OFF: usize = 0xBD8;
 /// `CUiPrompt::m_sortOrder` (`i32`), cached by `FillHudData` (`0x14047E55C`); set to `0x7FFF_FFFF` to force recompute.
 const UIPROMPT_SORT_ORDER_CACHE_OFF: usize = 0xBF8;
 /// `CUiPrompt::m_explicitSortOrder` (`i32`), read by `FillHudData` (`0x14047E651`) when `[prompt + 0xC04] == 1`.
@@ -188,6 +230,7 @@ struct PromptSlot {
     ctrl_count: u8,
     /// True when `[ptr + 0x30]` enforces the player's full `PadBind`.
     pad_matched: bool,
+    native_context: bool,
 }
 
 struct PromptManager {
@@ -212,6 +255,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -223,6 +267,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -234,6 +279,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -245,6 +291,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -256,6 +303,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -267,6 +315,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -278,6 +327,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -289,6 +339,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -300,6 +351,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
                 PromptSlot {
                     ptr: 0,
@@ -311,6 +363,7 @@ impl PromptManager {
                     shared_control: false,
                     ctrl_count: 1,
                     pad_matched: true,
+                    native_context: false,
                 },
             ],
         }
@@ -319,6 +372,7 @@ impl PromptManager {
 
 static PROMPTS: Mutex<PromptManager> = Mutex::new(PromptManager::new());
 static READY: AtomicBool = AtomicBool::new(false);
+static NATIVE_CONTEXT_PROMPT_OCCUPIED: AtomicBool = AtomicBool::new(false);
 
 fn verify_prompt_prologues(base: usize) -> bool {
     let checks: &[(&str, usize, &[u8])] = &[
@@ -552,14 +606,10 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             "Stop Dancing",
             Some(2),
         );
-        mgr.slots[9].ptr = create_and_register_slot(
-            base,
-            sys,
-            PROMPT_ID_FLIRT,
-            PRIMARY_Y_HASHES,
-            "Flirt",
-            None,
-        );
+        mgr.slots[0].native_context = true;
+        mgr.slots[3].native_context = true;
+        mgr.slots[6].native_context = true;
+        TARGETED_PERSON_PROMPT.register(base, sys, mgr);
     }
 
     let ok = mgr.slots[0].ptr != 0;
@@ -567,16 +617,192 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
     ok
 }
 
+unsafe fn sync_target_prompt_keycap_controls(
+    base: usize,
+    slot: &mut PromptSlot,
+    display_controls: &[(&'static str, u32)],
+    diagnostic_name: &str,
+) {
+    if slot.ptr == 0 {
+        return;
+    }
+    let Some((name, input_id, input_flag)) =
+        (unsafe { resolve_control_input(base, display_controls) })
+    else {
+        return;
+    };
+    unsafe {
+        let entry = (slot.ptr + UIPROMPT_CONTROLS_OFF) as *mut u8;
+        std::ptr::write_bytes(entry, 0, 16);
+        std::ptr::write_unaligned(entry as *mut u16, input_id);
+        *entry.add(2) = input_flag;
+        *entry.add(3) = 0;
+        std::ptr::write_volatile(
+            (slot.ptr + UIPROMPT_CONTROL_COUNT_OFF) as *mut i32,
+            1,
+        );
+        std::ptr::write_volatile(
+            (slot.ptr + UIPROMPT_SORT_ORDER_CACHE_OFF) as *mut i32,
+            SORT_ORDER_UNSET,
+        );
+        let rt_flags = (slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF) as *mut u8;
+        let prev_rt = std::ptr::read_volatile(rt_flags);
+        std::ptr::write_volatile(
+            rt_flags,
+            prev_rt | UIPROMPT_RUNTIME_FLAG_DIRTY_BUCKETS,
+        );
+        let dirty = (slot.ptr + UIPROMPT_DIRTY_OFF) as *mut u8;
+        *dirty |= 2;
+    }
+    slot.ctrl_count = 1;
+    tracing::info!(
+        "intimacy::prompt: {diagnostic_name} HUD keycap -> {name} (id={input_id:#x}, flag={input_flag:#x})"
+    );
+}
+
+impl TargetedPersonPrompt {
+    unsafe fn register(&self, base: usize, sys: usize, mgr: &mut PromptManager) {
+        let slot = &mut mgr.slots[self.slot_index];
+        slot.ptr = unsafe {
+            create_and_register_slot(
+                base,
+                sys,
+                self.unique_id,
+                self.arbitration_controls,
+                self.initial_label,
+                None,
+            )
+        };
+        slot.native_context = false;
+        unsafe {
+            sync_target_prompt_keycap_controls(
+                base,
+                slot,
+                self.display_controls,
+                self.diagnostic_name,
+            );
+        }
+    }
+
+    pub fn show(&self, label: Option<&str>) {
+        let base = BASE.load(Ordering::Acquire);
+        if base == 0 {
+            return;
+        }
+        let Ok(mut mgr) = PROMPTS.try_lock() else {
+            return;
+        };
+        if label.is_none() {
+            if !mgr.init_attempted {
+                return;
+            }
+            apply_slot(base, &mut mgr.slots[self.slot_index], None);
+            return;
+        }
+        if !ensure_initialized(&mut mgr, base) {
+            return;
+        }
+        apply_slot(base, &mut mgr.slots[self.slot_index], label);
+    }
+
+    pub fn consume(&self, physical_edge: bool) -> TargetedPromptTrigger {
+        let physical = physical_edge && self.physical_entry_allowed();
+        let polled = self.poll_triggered();
+        TargetedPromptTrigger { physical, polled }
+    }
+
+    pub fn reset(&self) {
+        if !READY.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut mgr) = PROMPTS.try_lock() {
+            let slot = &mut mgr.slots[self.slot_index];
+            slot.prev_pressed = false;
+            slot.armed_release = false;
+        }
+    }
+
+    pub fn diagnostic(&self) -> Option<TargetedInputDiagnostic> {
+        diagnostic_targeted_input(self)
+    }
+
+    fn physical_entry_allowed(&self) -> bool {
+        if !READY.load(Ordering::Acquire) {
+            return false;
+        }
+        let Ok(mgr) = PROMPTS.try_lock() else {
+            return false;
+        };
+        let slot = &mgr.slots[self.slot_index];
+        let rejection = is_valid_ptr(slot.ptr)
+            .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
+            .flatten();
+        let accepted_by_bucket =
+            slot.visible && !slot.last_text.is_empty() && rejection == Some(0);
+        tracing::info!(
+            "intimacy[{}-input]: physical gate ready=true visible={} label={} native_context={} rejection={:?} allowed={}",
+            self.diagnostic_name.to_ascii_lowercase(),
+            slot.visible,
+            !slot.last_text.is_empty(),
+            NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+            rejection,
+            accepted_by_bucket,
+        );
+        accepted_by_bucket
+    }
+
+    fn poll_triggered(&self) -> bool {
+        if !READY.load(Ordering::Acquire) {
+            return false;
+        }
+        let Ok(mut mgr) = PROMPTS.try_lock() else {
+            return false;
+        };
+        let slot = &mut mgr.slots[self.slot_index];
+        if !targeted_prompt_trigger_allowed(
+            NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+            entry_slot_accepted(slot, !slot.last_text.is_empty()),
+        ) {
+            slot.prev_pressed = false;
+            slot.armed_release = false;
+            return false;
+        }
+        poll_slot_triggered(slot, self.diagnostic_name, false)
+    }
+}
+
+fn scene_safe_slot_text<'a>(
+    scene_active: bool,
+    native_context_occupied: bool,
+    slot_uses_native_context: bool,
+    text: Option<&'a str>,
+) -> Option<&'a str> {
+    if scene_active || (native_context_occupied && slot_uses_native_context) {
+        None
+    } else {
+        text
+    }
+}
+
 fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     if slot.ptr == 0 {
         return;
     }
+    let text = scene_safe_slot_text(
+        crate::is_scene_active(),
+        NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        slot.native_context,
+        text,
+    );
     match text {
         Some(lbl) if !lbl.is_empty() => {
             if slot.last_text != lbl {
                 unsafe { set_prompt_text_cstr(base, slot.ptr, lbl) };
                 slot.last_text.clear();
                 slot.last_text.push_str(lbl);
+                if slot.visible {
+                    tracing::info!("intimacy[prompt-diag]: slot={:#x} label={lbl:?}", slot.ptr);
+                }
             }
             if !slot.visible {
                 unsafe {
@@ -586,6 +812,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = true;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
+                tracing::info!("intimacy[prompt-diag]: slot={:#x} shown label={lbl:?}", slot.ptr);
             }
         }
         _ => {
@@ -597,9 +824,200 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = false;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
+                tracing::info!("intimacy[prompt-diag]: slot={:#x} hidden label={:?}", slot.ptr, slot.last_text);
             }
         }
     }
+}
+
+pub(crate) fn set_native_context_prompt_occupied(occupied: bool) {
+    NATIVE_CONTEXT_PROMPT_OCCUPIED.store(occupied, Ordering::Release);
+}
+
+pub(crate) fn native_context_prompt_occupied() -> bool {
+    NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire)
+}
+
+pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_native_target: bool) {
+    if !has_native_target {
+        set_native_context_prompt_occupied(false);
+        return;
+    }
+    let Some(sys) = get_prompt_system(base) else {
+        set_native_context_prompt_occupied(false);
+        return;
+    };
+    let Some(count) = (unsafe { rd::<u32>(sys + 0x200) }) else {
+        set_native_context_prompt_occupied(false);
+        return;
+    };
+    let enabled = unsafe { rd::<u8>(sys + 0xF20) }.unwrap_or(0) != 0;
+    if count == 0 || !enabled {
+        set_native_context_prompt_occupied(false);
+        return;
+    }
+    let active = sys + 0xD70;
+    let inline = unsafe { rd::<u8>(active + 0x0F) }.unwrap_or(0) & 0x80 != 0;
+    let text_ptr = if inline {
+        active
+    } else {
+        unsafe { rd::<usize>(active) }.unwrap_or(0)
+    };
+    let mut bytes = [0u8; 256];
+    let mut len = 0;
+    while len < bytes.len() && text_ptr >= 0x1_0000 {
+        let Some(byte) = (unsafe { rd::<u8>(text_ptr + len) }) else { break };
+        if byte == 0 {
+            break;
+        }
+        bytes[len] = byte;
+        len += 1;
+    }
+    let active_text = String::from_utf8_lossy(&bytes[..len]);
+    let owned = PROMPTS.try_lock().ok().is_some_and(|mgr| {
+        mgr.slots.iter().any(|slot| {
+            slot.visible
+                && !slot.last_text.is_empty()
+                && bbc_mods::i18n::translate_owned(&slot.last_text) == active_text
+        })
+    });
+    let occupied = !active_text.is_empty() && !owned;
+    if occupied != NATIVE_CONTEXT_PROMPT_OCCUPIED.swap(occupied, Ordering::AcqRel) {
+        tracing::info!(
+            "intimacy[flirt-input]: native active prompt changed occupied={} owned={} text={:?} count={} enabled={}",
+            occupied,
+            owned,
+            active_text,
+            count,
+            enabled,
+        );
+    }
+}
+
+pub fn diagnostic_visible_slots() -> Option<Vec<(usize, String)>> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    Some(
+        mgr.slots.iter().enumerate()
+            .filter(|(_, slot)| slot.visible)
+            .map(|(index, slot)| (index, slot.last_text.clone()))
+            .collect(),
+    )
+}
+
+pub struct ArbitrationDiagnostic {
+    requested: bool,
+    rejection: Option<u32>,
+    runtime_flags: Option<u8>,
+}
+
+pub struct TargetedInputDiagnostic {
+    ready: bool,
+    visible: bool,
+    text: String,
+    rejection: Option<u32>,
+    mode: Option<usize>,
+    bits: Option<u8>,
+    progress: Option<f32>,
+    prev_pressed: bool,
+    armed_release: bool,
+    native_context_occupied: bool,
+    accepted: bool,
+}
+
+impl std::fmt::Debug for TargetedInputDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TargetedInputDiagnostic")
+            .field("ready", &self.ready)
+            .field("visible", &self.visible)
+            .field("text", &self.text)
+            .field("rejection", &self.rejection)
+            .field("mode", &self.mode)
+            .field("bits", &self.bits)
+            .field("progress", &self.progress)
+            .field("prev_pressed", &self.prev_pressed)
+            .field("armed_release", &self.armed_release)
+            .field("native_context_occupied", &self.native_context_occupied)
+            .field("accepted", &self.accepted)
+            .finish()
+    }
+}
+
+fn diagnostic_targeted_input(prompt: &TargetedPersonPrompt) -> Option<TargetedInputDiagnostic> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    let slot = &mgr.slots[prompt.slot_index];
+    let mode = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<usize>(slot.ptr + UIPROMPT_MODE_OFF) })
+        .flatten()
+        .filter(|&mode| is_valid_ptr(mode));
+    let rejection = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
+        .flatten();
+    let bits = mode
+        .and_then(|mode| unsafe { rd::<u8>(mode + STD_MODE_PRESSED_BITS_OFF) });
+    let progress =
+        mode.and_then(|mode| unsafe { rd::<f32>(mode + STD_MODE_PROGRESS_OFF) });
+    let accepted = entry_slot_accepted(slot, !slot.last_text.is_empty());
+    Some(TargetedInputDiagnostic {
+        ready: READY.load(Ordering::Acquire),
+        visible: slot.visible,
+        text: slot.last_text.clone(),
+        rejection,
+        mode,
+        bits,
+        progress,
+        prev_pressed: slot.prev_pressed,
+        armed_release: slot.armed_release,
+        native_context_occupied: NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
+        accepted,
+    })
+}
+
+impl std::fmt::Debug for ArbitrationDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArbitrationDiagnostic")
+            .field("requested", &self.requested)
+            .field("rejection", &self.rejection)
+            .field("runtime_flags", &self.runtime_flags)
+            .finish()
+    }
+}
+
+pub fn diagnostic_entry_arbitration() -> Option<[Option<ArbitrationDiagnostic>; 2]> {
+    let mgr = PROMPTS.try_lock().ok()?;
+    Some([6, TARGETED_PERSON_PROMPT.slot_index].map(|index| {
+        let slot = &mgr.slots[index];
+        is_valid_ptr(slot.ptr).then(|| ArbitrationDiagnostic {
+            requested: slot.visible,
+            rejection: unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) },
+            runtime_flags: unsafe { rd::<u8>(slot.ptr + UIPROMPT_RUNTIME_FLAGS_OFF + 1) },
+        })
+    }))
+}
+
+fn entry_prompt_accepted(visible: bool, label_matches: bool, rejection: Option<u32>) -> bool {
+    visible && label_matches && rejection == Some(0)
+}
+
+fn entry_slot_accepted(slot: &PromptSlot, label_matches: bool) -> bool {
+    let rejection = is_valid_ptr(slot.ptr)
+        .then(|| unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) })
+        .flatten();
+    entry_prompt_accepted(slot.visible, label_matches, rejection)
+}
+
+fn targeted_prompt_trigger_allowed(native_context_occupied: bool, slot_accepted: bool) -> bool {
+    !native_context_occupied && slot_accepted
+}
+
+pub fn street_twerk_entry_accepted() -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok(mgr) = PROMPTS.try_lock() else {
+        return false;
+    };
+    let slot = &mgr.slots[6];
+    entry_slot_accepted(slot, slot.last_text == "Start Street Twerk")
 }
 
 #[inline]
@@ -787,7 +1205,11 @@ fn eval_slot_down(ctrl_count: u8, bits: u8, progress: f32, kb_active: bool) -> b
 }
 
 fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> bool {
-    if !slot.visible || !is_valid_ptr(slot.ptr) {
+    if crate::is_scene_active()
+        || (slot.native_context && NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire))
+        || !slot.visible
+        || !is_valid_ptr(slot.ptr)
+    {
         slot.prev_pressed = false;
         slot.armed_release = false;
         return false;
@@ -804,8 +1226,9 @@ fn poll_slot_triggered(slot: &mut PromptSlot, label: &str, kb_active: bool) -> b
     let triggered = step_slot_latch(&mut slot.prev_pressed, &mut slot.armed_release, down);
     if triggered {
         let log_lbl = if slot.last_text.is_empty() { label } else { slot.last_text.as_str() };
+        let rejection = unsafe { rd::<u32>(slot.ptr + UIPROMPT_REJECTION_OFF) };
         tracing::info!(
-            "intimacy::prompt: native CUiPrompt '{log_lbl}' triggered (slot={:#x}, mode={mode:#x}, bits={bits:#x}, progress={progress:.2}, kb_active={kb_active})",
+            "intimacy::prompt: native CUiPrompt '{log_lbl}' triggered (slot={:#x}, mode={mode:#x}, bits={bits:#x}, progress={progress:.2}, kb_active={kb_active}, rejection={rejection:?})",
             slot.ptr
         );
     }
@@ -1082,54 +1505,55 @@ pub fn reset_escort_latches() {
     }
 }
 
-/// Shows or hides Jason's native Club / Street Flirt `CUiPrompt` (`slot[9]`, bound to `INPUT_CONTEXT_Y`).
-/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-pub fn set_flirt_prompt(label: Option<&str>) {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
-    };
-    if label.is_none() {
-        if !mgr.init_attempted {
-            return;
-        }
-        apply_slot(base, &mut mgr.slots[9], None);
-        return;
-    }
-    if !ensure_initialized(&mut mgr, base) {
-        return;
-    }
-    apply_slot(base, &mut mgr.slots[9], label);
-}
-
-/// Polls the game's native `CStandardPromptMode` for Jason's Club / Street Flirt prompt (`slot[9]`).
-pub fn poll_flirt_triggered() -> bool {
-    if !READY.load(Ordering::Acquire) {
-        return false;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    poll_slot_triggered(&mut mgr.slots[9], "Flirt", false)
-}
-
-/// Clears trigger latch on Jason's Flirt prompt (`slot[9]`).
-pub fn reset_flirt_latch() {
-    if !READY.load(Ordering::Acquire) {
-        return;
-    }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        mgr.slots[9].prev_pressed = false;
-        mgr.slots[9].armed_release = false;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_scene_suppresses_every_prompt_display_request() {
+        assert_eq!(scene_safe_slot_text(true, false, true, Some("Use Bed")), None);
+        assert_eq!(scene_safe_slot_text(false, false, true, Some("Use Bed")), Some("Use Bed"));
+        assert_eq!(scene_safe_slot_text(true, false, false, None), None);
+    }
+
+    #[test]
+    fn native_context_prompt_only_suppresses_same_key_slots() {
+        assert_eq!(scene_safe_slot_text(false, true, true, Some("Flirt")), None);
+        assert_eq!(scene_safe_slot_text(false, true, false, Some("Strip Top")), Some("Strip Top"));
+        assert_eq!(scene_safe_slot_text(false, false, true, Some("Flirt")), Some("Flirt"));
+    }
+
+    #[test]
+    fn entry_prompt_requires_current_accepted_candidate() {
+        assert!(entry_prompt_accepted(true, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, true, Some(3)));
+        assert!(!entry_prompt_accepted(true, true, Some(11)));
+        assert!(!entry_prompt_accepted(true, true, None));
+        assert!(!entry_prompt_accepted(false, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, false, Some(0)));
+    }
+
+    #[test]
+    fn flirt_stays_visible_but_yields_input_to_native_context_prompt() {
+        assert!(targeted_prompt_trigger_allowed(false, true));
+        assert!(!targeted_prompt_trigger_allowed(true, true));
+        assert!(!targeted_prompt_trigger_allowed(false, false));
+        assert!(!targeted_prompt_trigger_allowed(true, false));
+    }
+
+    #[test]
+    fn targeted_prompt_trigger_combines_physical_and_native_edges() {
+        assert!(!TargetedPromptTrigger { physical: false, polled: false }.triggered());
+        assert!(TargetedPromptTrigger { physical: true, polled: false }.triggered());
+        assert!(TargetedPromptTrigger { physical: false, polled: true }.triggered());
+    }
+
+    #[test]
+    fn physical_flirt_gate_does_not_require_exclusive_bucket_ownership() {
+        assert!(entry_prompt_accepted(true, true, Some(0)));
+        assert!(!entry_prompt_accepted(true, true, Some(3)));
+        assert!(!entry_prompt_accepted(false, true, Some(0)));
+    }
 
     #[test]
     fn prompt_params_is_16_byte_aligned() {

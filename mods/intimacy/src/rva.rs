@@ -927,6 +927,8 @@ pub const TASK_ID_TURN_TO_FACE_ENTITY: u32 = 0x05;
 /// Verified `CTaskEnterVehicle` script task ID passed to `GivePedTask` (`0x1458039AA: mov r8d, 0x30`)
 /// and polled via `GET_SCRIPT_TASK_STATUS(ped, 0x30)` (`0x044F_5070`) in the game's Taxi/RydeMe script (`d2601e252151e04b`).
 pub const TASK_ID_ENTER_VEHICLE: u32 = 0x30;
+/// Verified `CTaskLeaveVehicle` script task ID (`0x35`) assigned by `TASK_LEAVE_VEHICLE`.
+pub const TASK_ID_LEAVE_VEHICLE: u32 = 0x35;
 /// Verified `CTaskVehicleGoToPointWithAvoidanceAutomobile` script task ID passed to `GiveVehicleDriveTask`
 /// (`0x145C3A770: mov dword ptr [rsp + 0x30], 0xcd`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0xCD)` (`0x044F_5070`).
 pub const TASK_ID_VEHICLE_DRIVE_TO_COORD: u32 = 0xCD;
@@ -2627,6 +2629,17 @@ pub unsafe fn player_interaction_target_ref_locked() -> Option<EntityRef16> {
         unsafe { std::mem::transmute(b + RVA_GET_PLAYER_INTERACTION_TARGET_ENTITY) };
     let found = unsafe { f(0, &mut target, 0, 0) } != 0;
     (found && target != EntityRef16::default()).then_some(target)
+}
+
+/// Resolves the native 16-byte interaction target reference directly to its live `CPed*`.
+/// This avoids reconstructing references for every pooled ped and then matching them back by value.
+pub unsafe fn player_interaction_target_ped_locked() -> Option<usize> {
+    let b = base();
+    let target = unsafe { player_interaction_target_ref_locked() }?;
+    let resolve: unsafe extern "win64" fn(*const EntityRef16) -> usize =
+        unsafe { std::mem::transmute(b + 0x0526_E340) };
+    let ped = unsafe { resolve(&target) };
+    (is_valid_ptr(ped) && is_ped_live(ped)).then_some(ped)
 }
 
 /// Immediately flushes primary, secondary, and locomotion tasks on `ped` (`CLEAR_PED_TASKS_IMMEDIATELY` `0x144AA4B50`).
