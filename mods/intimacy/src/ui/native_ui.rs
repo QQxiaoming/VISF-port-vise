@@ -105,6 +105,7 @@ const MODAL_KIND_INCALL_STANDING: u8 = 9;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
+static MODAL_NATIVE_PENDING: AtomicBool = AtomicBool::new(false);
 static MODAL_FROM_MISSION: AtomicBool = AtomicBool::new(false);
 static MODAL_USES_VISE_GROUP: AtomicBool = AtomicBool::new(false);
 static MODAL_KIND: AtomicU8 = AtomicU8::new(MODAL_KIND_CRIB);
@@ -272,6 +273,19 @@ fn queue_vise_group(kind: u8, heading: &str, choices: [&str; 3]) {
     }
 }
 
+fn queue_native_flirt_fallback() {
+    MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
+    MODAL_NATIVE_PENDING.store(true, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_FLIRT_TITLE,
+        TXT_FLIRT_BODY,
+        TXT_FLIRT_SMOOTH,
+        TXT_FLIRT_BOLD,
+        TXT_FLIRT_BACK,
+    );
+}
+
 pub(crate) fn pump_script_thread_locked() {
     let uses_group = MODAL_USES_VISE_GROUP.load(Ordering::Acquire);
     let choice = if uses_group {
@@ -285,13 +299,23 @@ pub(crate) fn pump_script_thread_locked() {
         PENDING_CHOICE.store(choice, Ordering::Release);
     } else if uses_group && !crate::vise_bridge::group_busy() {
         if MODAL_PENDING_OPEN.swap(false, Ordering::AcqRel) {
-            tracing::error!("intimacy[VISE]: interaction group failed before opening");
+            tracing::warn!("intimacy[VISE]: interaction group failed; falling back to native dialog");
+            if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_FLIRT {
+                queue_native_flirt_fallback();
+                return;
+            }
         }
         MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
-    } else if MODAL_PENDING_OPEN.load(Ordering::Acquire) && !crate::vise_bridge::page_busy() {
+    } else if MODAL_PENDING_OPEN.load(Ordering::Acquire)
+        && !MODAL_NATIVE_PENDING.load(Ordering::Acquire)
+        && !crate::vise_bridge::page_busy()
+    {
         MODAL_PENDING_OPEN.store(false, Ordering::Release);
         MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
-        tracing::error!("intimacy[VISE]: choice UI failed before opening");
+        tracing::warn!("intimacy[VISE]: choice UI failed; falling back to native dialog");
+        if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_FLIRT {
+            queue_native_flirt_fallback();
+        }
     }
 }
 
@@ -639,6 +663,7 @@ pub fn open_crib_choice_modal() {
 /// Called by `undress.rs` on the script thread right after `post_modal_dialog_locked` returns.
 pub(crate) fn on_modal_posted(handle: u32) {
     MODAL_PENDING_OPEN.store(false, Ordering::Release);
+    MODAL_NATIVE_PENDING.store(false, Ordering::Release);
     if handle != 0 {
         MODAL_HANDLE.store(handle, Ordering::Release);
         tracing::info!("intimacy: native in-game modal choice dialog opened (handle={handle})");
@@ -653,6 +678,7 @@ pub(crate) fn on_modal_posted(handle: u32) {
 /// Queues dismissing our native modal dialog cleanly if it is open and releases any Phase A pause token.
 pub fn dismiss_kitchen_choice_modal() {
     MODAL_PENDING_OPEN.store(false, Ordering::Release);
+    MODAL_NATIVE_PENDING.store(false, Ordering::Release);
     crate::mandy_sink::release_modal_pause_token();
     if crate::vise_bridge::group_busy() {
         crate::vise_bridge::request_close_group();

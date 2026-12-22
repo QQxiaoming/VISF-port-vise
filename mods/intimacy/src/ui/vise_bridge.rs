@@ -976,26 +976,29 @@ pub(crate) fn pump_group() -> Option<u8> {
             return None;
         }
     };
-    let Ok(mut state) = GROUP_STATE.lock() else {
-        return None;
-    };
     if GROUP_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
-        if state.id != 0 {
-            let status = unsafe { (api.group_close)(api.ctx as *mut c_void, state.id) };
+        let id = GROUP_STATE.lock().ok().map(|mut state| {
+            let id = state.id;
+            state.id = 0;
+            state.pending = None;
+            id
+        })?;
+        if id != 0 {
+            let status = unsafe { (api.group_close)(api.ctx as *mut c_void, id) };
             if status != VISE_OK {
-                tracing::warn!("intimacy[VISE]: group_close({}) status={status}", state.id);
+                tracing::warn!("intimacy[VISE]: group_close({id}) status={status}");
                 if status != VISE_ERR_NOT_FOUND {
                     GROUP_CLOSE_PENDING.store(true, Ordering::Release);
                     return None;
                 }
             }
         }
-        state.id = 0;
-        state.pending = None;
         return None;
     }
-    if state.id == 0 {
-        let request = state.pending.take()?;
+    let id = GROUP_STATE.lock().ok().map(|state| state.id)?;
+    let mut id = id;
+    if id == 0 {
+        let request = GROUP_STATE.lock().ok()?.pending.take()?;
         let heading = CString::new(request.heading.replace('\0', "")).ok()?;
         let choices: Vec<CString> = request
             .choices
@@ -1003,7 +1006,6 @@ pub(crate) fn pump_group() -> Option<u8> {
             .map(|choice| CString::new(choice.replace('\0', "")).unwrap_or_default())
             .collect();
         let choice_ptrs: Vec<*const i8> = choices.iter().map(|choice| choice.as_ptr()).collect();
-        let mut id = 0;
         let status = unsafe {
             (api.group_show)(
                 api.ctx as *mut c_void,
@@ -1017,22 +1019,32 @@ pub(crate) fn pump_group() -> Option<u8> {
             tracing::error!("intimacy[VISE]: group_show status={status}, id={id}");
             return None;
         }
-        state.id = id;
+        if let Ok(mut state) = GROUP_STATE.lock() {
+            state.id = id;
+        }
     }
     let mut choice = 0;
-    let status = unsafe { (api.group_poll)(api.ctx as *mut c_void, state.id, &mut choice) };
+    let status = unsafe { (api.group_poll)(api.ctx as *mut c_void, id, &mut choice) };
     if status != VISE_OK {
-        tracing::warn!("intimacy[VISE]: group_poll({}) status={status}", state.id);
+        tracing::warn!("intimacy[VISE]: group_poll({id}) status={status}");
         if status == VISE_ERR_NOT_FOUND {
-            state.id = 0;
-            state.pending = None;
+            if let Ok(mut state) = GROUP_STATE.lock() {
+                if state.id == id {
+                    state.id = 0;
+                    state.pending = None;
+                }
+            }
         }
         return None;
     }
     if !(1..=4).contains(&choice) {
         return None;
     }
-    state.id = 0;
+    if let Ok(mut state) = GROUP_STATE.lock() {
+        if state.id == id {
+            state.id = 0;
+        }
+    }
     Some(choice as u8)
 }
 
@@ -1274,33 +1286,34 @@ pub(crate) fn pump_page() -> Option<u8> {
             return None;
         }
     };
-    let Ok(mut state) = PAGE_STATE.lock() else {
-        return None;
-    };
     if PAGE_CLOSE_PENDING.load(Ordering::Acquire) {
-        if state.handle != 0 {
-            let status = unsafe { (api.page_close)(api.ctx as *mut c_void, state.handle) };
+        let handle = PAGE_STATE.lock().ok().map(|mut state| {
+            let handle = state.handle;
+            state.handle = 0;
+            state.pending = None;
+            handle
+        })?;
+        if handle != 0 {
+            let status = unsafe { (api.page_close)(api.ctx as *mut c_void, handle) };
             if status != VISE_OK {
-                tracing::warn!("intimacy[VISE]: page_close({}) status={status}", state.handle);
+                tracing::warn!("intimacy[VISE]: page_close({handle}) status={status}");
                 if status != VISE_ERR_NOT_FOUND {
                     return None;
                 }
             }
         }
         PAGE_CLOSE_PENDING.store(false, Ordering::Release);
-        state.handle = 0;
-        state.pending = None;
         return None;
     }
-    if state.handle == 0 {
-        let request = state.pending.take()?;
+    let mut handle = PAGE_STATE.lock().ok().map(|state| state.handle)?;
+    if handle == 0 {
+        let request = PAGE_STATE.lock().ok()?.pending.take()?;
         let heading = CString::new(request.heading.replace('\0', "")).ok()?;
         let body = CString::new(request.body.replace('\0', "")).ok()?;
         let buttons: [CString; 3] = request
             .buttons
             .map(|text| CString::new(text.replace('\0', "")).unwrap_or_default());
         let button_ptrs = [buttons[0].as_ptr(), buttons[1].as_ptr(), buttons[2].as_ptr()];
-        let mut handle = 0;
         let status = unsafe {
             (api.page_show)(
                 api.ctx as *mut c_void,
@@ -1317,21 +1330,30 @@ pub(crate) fn pump_page() -> Option<u8> {
             tracing::error!("intimacy[VISE]: page_show status={status}, handle={handle}");
             return None;
         }
-        state.handle = handle;
+        if let Ok(mut state) = PAGE_STATE.lock() {
+            state.handle = handle;
+        }
     }
     let mut slot = 0;
-    let status = unsafe { (api.page_poll)(api.ctx as *mut c_void, state.handle, &mut slot) };
+    let status = unsafe { (api.page_poll)(api.ctx as *mut c_void, handle, &mut slot) };
     if status != VISE_OK {
-        tracing::warn!("intimacy[VISE]: page_poll({}) status={status}", state.handle);
-        state.handle = 0;
-        state.pending = None;
+        tracing::warn!("intimacy[VISE]: page_poll({handle}) status={status}");
+        if let Ok(mut state) = PAGE_STATE.lock() {
+            if state.handle == handle {
+                state.handle = 0;
+                state.pending = None;
+            }
+        }
         return None;
     }
     if !(1..=3).contains(&slot) {
         return None;
     }
-    let handle = state.handle;
-    state.handle = 0;
+    if let Ok(mut state) = PAGE_STATE.lock() {
+        if state.handle == handle {
+            state.handle = 0;
+        }
+    }
     let close_status = unsafe { (api.page_close)(api.ctx as *mut c_void, handle) };
     if close_status != VISE_OK {
         tracing::warn!("intimacy[VISE]: page_close({handle}) status={close_status}");

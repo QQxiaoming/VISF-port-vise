@@ -3110,6 +3110,11 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                             batch.ped,
                             batch.retries
                         );
+                        if batch.label == "keep_stripped" {
+                            if let Ok(mut st) = STATE.lock() {
+                                st.targets.retain(|target| target.ped != batch.ped);
+                            }
+                        }
                     }
                 }
             }
