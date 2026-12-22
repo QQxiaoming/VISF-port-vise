@@ -2069,6 +2069,44 @@ fn compute_client_walk_approach(player_pos: Vec3, client_pos: Vec3) -> (Vec3, f3
     (Vec3::new(raw.x, raw.y, z), yaw)
 }
 
+fn client_ready_for_negotiation(player: usize, client: usize) -> bool {
+    if player == 0 || client == 0 || !entity_is_visible(client) {
+        return false;
+    }
+    let (Some(ppos), Some(cpos)) = (entity_world_pos(player), entity_world_pos(client)) else {
+        return false;
+    };
+    if ppos.dist_2d(cpos) > 2.6 {
+        return false;
+    }
+    let from = Vec3::new(ppos.x, ppos.y, ppos.z + 1.25);
+    let to = Vec3::new(cpos.x, cpos.y, cpos.z + 1.25);
+    probe_world_ray(from, to, WORLD_PROBE_FLAGS_MAP).is_none()
+}
+
+fn pump_client_follow_player(
+    client: usize,
+    player: usize,
+    last_follow_ms: u64,
+    now_ms: u64,
+) -> Option<bool> {
+    let target = entity_world_pos(player)?;
+    let moving = is_ped_task_active(client, TASK_ID_CONTROL_MOVEMENT);
+    if moving && now_ms.saturating_sub(last_follow_ms) < 2_000 {
+        return Some(false);
+    }
+    Some(unsafe {
+        task_follow_nav_mesh_to_coord_locked(
+            client,
+            target,
+            1.55,
+            -1,
+            1.5,
+            DEFAULT_NAVMESH_FINAL_HEADING,
+        )
+    })
+}
+
 /// Computes a safe curb pull-up point `~3.8m` from `player_pos` toward `car_pos`, ground-snapped.
 fn compute_curb_pullup(player_pos: Vec3, car_pos: Vec3) -> Vec3 {
     let mut dir = Vec3::new(car_pos.x - player_pos.x, car_pos.y - player_pos.y, 0.0);
@@ -3407,8 +3445,28 @@ pub fn tick_frame(
                     && st.car_still_since_ms != 0
                     && now.saturating_sub(st.car_still_since_ms) >= 1_200
                     && elapsed >= 2_500;
-                let exited_early =
-                    elapsed >= 1_500 && d2 <= 36.0 && ped_current_vehicle(st.client_ped).is_none();
+                let client_on_foot = ped_current_vehicle(st.client_ped).is_none();
+                let exited_early = client_on_foot
+                    && elapsed >= 2_500
+                    && (d2 <= 15.0
+                        || (st.car_still_since_ms != 0
+                            && now.saturating_sub(st.car_still_since_ms) >= 700));
+                if client_on_foot && d2 > 18.0 && !exited_early {
+                    tracing::info!(
+                        "intimacy[escort]: client left moving vehicle too far from Lucia ({d2:.1}m) -> restoring original car"
+                    );
+                    release_client_inner(&mut st, true, now);
+                    st.solicit = if st.dance_mode == DanceMode::StreetTwerk {
+                        SolicitPhase::Soliciting
+                    } else {
+                        SolicitPhase::Idle
+                    };
+                    if st.solicit == SolicitPhase::Idle {
+                        set_desired_objective(&mut st, None);
+                    }
+                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    return;
+                }
 
                 if d2 <= 15.0
                     || (d2 <= 32.0 && elapsed >= 5_500)
@@ -3506,12 +3564,13 @@ pub fn tick_frame(
                         }
                     }
                 } else {
-                    let (wpos, wyaw) = compute_client_walk_approach(ppos, cpos);
-                    st.walk_target_pos = wpos;
-                    st.walk_target_yaw = wyaw;
+                    st.walk_target_pos = ppos;
+                    st.walk_target_yaw = DEFAULT_NAVMESH_FINAL_HEADING;
                 }
 
-                let arrived_on_foot = ped_current_vehicle(st.client_ped).is_none() && d_ped <= 3.6;
+                let arrived_on_foot = ped_current_vehicle(st.client_ped).is_none()
+                    && d_ped <= 2.6
+                    && client_ready_for_negotiation(player, st.client_ped);
                 if arrived_on_foot {
                     st.solicit = SolicitPhase::ClientWaiting;
                     st.client_entered_phase_ms = now;
@@ -3561,6 +3620,7 @@ pub fn tick_frame(
             } else if let Some(cpos) = entity_world_pos(st.client_ped) {
                 let d_ped = ppos.dist_2d(cpos);
                 let d_near = d_ped;
+                let ready = client_ready_for_negotiation(player, st.client_ped);
                 st.desired_blip_pos = Some((cpos, "Client", false));
                 if now.saturating_sub(st.client_entered_phase_ms) >= 300_000 {
                     tracing::info!(
@@ -3569,14 +3629,14 @@ pub fn tick_frame(
                     release_client_inner(&mut st, false, now);
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
-                } else if d_near <= 4.8 && p_primary {
+                } else if ready && p_primary {
                     st.solicit = SolicitPhase::Negotiating;
                     st.client_entered_phase_ms = now;
                     crate::native_ui::open_street_escort_modal(
                         RATE_KEEP_OUTFIT_USD,
                         RATE_NAKED_USD,
                     );
-                } else if d_near <= 4.8 && p_secondary {
+                } else if ready && p_secondary {
                     tracing::info!("intimacy[escort]: player waved off waiting client");
                     release_client_inner(&mut st, true, now);
                     if st.dance_mode == DanceMode::StreetTwerk
@@ -4188,7 +4248,9 @@ fn compute_desired_prompts(
     match st.solicit {
         SolicitPhase::ClientWaiting => {
             let near_client = st.client_ped != 0
-                && entity_world_pos(st.client_ped).is_some_and(|cp| ppos.dist_2d(cp) <= 4.8);
+            && local_player_ped().is_some_and(|player| {
+                client_ready_for_negotiation(player, st.client_ped)
+            });
             if in_veh.is_none() && near_client {
                 return (Some("Negotiate with Client"), Some("Wave Client Off"), None);
             }
@@ -4920,16 +4982,53 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         unsafe { get_script_task_status_locked(ped, TASK_ID_ENTER_VEHICLE) },
                         0 | 1
                     );
-                    if !entering
-                        && (last_enter_cmd_ms == 0
-                            || now_ms.saturating_sub(last_enter_cmd_ms) >= 2_500)
-                    {
-                        last_enter_cmd_ms = now_ms;
-                        let ok =
-                            unsafe { task_enter_vehicle_locked(ped, veh, 20_000, -1, 1.0, 0x1000) };
-                        tracing::info!(
-                            "intimacy[escort]: retrying dismissed client vehicle entry ped={ped:#x} veh={veh:#x} ok={ok}"
-                        );
+                    let d_to_vehicle = entity_world_pos(ped)
+                        .zip(entity_world_pos(veh))
+                        .map(|(p, v)| p.dist_2d(v));
+                    if !entering && let Some(distance) = d_to_vehicle {
+                        if distance > 2.8
+                            && (last_enter_cmd_ms == 0
+                                || now_ms.saturating_sub(last_enter_cmd_ms) >= 1_500)
+                        {
+                            last_enter_cmd_ms = now_ms;
+                            let vehicle_pos = entity_world_pos(veh).unwrap();
+                            let client_pos = entity_world_pos(ped).unwrap();
+                            let delta = client_pos.sub(vehicle_pos);
+                            let len = delta.x.hypot(delta.y);
+                            let target = if len > 0.1 {
+                                vehicle_pos.add(Vec3::new(
+                                    delta.x * (2.4 / len),
+                                    delta.y * (2.4 / len),
+                                    0.0,
+                                ))
+                            } else {
+                                vehicle_pos
+                            };
+                            let ok = unsafe {
+                                task_follow_nav_mesh_to_coord_locked(
+                                    ped,
+                                    target,
+                                    0.8,
+                                    -1,
+                                    1.0,
+                                    entity_yaw(veh),
+                                )
+                            };
+                            tracing::info!(
+                                "intimacy[escort]: dismissed client walking to original vehicle ped={ped:#x} veh={veh:#x} distance={distance:.1}m ok={ok}"
+                            );
+                        } else if distance <= 2.8
+                            && (last_enter_cmd_ms == 0
+                                || now_ms.saturating_sub(last_enter_cmd_ms) >= 2_500)
+                        {
+                            last_enter_cmd_ms = now_ms;
+                            let ok = unsafe {
+                                task_enter_vehicle_locked(ped, veh, 20_000, -1, 1.0, 0x1000)
+                            };
+                            tracing::info!(
+                                "intimacy[escort]: dismissed client entering original vehicle ped={ped:#x} veh={veh:#x} distance={distance:.1}m ok={ok}"
+                            );
+                        }
                     }
                     if now_ms.saturating_sub(queued_ms) >= 20_000 {
                         unsafe {
@@ -5123,29 +5222,17 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         }
                     }
                 } else {
-                    // Client is on foot -> walk directly up to Lucia facing her (strictly throttled so
-                    // `hook_unlock` never spams `TASK_FOLLOW_NAV_MESH_TO_COORD` multiple times per frame!).
-                    let since = now_ms.saturating_sub(st.last_drive_cmd_ms);
-                    let moving = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
-                    if st.last_drive_cmd_ms == 0 || (!moving && since >= 900) || since >= 2_500 {
-                        st.last_drive_cmd_ms = now_ms;
-                        let ok = unsafe {
-                            task_follow_nav_mesh_to_coord_locked(
-                                c_ped,
-                                st.walk_target_pos,
-                                1.25,
-                                -1,
-                                1.5,
-                                st.walk_target_yaw,
-                            )
-                        };
-                        tracing::info!(
-                            "intimacy[escort]: client walking to Lucia target=({:.1},{:.1},{:.1}) yaw={:.2} ok={ok}",
-                            st.walk_target_pos.x,
-                            st.walk_target_pos.y,
-                            st.walk_target_pos.z,
-                            st.walk_target_yaw
-                        );
+                    if let Some(player) = local_player_ped() {
+                        if let Some(issued) = pump_client_follow_player(
+                            c_ped,
+                            player,
+                            st.last_drive_cmd_ms,
+                            now_ms,
+                        ) {
+                            if issued {
+                                st.last_drive_cmd_ms = now_ms;
+                            }
+                        }
                     }
                 }
             }
@@ -5173,36 +5260,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             .zip(entity_world_pos(player))
                             .is_some_and(|(cp, pp)| cp.dist_2d(pp) > 2.8);
                     if follow_player {
-                        let moving =
-                            is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
-                        if st.last_drive_cmd_ms == 0
-                            || (!moving
-                                && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 900)
-                            || now_ms.saturating_sub(st.last_drive_cmd_ms) >= 1_500
-                        {
-                            if let (Some(cpos), Some(ppos)) =
-                                (entity_world_pos(c_ped), entity_world_pos(player))
-                            {
-                                let (target, yaw) = compute_client_walk_approach(ppos, cpos);
-                                st.walk_target_pos = target;
-                                st.walk_target_yaw = yaw;
+                        if let Some(issued) = pump_client_follow_player(
+                            c_ped,
+                            player,
+                            st.last_drive_cmd_ms,
+                            now_ms,
+                        ) {
+                            if issued {
                                 st.last_drive_cmd_ms = now_ms;
-                                let ok = unsafe {
-                                    task_follow_nav_mesh_to_coord_locked(
-                                        c_ped,
-                                        target,
-                                        1.25,
-                                        -1,
-                                        1.5,
-                                        yaw,
-                                    )
-                                };
-                                tracing::debug!(
-                                    "intimacy[escort]: client following Lucia pre-negotiation target=({:.1},{:.1},{:.1}) ok={ok}",
-                                    target.x,
-                                    target.y,
-                                    target.z
-                                );
                             }
                         }
                     } else {
