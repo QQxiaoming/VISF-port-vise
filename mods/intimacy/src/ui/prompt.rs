@@ -402,11 +402,15 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
 
 fn scene_safe_slot_text<'a>(
     scene_active: bool,
+    lock_context_occupied: bool,
     native_context_occupied: bool,
     slot_uses_native_context: bool,
     text: Option<&'a str>,
 ) -> Option<&'a str> {
-    if scene_active || (native_context_occupied && slot_uses_native_context) {
+    if scene_active
+        || lock_context_occupied
+        || (native_context_occupied && slot_uses_native_context)
+    {
         None
     } else {
         text
@@ -419,6 +423,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     }
     let text = scene_safe_slot_text(
         crate::is_scene_active(),
+        crate::followup_lock_blocked(),
         NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
         slot.native_context,
         text,
@@ -1107,16 +1112,17 @@ mod tests {
 
     #[test]
     fn active_scene_suppresses_every_prompt_display_request() {
-        assert_eq!(scene_safe_slot_text(true, false, true, Some("Use Bed")), None);
-        assert_eq!(scene_safe_slot_text(false, false, true, Some("Use Bed")), Some("Use Bed"));
-        assert_eq!(scene_safe_slot_text(true, false, false, None), None);
+        assert_eq!(scene_safe_slot_text(true, false, false, true, Some("Use Bed")), None);
+        assert_eq!(scene_safe_slot_text(false, false, false, true, Some("Use Bed")), Some("Use Bed"));
+        assert_eq!(scene_safe_slot_text(true, false, false, false, None), None);
+        assert_eq!(scene_safe_slot_text(false, true, false, true, Some("Use Bed")), None);
     }
 
     #[test]
     fn native_context_prompt_only_suppresses_same_key_slots() {
-        assert_eq!(scene_safe_slot_text(false, true, true, Some("Flirt")), None);
-        assert_eq!(scene_safe_slot_text(false, true, false, Some("Strip Top")), Some("Strip Top"));
-        assert_eq!(scene_safe_slot_text(false, false, true, Some("Flirt")), Some("Flirt"));
+        assert_eq!(scene_safe_slot_text(false, false, true, true, Some("Flirt")), None);
+        assert_eq!(scene_safe_slot_text(false, false, true, false, Some("Strip Top")), Some("Strip Top"));
+        assert_eq!(scene_safe_slot_text(false, false, false, true, Some("Flirt")), Some("Flirt"));
     }
 
     #[test]

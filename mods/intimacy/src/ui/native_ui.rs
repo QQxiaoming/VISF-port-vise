@@ -273,25 +273,12 @@ fn queue_vise_group(kind: u8, heading: &str, choices: [&str; 3]) {
     }
 }
 
-fn queue_native_flirt_fallback() {
-    MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
-    MODAL_NATIVE_PENDING.store(true, Ordering::Release);
-    MODAL_PENDING_OPEN.store(true, Ordering::Release);
-    crate::undress::request_open_modal(
-        TXT_FLIRT_TITLE,
-        TXT_FLIRT_BODY,
-        TXT_FLIRT_SMOOTH,
-        TXT_FLIRT_BOLD,
-        TXT_FLIRT_BACK,
-    );
-}
-
 pub(crate) fn pump_script_thread_locked() {
     let uses_group = MODAL_USES_VISE_GROUP.load(Ordering::Acquire);
     let choice = if uses_group {
         crate::vise_bridge::pump_group().map(group_choice_code)
     } else {
-        crate::vise_bridge::pump_page().map(|slot| page_choice_code(slot))
+        crate::vise_bridge::pump_page().map(page_choice_code)
     };
     if let Some(choice) = choice {
         MODAL_PENDING_OPEN.store(false, Ordering::Release);
@@ -299,11 +286,7 @@ pub(crate) fn pump_script_thread_locked() {
         PENDING_CHOICE.store(choice, Ordering::Release);
     } else if uses_group && !crate::vise_bridge::group_busy() {
         if MODAL_PENDING_OPEN.swap(false, Ordering::AcqRel) {
-            tracing::warn!("intimacy[VISE]: interaction group failed; falling back to native dialog");
-            if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_FLIRT {
-                queue_native_flirt_fallback();
-                return;
-            }
+            tracing::error!("intimacy[VISE]: interaction group failed before opening");
         }
         MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
     } else if MODAL_PENDING_OPEN.load(Ordering::Acquire)
@@ -311,11 +294,7 @@ pub(crate) fn pump_script_thread_locked() {
         && !crate::vise_bridge::page_busy()
     {
         MODAL_PENDING_OPEN.store(false, Ordering::Release);
-        MODAL_USES_VISE_GROUP.store(false, Ordering::Release);
-        tracing::warn!("intimacy[VISE]: choice UI failed; falling back to native dialog");
-        if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_FLIRT {
-            queue_native_flirt_fallback();
-        }
+        tracing::error!("intimacy[VISE]: choice UI failed before opening");
     }
 }
 

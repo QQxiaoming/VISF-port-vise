@@ -22,7 +22,12 @@
 //!    - Twerking outdoors near a road enters native mission state (`uiObjectivesDataProvider` bottom-center
 //!      objective bar + `CBlipManager` blip + `MAP::SET_BLIP_ROUTE` GPS).
 //!    - Attracts a real passing male NPC driver (`CVehiclePool` + `CSeatManager::GetPedInSeat` + `is_ped_male_human` + empty passenger seat),
-//!      tasks him to pull up (`TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE` `0x044D_A330` + `TASK_VEHICLE_PARK` `0x044D_8670`).
+//!      records the exact player/client/vehicle binding, and tasks him to pull up and follow Lucia
+//!      on foot until the price is confirmed (`TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE` `0x044D_A330`
+//!      + `TASK_VEHICLE_PARK` `0x044D_8670`).
+//!    - Stopping before negotiation releases that binding and returns the client to his original
+//!      vehicle/state. After negotiation, cancelling switches to the hostile/calm client reaction
+//!      flow before returning him to the recorded vehicle.
 //!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the game's native `FeedsRoot.ModalDialogFeed`
 //!      choice dialog (`$200` Keep Outfit / `$350` Naked / Wave Off).
 //!    - Lucia boards the front passenger seat (`TASK_ENTER_VEHICLE` seat `0`), client drives to a quiet
@@ -108,10 +113,11 @@ fn client_dismiss_needs_combat_cleanup(phase: SolicitPhase) -> bool {
 }
 
 fn client_must_stay_on_foot(phase: SolicitPhase, now_ms: u64, hold_until_ms: u64) -> bool {
+    let _ = (now_ms, hold_until_ms);
     matches!(
         phase,
         SolicitPhase::ClientWaiting | SolicitPhase::Negotiating
-    ) && now_ms < hold_until_ms
+    )
 }
 
 const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
@@ -630,6 +636,13 @@ struct PendingEscortCashVerify {
     verify_at_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct StreetClientBinding {
+    player: usize,
+    ped: usize,
+    vehicle: usize,
+}
+
 struct EscortState {
     // Pole detection
     nearby_pole: Option<StripperPoleTarget>,
@@ -670,6 +683,7 @@ struct EscortState {
     solicit: SolicitPhase,
     client_ped: usize,
     client_veh: usize,
+    street_client_binding: Option<StreetClientBinding>,
     client_configured: bool,
     client_exited_car_cmd_sent: bool,
     taxi_ride_flags_applied: bool,
@@ -773,6 +787,7 @@ impl EscortState {
             solicit: SolicitPhase::Idle,
             client_ped: 0,
             client_veh: 0,
+            street_client_binding: None,
             client_configured: false,
             client_exited_car_cmd_sent: false,
             taxi_ride_flags_applied: false,
@@ -2283,9 +2298,69 @@ fn cancel_reaction_attacks(now_ms: u64, client_handle: u32) -> bool {
     x & 1 == 0
 }
 
+fn client_is_pre_negotiation(phase: SolicitPhase) -> bool {
+    matches!(
+        phase,
+        SolicitPhase::Soliciting
+            | SolicitPhase::SpawningClient
+            | SolicitPhase::ClientApproaching
+            | SolicitPhase::ClientWalkingToPlayer
+            | SolicitPhase::ClientWaiting
+    )
+}
+
+fn bind_street_client(st: &mut EscortState, player: usize, ped: usize, vehicle: usize) {
+    st.client_ped = ped;
+    st.client_veh = vehicle;
+    st.street_client_binding = Some(StreetClientBinding {
+        player,
+        ped,
+        vehicle,
+    });
+}
+
+fn begin_cancelled_deal_inner(st: &mut EscortState, now_ms: u64) {
+    st.deal_cancelled = true;
+    st.cancel_attack_started = false;
+    st.cancel_attacks = cancel_reaction_attacks(
+        now_ms,
+        entity_handle(st.client_ped).unwrap_or(st.client_ped as u32),
+    );
+    st.solicit = SolicitPhase::ClientReactingToCancel;
+    st.client_entered_phase_ms = now_ms;
+    st.last_drive_cmd_ms = 0;
+    st.pending_player_board_car = false;
+    let speech = if st.cancel_attacks {
+        &[CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED][..]
+    } else {
+        &[CTX_GENERIC_SHOCKED, CTX_GET_LOST][..]
+    };
+    crate::audio::request_ambient_speech(st.client_ped, speech);
+    set_desired_objective(
+        st,
+        Some("You cancelled the deal. The ~COLOR_MISSION_SIDE~client~s~ is reacting."),
+    );
+    undress::request_toast(
+        "DEAL CANCELLED",
+        if st.cancel_attacks {
+            "The client is losing his temper..."
+        } else {
+            "The client is annoyed and is heading back to his car."
+        },
+        if st.cancel_attacks { 3.0 } else { 3.5 },
+    );
+    tracing::info!(
+        "intimacy[escort]: Lucia cancelled agreed deal with client={:#x}, attacks={}",
+        st.client_ped,
+        st.cancel_attacks
+    );
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+}
+
 fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
-    let ped = st.client_ped;
-    let veh = st.client_veh;
+    let binding = st.street_client_binding.take();
+    let ped = binding.map_or(st.client_ped, |client| client.ped);
+    let veh = binding.map_or(st.client_veh, |client| client.vehicle);
     st.client_ped = 0;
     st.client_veh = 0;
     st.client_configured = false;
@@ -2807,6 +2882,18 @@ pub fn tick_frame(
     let club_owns_prompts = crate::strip_club::owns_escort_prompts();
 
     let Ok(mut st) = STATE.lock() else { return };
+    if st
+        .street_client_binding
+        .is_some_and(|binding| binding.player != 0 && binding.player != player)
+    {
+        tracing::info!(
+            "intimacy[escort]: player changed from bound street client session -> restoring client"
+        );
+        release_client_inner(&mut st, false, now);
+        st.solicit = SolicitPhase::Idle;
+        set_desired_objective(&mut st, None);
+        return;
+    }
     let followup_blocked = street_followup_blocked(&st, crate::followup_lock_blocked());
 
     // Poll shared VISE prompts only when `strip_club` does not own them this frame.
@@ -3104,15 +3191,29 @@ pub fn tick_frame(
                 } else if p_secondary {
                     cycle_solo_outfit(&mut st, player);
                 } else if p_cancel {
-                    // Stopping twerk cancels Soliciting only if no client has locked on yet; if a
-                    // client is already pulling over or walking up, let Lucia stand normally to
-                    // meet him! (Use `[X/G] Wave Client Off` to dismiss him.)
-                    let was_scanning_only = st.solicit == SolicitPhase::Soliciting;
+                    let had_unconfirmed_client = client_is_pre_negotiation(st.solicit)
+                        && (st.client_ped != 0
+                            || st.client_veh != 0
+                            || st.spawn_target_veh != 0);
                     let was_nine1nine_stage = st.dance_mode == DanceMode::Nine1NineStage;
-                    let restore_outfit = (was_scanning_only || st.solicit == SolicitPhase::Idle)
+                    let restore_outfit = (had_unconfirmed_client
+                        || st.solicit == SolicitPhase::Soliciting
+                        || st.solicit == SolicitPhase::Idle)
                         && !crate::strip_club::is_on_shift();
                     stop_dance_inner(&mut st, restore_outfit);
-                    if was_scanning_only {
+                    if had_unconfirmed_client {
+                        release_client_inner(&mut st, true, now);
+                        st.solicit = SolicitPhase::Idle;
+                        set_desired_objective(&mut st, None);
+                        undress::request_toast(
+                            "STREET CLIENT",
+                            "Dance stopped. The client is returning to his car.",
+                            3.0,
+                        );
+                        tracing::info!(
+                            "intimacy[dance]: stopped before negotiation -> restoring client to original vehicle"
+                        );
+                    } else if st.solicit == SolicitPhase::Soliciting {
                         st.solicit = SolicitPhase::Idle;
                         set_desired_objective(&mut st, None);
                     }
@@ -3139,8 +3240,7 @@ pub fn tick_frame(
                 let (found, stats) = scan_passing_male_client(player, ppos, &st.declined_vehs, now);
                 if let Some((driver, veh, vpos)) = found {
                     let pullup = compute_curb_pullup(ppos, vpos);
-                    st.client_ped = driver;
-                    st.client_veh = veh;
+                    bind_street_client(&mut st, player, driver, veh);
                     st.client_configured = false;
                     st.client_exited_car_cmd_sent = false;
                     st.pending_player_board_car = false;
@@ -3462,9 +3562,9 @@ pub fn tick_frame(
                 let d_ped = ppos.dist_2d(cpos);
                 let d_near = d_ped;
                 st.desired_blip_pos = Some((cpos, "Client", false));
-                if d_near > 18.0 || now.saturating_sub(st.client_entered_phase_ms) >= 300_000 {
+                if now.saturating_sub(st.client_entered_phase_ms) >= 300_000 {
                     tracing::info!(
-                        "intimacy[escort]: waiting client left/timed out (dist={d_near:.1}m)"
+                        "intimacy[escort]: waiting client timed out after 5 minutes (dist={d_near:.1}m)"
                     );
                     release_client_inner(&mut st, false, now);
                     st.solicit = SolicitPhase::Idle;
@@ -3591,46 +3691,7 @@ pub fn tick_frame(
                     st.pending_player_board_car = true;
                     HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 } else if !player_in_car && p_secondary {
-                    st.deal_cancelled = true;
-                    st.cancel_attack_started = false;
-                    st.cancel_attacks = cancel_reaction_attacks(
-                        now,
-                        entity_handle(st.client_ped).unwrap_or(st.client_ped as u32),
-                    );
-                    st.solicit = SolicitPhase::ClientReactingToCancel;
-                    st.client_entered_phase_ms = now;
-                    st.last_drive_cmd_ms = 0;
-                    st.pending_player_board_car = false;
-                    let speech = if st.cancel_attacks {
-                        &[CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED][..]
-                    } else {
-                        &[CTX_GENERIC_SHOCKED, CTX_GET_LOST][..]
-                    };
-                    crate::audio::request_ambient_speech(st.client_ped, speech);
-                    set_desired_objective(
-                        &mut st,
-                        Some(
-                            "You cancelled the deal. The ~COLOR_MISSION_SIDE~client~s~ is reacting.",
-                        ),
-                    );
-                    if st.cancel_attacks {
-                        undress::request_toast(
-                            "DEAL CANCELLED",
-                            "The client is losing his temper...",
-                            3.0,
-                        );
-                    } else {
-                        undress::request_toast(
-                            "DEAL CANCELLED",
-                            "The client is annoyed and is heading back to his car.",
-                            3.5,
-                        );
-                    }
-                    tracing::info!(
-                        "intimacy[escort]: Lucia cancelled accepted deal with client={:#x}",
-                        st.client_ped
-                    );
-                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    begin_cancelled_deal_inner(&mut st, now);
                     return;
                 }
 
@@ -3948,17 +4009,7 @@ pub fn tick_frame(
                             // Launch matched Hood/Trunk/TruckBed/Side/Wall/Furniture target, or open public street scene (`None`).
                             st.pending_launch_scene = Some(st.spot_primary_target);
                         } else if p_cancel {
-                            tracing::info!(
-                                "intimacy[escort]: Lucia cancelled at secluded spot -> dismissing client without payout"
-                            );
-                            release_client_inner(&mut st, true, now);
-                            st.solicit = SolicitPhase::Idle;
-                            set_desired_objective(&mut st, None);
-                            undress::request_toast(
-                                "STREET CLIENT",
-                                "You called it off. Client is heading back to his car.",
-                                3.0,
-                            );
+                            begin_cancelled_deal_inner(&mut st, now);
                         }
                     } else {
                         st.spot_primary_target = None;
@@ -4432,8 +4483,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             let ppos = local_player_ped()
                                 .and_then(entity_world_pos)
                                 .unwrap_or(vpos);
-                            st.client_ped = ped;
-                            st.client_veh = target_veh;
+                            bind_street_client(
+                                &mut st,
+                                local_player_ped().unwrap_or(0),
+                                ped,
+                                target_veh,
+                            );
                             st.client_configured = true;
                             st.client_exited_car_cmd_sent = false;
                             st.pending_player_board_car = false;
@@ -5113,28 +5168,71 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                     }
                 } else if let Some(player) = local_player_ped() {
-                    // Keep the client standing right in front of Lucia facing her via verified
-                    // `TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, `tid = 0x05`) so the game's
-                    // idle ambient AI never wanders him away while negotiating!
-                    let facing =
-                        unsafe { is_script_task_active_locked(c_ped, TASK_ID_TURN_TO_FACE_ENTITY) };
-                    if st.last_drive_cmd_ms == 0
-                        || (!facing && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 1_500)
-                    {
-                        let first_cmd = st.last_drive_cmd_ms == 0;
-                        st.last_drive_cmd_ms = now_ms;
-                        if first_cmd {
-                            unsafe {
-                                let _ =
-                                    clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
+                    let follow_player = st.solicit == SolicitPhase::ClientWaiting
+                        && entity_world_pos(c_ped)
+                            .zip(entity_world_pos(player))
+                            .is_some_and(|(cp, pp)| cp.dist_2d(pp) > 2.8);
+                    if follow_player {
+                        let moving =
+                            is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
+                        if st.last_drive_cmd_ms == 0
+                            || (!moving
+                                && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 900)
+                            || now_ms.saturating_sub(st.last_drive_cmd_ms) >= 1_500
+                        {
+                            if let (Some(cpos), Some(ppos)) =
+                                (entity_world_pos(c_ped), entity_world_pos(player))
+                            {
+                                let (target, yaw) = compute_client_walk_approach(ppos, cpos);
+                                st.walk_target_pos = target;
+                                st.walk_target_yaw = yaw;
+                                st.last_drive_cmd_ms = now_ms;
+                                let ok = unsafe {
+                                    task_follow_nav_mesh_to_coord_locked(
+                                        c_ped,
+                                        target,
+                                        1.25,
+                                        -1,
+                                        1.5,
+                                        yaw,
+                                    )
+                                };
+                                tracing::debug!(
+                                    "intimacy[escort]: client following Lucia pre-negotiation target=({:.1},{:.1},{:.1}) ok={ok}",
+                                    target.x,
+                                    target.y,
+                                    target.z
+                                );
                             }
                         }
-                        let ok =
-                            unsafe { task_turn_ped_to_face_entity_locked(c_ped, player, 300_000) };
-                        if first_cmd {
-                            tracing::info!(
-                                "intimacy[escort]: client standing & facing Lucia ped={c_ped:#x} ok={ok}"
-                            );
+                    } else {
+                        // Keep the client standing right in front of Lucia facing her via verified
+                        // `TASK_TURN_PED_TO_FACE_ENTITY` (`0x044E_C280`, `tid = 0x05`) so the game's
+                        // idle ambient AI never wanders him away while negotiating!
+                        let facing = unsafe {
+                            is_script_task_active_locked(c_ped, TASK_ID_TURN_TO_FACE_ENTITY)
+                        };
+                        if st.last_drive_cmd_ms == 0
+                            || (!facing
+                                && now_ms.saturating_sub(st.last_drive_cmd_ms) >= 1_500)
+                        {
+                            let first_cmd = st.last_drive_cmd_ms == 0;
+                            st.last_drive_cmd_ms = now_ms;
+                            if first_cmd {
+                                unsafe {
+                                    let _ = clear_ped_tasks_primary_locked(
+                                        c_ped, true, true, true, true,
+                                    );
+                                }
+                            }
+                            let ok = unsafe {
+                                task_turn_ped_to_face_entity_locked(c_ped, player, 300_000)
+                            };
+                            if first_cmd {
+                                tracing::info!(
+                                    "intimacy[escort]: client standing & facing Lucia ped={c_ped:#x} ok={ok}"
+                                );
+                            }
                         }
                     }
                 }
@@ -5952,7 +6050,7 @@ mod tests {
             deadline - 1,
             deadline
         ));
-        assert!(!client_must_stay_on_foot(
+        assert!(client_must_stay_on_foot(
             SolicitPhase::ClientWaiting,
             deadline,
             deadline
@@ -5961,6 +6059,24 @@ mod tests {
             SolicitPhase::FollowToCar,
             deadline - 1,
             deadline
+        ));
+    }
+
+    #[test]
+    fn only_unconfirmed_clients_are_restored_when_dance_stops() {
+        for phase in [
+            SolicitPhase::Soliciting,
+            SolicitPhase::SpawningClient,
+            SolicitPhase::ClientApproaching,
+            SolicitPhase::ClientWalkingToPlayer,
+            SolicitPhase::ClientWaiting,
+        ] {
+            assert!(client_is_pre_negotiation(phase), "{phase:?}");
+        }
+        assert!(!client_is_pre_negotiation(SolicitPhase::Negotiating));
+        assert!(!client_is_pre_negotiation(SolicitPhase::FollowToCar));
+        assert!(!client_is_pre_negotiation(
+            SolicitPhase::ClientReactingToCancel
         ));
     }
 

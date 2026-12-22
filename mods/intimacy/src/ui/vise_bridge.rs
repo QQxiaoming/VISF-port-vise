@@ -178,8 +178,10 @@ struct PageRequest {
 struct GroupState {
     id: u32,
     pending: Option<GroupRequest>,
+    last_open_attempt_ms: u64,
 }
 
+#[derive(Clone)]
 struct GroupRequest {
     heading: String,
     choices: Vec<String>,
@@ -267,20 +269,21 @@ impl PhoneAppState {
     }
 }
 
-impl GroupState {
-    fn new() -> Self {
-        Self {
-            id: 0,
-            pending: None,
-        }
-    }
-}
-
 impl PageState {
     fn new() -> Self {
         Self {
             handle: 0,
             pending: None,
+        }
+    }
+}
+
+impl GroupState {
+    fn new() -> Self {
+        Self {
+            id: 0,
+            pending: None,
+            last_open_attempt_ms: 0,
         }
     }
 }
@@ -330,6 +333,7 @@ struct ManagedPromptState {
     action: u32,
     label: String,
     desired: String,
+    allow_during_lock: bool,
 }
 
 impl ManagedPromptState {
@@ -339,7 +343,19 @@ impl ManagedPromptState {
             action: 0,
             label: String::new(),
             desired: String::new(),
+            allow_during_lock: false,
         }
+    }
+}
+
+fn managed_prompt_allows_lock(prompt: ManagedPrompt, label: Option<&str>) -> bool {
+    match prompt {
+        ManagedPrompt::EscortPrimary => label == Some("Start Street Twerk"),
+        ManagedPrompt::EscortCancel => matches!(
+            label,
+            Some("Strip Top" | "Strip Naked" | "Put Outfit Back On")
+        ),
+        _ => false,
     }
 }
 
@@ -821,6 +837,15 @@ pub(crate) fn set_managed_prompt(prompt: ManagedPrompt, label: Option<&str>) -> 
         return Err(-2);
     };
     let state = &mut prompts[prompt as usize];
+    let allow_during_lock = managed_prompt_allows_lock(prompt, label);
+    state.allow_during_lock = allow_during_lock;
+    let label = if crate::is_scene_active()
+        || (crate::followup_lock_blocked() && !allow_during_lock)
+    {
+        None
+    } else {
+        label
+    };
     let localized = label.map(localized_prompt_label);
     let label = localized.as_deref().unwrap_or("");
     if state.desired == label {
@@ -927,11 +952,24 @@ pub(crate) fn pump_managed_prompts() {
 
 pub(crate) fn take_managed_prompt(prompt: ManagedPrompt) -> bool {
     let bit = prompt.bit();
+    let allow_during_lock = MANAGED_PROMPTS
+        .lock()
+        .ok()
+        .is_some_and(|prompts| prompts[prompt as usize].allow_during_lock);
+    if crate::followup_lock_blocked() && !allow_during_lock {
+        MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel);
+        return false;
+    }
     (MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel) & bit) != 0
 }
 
 pub(crate) fn managed_prompt_active(prompt: ManagedPrompt) -> bool {
-    (MANAGED_PROMPT_ACTIVE.load(Ordering::Acquire) & prompt.bit()) != 0
+    let allow_during_lock = MANAGED_PROMPTS
+        .lock()
+        .ok()
+        .is_some_and(|prompts| prompts[prompt as usize].allow_during_lock);
+    (!crate::followup_lock_blocked() || allow_during_lock)
+        && (MANAGED_PROMPT_ACTIVE.load(Ordering::Acquire) & prompt.bit()) != 0
 }
 
 pub(crate) fn reset_managed_prompt(prompt: ManagedPrompt) {
@@ -949,6 +987,7 @@ pub(crate) fn request_group(heading: &str, choices: &[&str]) -> Result<(), &'sta
         heading: heading.to_owned(),
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
     });
+    state.last_open_attempt_ms = 0;
     Ok(())
 }
 
@@ -972,33 +1011,53 @@ pub(crate) fn pump_group() -> Option<u8> {
     let api = match bridge() {
         Ok(api) => api,
         Err(reason) => {
-            tracing::error!("intimacy[VISE]: interaction group bridge unavailable: {reason}");
+            tracing::debug!("intimacy[VISE]: interaction group bridge not ready: {reason}");
             return None;
         }
     };
+
     if GROUP_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
-        let id = GROUP_STATE.lock().ok().map(|mut state| {
-            let id = state.id;
-            state.id = 0;
-            state.pending = None;
-            id
-        })?;
+        let id = GROUP_STATE
+            .lock()
+            .ok()
+            .map(|state| state.id)
+            .unwrap_or(0);
         if id != 0 {
             let status = unsafe { (api.group_close)(api.ctx as *mut c_void, id) };
-            if status != VISE_OK {
-                tracing::warn!("intimacy[VISE]: group_close({id}) status={status}");
-                if status != VISE_ERR_NOT_FOUND {
-                    GROUP_CLOSE_PENDING.store(true, Ordering::Release);
-                    return None;
-                }
+            if status != VISE_OK && status != VISE_ERR_NOT_FOUND {
+                GROUP_CLOSE_PENDING.store(true, Ordering::Release);
+                return None;
             }
+        }
+        if let Ok(mut state) = GROUP_STATE.lock() {
+            state.id = 0;
+            state.pending = None;
+            state.last_open_attempt_ms = 0;
         }
         return None;
     }
-    let id = GROUP_STATE.lock().ok().map(|state| state.id)?;
-    let mut id = id;
+
+    let Some((id, pending)) = GROUP_STATE
+        .lock()
+        .ok()
+        .map(|state| (state.id, state.pending.clone()))
+    else {
+        return None;
+    };
+
     if id == 0 {
-        let request = GROUP_STATE.lock().ok()?.pending.take()?;
+        let request = pending?;
+        let now = crate::now_ms();
+        if GROUP_STATE
+            .lock()
+            .ok()
+            .is_some_and(|state| now.saturating_sub(state.last_open_attempt_ms) < 250)
+        {
+            return None;
+        }
+        if let Ok(mut state) = GROUP_STATE.lock() {
+            state.last_open_attempt_ms = now.max(1);
+        }
         let heading = CString::new(request.heading.replace('\0', "")).ok()?;
         let choices: Vec<CString> = request
             .choices
@@ -1006,23 +1065,33 @@ pub(crate) fn pump_group() -> Option<u8> {
             .map(|choice| CString::new(choice.replace('\0', "")).unwrap_or_default())
             .collect();
         let choice_ptrs: Vec<*const i8> = choices.iter().map(|choice| choice.as_ptr()).collect();
+        let mut new_id = 0;
         let status = unsafe {
             (api.group_show)(
                 api.ctx as *mut c_void,
                 heading.as_ptr(),
                 choice_ptrs.as_ptr(),
                 choice_ptrs.len() as u32,
-                &mut id,
+                &mut new_id,
             )
         };
-        if status != VISE_OK || id == 0 {
-            tracing::error!("intimacy[VISE]: group_show status={status}, id={id}");
+        if status != VISE_OK || new_id == 0 {
+            tracing::debug!(
+                "intimacy[VISE]: group_show retry pending status={status}, id={new_id}"
+            );
             return None;
         }
         if let Ok(mut state) = GROUP_STATE.lock() {
-            state.id = id;
+            state.id = new_id;
+            state.pending = None;
         }
+        tracing::info!(
+            "intimacy[VISE]: interaction group opened (id={new_id}, choices={})",
+            choice_ptrs.len()
+        );
+        return None;
     }
+
     let mut choice = 0;
     let status = unsafe { (api.group_poll)(api.ctx as *mut c_void, id, &mut choice) };
     if status != VISE_OK {
@@ -1045,6 +1114,7 @@ pub(crate) fn pump_group() -> Option<u8> {
             state.id = 0;
         }
     }
+    tracing::info!("intimacy[VISE]: interaction group selected slot={choice}");
     Some(choice as u8)
 }
 
@@ -1373,6 +1443,38 @@ mod tests {
         );
         assert_eq!(localized_prompt_label("Start Street Twerk"), bbc_mods::i18n::translate_owned("Start Street Twerk"));
         assert!(!localized_prompt_label("Flirt\0").contains('\0'));
+    }
+
+    #[test]
+    fn street_empty_lock_prompts_are_the_only_escort_lock_exceptions() {
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortPrimary,
+            Some("Start Street Twerk")
+        ));
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortCancel,
+            Some("Strip Top")
+        ));
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortCancel,
+            Some("Strip Naked")
+        ));
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortCancel,
+            Some("Put Outfit Back On")
+        ));
+        assert!(!managed_prompt_allows_lock(
+            ManagedPrompt::EscortSecondary,
+            Some("Dance on Pole")
+        ));
+        assert!(!managed_prompt_allows_lock(
+            ManagedPrompt::EscortSecondary,
+            Some("Strip Top")
+        ));
+        assert!(!managed_prompt_allows_lock(
+            ManagedPrompt::SpendTime,
+            Some("Spend Time With Jason")
+        ));
     }
 
     #[test]

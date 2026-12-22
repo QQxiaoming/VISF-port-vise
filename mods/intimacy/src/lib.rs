@@ -812,6 +812,9 @@ fn start_scene(
     lock_veh: Option<usize>,
     car_constraint: Option<furniture::CarSceneConstraint>,
 ) -> bool {
+    let replacing_active_scene = is_scene_active();
+    prompt::hide_all();
+    let _ = prompt::set_escort_prompts(None, None, None);
     let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let manual_pack = PACK_MANUALLY_SELECTED.load(Ordering::Relaxed);
     let (
@@ -888,6 +891,7 @@ fn start_scene(
         )
     };
     SELECTED_PACK.store(pack_idx, Ordering::Relaxed);
+    SCENE_ACTIVE.store(true, Ordering::Release);
 
     // Capture pre-teleport positions & headings BEFORE binding the skeleton so Pipework returns
     // Mandy to her counter mark and free-standing scenes restore mutually separated exit positions.
@@ -913,6 +917,7 @@ fn start_scene(
         false,
     ) {
         tracing::warn!("intimacy: failed to bind skeletons for actor0={actor0:#x}, actor1={actor1:#x}");
+        SCENE_ACTIVE.store(replacing_active_scene, Ordering::Release);
         return false;
     }
 
@@ -1022,7 +1027,6 @@ fn start_scene(
         imp.reset();
     }
     LAST_THRUST_RUMBLE_MS.store(0, Ordering::Release);
-    SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
             active: true,
