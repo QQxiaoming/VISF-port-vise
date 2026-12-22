@@ -77,6 +77,8 @@ mod native_ui;
 mod vise_bridge;
 #[path = "ui/pester.rs"]
 mod pester;
+#[path = "ui/pester_assets.rs"]
+mod pester_assets;
 #[path = "ui/phone.rs"]
 mod phone;
 #[path = "ui/prompt.rs"]
@@ -3431,7 +3433,6 @@ pub fn install(base: usize) -> InstallReport {
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
     mouse::start();
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
-    strangers_textures::install(base);
     strangers::initialize();
     register_switches();
     apply_haptics_setting();

@@ -4986,7 +4986,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         .zip(entity_world_pos(veh))
                         .map(|(p, v)| p.dist_2d(v));
                     if !entering && let Some(distance) = d_to_vehicle {
-                        if distance > 2.8
+                        if distance > 4.5
                             && (last_enter_cmd_ms == 0
                                 || now_ms.saturating_sub(last_enter_cmd_ms) >= 1_500)
                         {
@@ -5017,12 +5017,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             tracing::info!(
                                 "intimacy[escort]: dismissed client walking to original vehicle ped={ped:#x} veh={veh:#x} distance={distance:.1}m ok={ok}"
                             );
-                        } else if distance <= 2.8
+                        } else if distance <= 4.5
                             && (last_enter_cmd_ms == 0
-                                || now_ms.saturating_sub(last_enter_cmd_ms) >= 2_500)
+                                || now_ms.saturating_sub(last_enter_cmd_ms) >= 5_000)
                         {
                             last_enter_cmd_ms = now_ms;
                             let ok = unsafe {
+                                let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
+                                let _ = set_ped_blocking_non_temp_events_locked(ped, true);
                                 task_enter_vehicle_locked(ped, veh, 20_000, -1, 1.0, 0x1000)
                             };
                             tracing::info!(

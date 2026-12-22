@@ -33,6 +33,17 @@ VISF **不得读取、写入或间接修改用户游戏存档**。
 4. 功能 gate 变化时，下一次 script tick 必须重试 cleanup，transient `UNAVAILABLE` 不得丢失 handle；
 5. VISF、Phone Home App、Contacts 与 Strangers 固定启用，不提供运行时全局禁用/再启用设置。
 
+## 1.3 不修改游戏数据文件原则
+
+VISF 的发行与运行不得修改、替换或生成对原游戏数据文件的覆盖包。
+
+- 禁止 patch、copy-on-write、VFS overlay 或 DirectStorage substitution 修改 `ttdb_ui.ttpf`、`ttdb_peds_*.ttpf` 或其他游戏数据；
+- UI 图标、人物照片和动态联系人照片必须通过 VISE `picture_rgba` / `picture_bind` 注入；
+- Pester patcher、VISF texture installer 和基于 `mods/` 的 TTPF replacement 均不是目标安装方式；
+- 读取用户目录下的 VISF 独立配置/照片文件是允许的；读取游戏文件仅可作为只读兼容导入，不得写回或生成运行时覆盖文件；
+- Game UI picture capacity 有限，因此人物照片采用“当前 profile / current Strangers card”懒加载和复用 slot，不一次性注册全部照片；
+- VISE Game UI 无法覆盖的 Ped/skin 纹理必须另建 VISE core-level texture API；在该 API 未完成前不得把 `Mandy areola patcher` 算作 VISE 兼容迁移。
+
 这不是临时兼容层，而是本分支主动删除独立加载器兼容负担，只保留 VISE 运行模型。
 
 ---
@@ -315,19 +326,42 @@ VISE 提供：
 - `picture_bind`
 - `texture_set_request/release`
 
-可迁移：
+已迁移 Home App 图标：
 
-- Pester/Fappages 头像加载；
-- 自定义 UI 图标；
-- 新增模组独立图片。
+- Fappages、Pester、Strangers Home tile 图标由 VISE `picture_rgba` 注册；
+- 图标像素来自 VISF 独立 assets，不读取或写入 `ttdb_ui.ttpf` 的 App Icon slot；
+- Strangers 不再安装 DirectStorage patch；31 张人物照片和空卡只在 VISF 独立目录/进程内存在。
 
-暂保留：
+已迁移人物 UI 图：
 
-- Strangers 固定 slot 的 `ttdb_ui.ttpf` 写入；
-- 对现有 stock data model 要求特定 texture ID 的图片；
-- VISF 动画/角色纹理管线。
+- Pester 50 张人物 PNG 通过 VISE `picture_rgba` 懒加载到可复用 profile picture slot，启动时不读取 `ttdb_ui.ttpf`；
+- Strangers 本地照片继续保存在 VISF 独立目录，DirectStorage/TTPF substitution 已删除，CPU 解码后通过 VISE `picture_rgba` 注入；
+- Pester/Strangers 当前 DataModel 字段直接写 VISE picture key；旧 texture hash 仅作为联系人稳定 ID，不再由游戏纹理库解析；
+- 删除 Pester UI patcher、`pester_ui_pack.bin` 和 `vise-texture-installer` 的 UI TTPF 生成路径。
 
-优先级：**中；先用于新资产，旧 slot 需兼容验证**。
+暂不迁移：
+
+- Fappages 使用的 stock 角色头像：仅引用游戏已有 key，不修改数据；
+- VISF 动画/角色纹理管线；
+- Mandy areola Ped skin：当前 `picture_bind` 只覆盖 UI picture lookup，必须由 VISE core 增加 Ped material/texture alias API，不能伪装成 Game UI 资源完成；在支持前 VISF 不启用该效果，也不发布 patcher/VFS 覆盖包。
+
+优先级：**高；人物 UI 图在进入下一阶段前必须全部脱离 TTPF patcher/VFS。**
+
+发行物验收：
+
+- 发布包不得包含 `Pester-UI-Patcher.exe`、`Generate-VISF-Textures.exe` 或 `mods/g/data/ttdb` 覆盖包；
+- UI 运行时不得打开 `ttdb_ui.ttpf` 或注册 DirectStorage factory/file/queue hook；
+- Pester 50 人像与三项 App icon 必须只由 VISE picture API 注册；
+- Pester/Strangers 复用一个 VISE profile picture slot，不一次占用 64-slot pool；
+- Mandy Ped skin 当前按 stock 运行；后续只能通过 VISE core Ped texture alias/override 恢复，而不是 patcher/VFS copy。
+
+Mandy Ped texture API 设计要求：
+
+1. 输入是稳定 material/texture key 与 patch RGBA，不接受完整 TTPF replacement；
+2. VISE core 在资源解析处对该 key 做 per-process alias，不修改磁盘；
+3. 进程卸载时自动清理并恢复 stock material；
+4. 不借用 UI `picture_bind`；Ped material 属于独立 surface；
+5. 只有 API 实机验证后，才考虑恢复 Mandy areola。
 
 ### P3：Blip 样式和 Map UI
 
@@ -410,7 +444,7 @@ VISE 提供：
 5. **通用 Page/Modal**：非任务剧情选择已迁 `page_show`；仅 Mandy mission 保留 Modal。
 6. **Phone Home Tile**：已完成；Fappages/Pester/Strangers 的 Home 注册、移除和 Launch 由 VISE 管理。
 7. **Phone Contact API**：已完成；Lucia story contacts 的注册、移除、Select/Call 轮询由 VISE 管理。
-8. **Picture/Text**：固定照片 slot 和 stock text replacement 暂保留；Save Data 明确不迁移。
+8. **Picture/Text**：UI App icon、Pester 50 人像和 Strangers 当前人物照片已走 VISE；stock text replacement 保留；Save Data 明确禁止。
 9. **Map Style**：替换视觉注册，不替换现有 blip 生命周期。
 10. **保留深层系统**：动画、任务、服装、相机、触觉继续使用专用兼容 Hook。
 
@@ -439,7 +473,7 @@ VISE 提供：
 2. Prompt 与 Prompt Stack 观察；
 3. Interaction Group / Page；
 4. Phone Home App / Contact / Message / Call；
-5. Picture / Text / Save Data；
+5. Picture / Text（Save Data 永久排除）；
 6. Map Style / Sprite。
 
 当前不应强行迁移的功能为：
@@ -451,7 +485,7 @@ VISE 提供：
 5. Objective provider；
 6. 自定义 stock phone screen 的深层 DataModel 结构。
 
-`vise_bridge.rs` 已作为 VISE-only 启动依赖完成，Toast、Prompt、Page、Targeted Group、Phone Home Tile 与 Contact 均已接入。Save Data 因不得影响用户存档而永久排除。下一阶段迁移 Map Style/Sprite。
+`vise_bridge.rs` 已作为 VISE-only 启动依赖完成，Toast、Prompt、Page、Targeted Group、Phone Home Tile、Contact、Home icon、Pester 50 人像与 Strangers 当前照片均已接入。Save Data 因不得影响用户存档而永久排除。下一阶段迁移 Map Style/Sprite；Ped material override 单独等待 VISE core API。
 
 ---
 
@@ -466,6 +500,10 @@ VISE 提供：
 | `bbc_mods::host` 的 standalone detour 路径 | 支持非 VISE 主机 | 只保留 VISE Host adapter，删除本地写入 trampoline |
 | README 中 VODKA/LARP/xinput 安装说明 | 旧发行方式 | 下一轮安装/打包迁移时删除 |
 | 私有 Feed Toast RVA | Toast 旧实现 | **已删除** |
+| Pester UI patcher / TTPF replacement | 50 Pester 人像与 App icon | **已删除，改用 VISE picture** |
+| Strangers DirectStorage/TTPF hook | 动态联系人照片 | **已删除，改用本地 BC1 + VISE picture_rgba** |
+| `vise-texture-installer` / VFS texture bundle | UI 与 Mandy 修改的完整 TTPF copy | **已删除；不再生成游戏数据覆盖包** |
+| Mandy Areola Patcher | Ped chest material | **已删除；当前 stock，等待 VISE Ped material API** |
 
 删除原则：
 

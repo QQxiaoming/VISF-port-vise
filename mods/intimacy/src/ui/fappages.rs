@@ -1,8 +1,8 @@
 //! **Fappages** — 100% native in-game Backpages Parody Smartphone App for VISF.
 //!
 //! Zero savegame mutation, zero external textures, zero fake UI overlays:
-//! - Registers the native `"Fappages"` phone tile through VISE Game UI with the existing `"FP"`
-//!   icon key `0x13F9_A5AA_F101_67D0`; VISE owns Home Grid insertion, focus, and launch events.
+//! - Registers the native `"Fappages"` phone tile through VISE Game UI with an embedded `"FP"`
+//!   RGBA icon; VISE owns picture insertion, Home Grid insertion, focus, and launch events.
 //! - Uses the game's native `app_news` (`to_app_news = 0xC2B1_577A`) — zero splash screen and zero hardcoded
 //!   news logos — as an authentic classic mobile Backpage (`m.backpage.com`) classifieds feed:
 //!   - Row 0 (`BreakingNews` -> `hero_article_card_list_item`): `"SPONSORED • TOP AD • FAPPAGES VICE CITY"`
@@ -105,8 +105,10 @@ const TEX_CONTACT_LUCIA_AVATAR: u64 = 0x36EE_9397_EF89_C669;
 // Verified Native TiledTextureId Hashes (`the Xbox title\data\ttdb\ui\ttdb_ui.ttpf`, MurmurHash3_x64 ns=2)
 // =================================================================================================
 
-const TEX_APP_ICON_FAPPAGES: u64 = 0x13F9_A5AA_F101_67D0; // 128x128 custom Vice City "FP" + heart icon (unused `APP_ICON_GROUP_MESSENGER` slot)
-const TEX_APP_ICON_DATING_SMALL: u64 = TEX_APP_ICON_FAPPAGES; // use custom "FP" badge inside Fappages listings/articles too
+const HOME_APP_ICON_RGBA: &[u8] = include_bytes!("../../assets/apps/fappages.rgba");
+const HOME_APP_ICON_NAME: &str = "visf.phone.fappages";
+// Replaced by the VISE picture key as soon as Game UI pumps; never resolve a stock TTPF slot.
+const TEX_APP_ICON_DATING_SMALL: u64 = 0;
 const TEX_CONTACT_VICKI: u64 = 0x9FA9_6A34_6534_3C0D; // 128x128 `CONTACT_VICKI`
 const TEX_CONTACT_NICOLE: u64 = 0xB6F5_7F01_60FD_16FC; // 128x128 `CONTACT_NICOLE`
 
@@ -2164,7 +2166,15 @@ fn load_ad_into_details(idx: usize) {
         root.news.details_author_name = TXT_AD_SUBTITLE_BASE + idx as u32;
         root.news.details_body_text = TXT_AD_BODY_BASE + idx as u32;
         root.news.details_image_tiled_tex_id = ad.portrait_tex_id;
-        root.news.details_author_tiled_tex_id = ad.badge_tex_id;
+        let icon = crate::vise_bridge::phone_app_picture_key(
+            crate::vise_bridge::PhoneApp::Fappages,
+        )
+        .expect("Fappages cannot launch before its VISE icon is loaded");
+        root.news.details_author_tiled_tex_id = if ad.badge_tex_id == 0 {
+            icon
+        } else {
+            ad.badge_tex_id
+        };
         root.news.details_image_txd = 0;
         root.news.details_image_txn = 0;
         root.news.details_author_txd = 0;
@@ -2217,10 +2227,26 @@ pub(crate) fn pump_vise_home_app() {
         desired,
         "visf.fappages",
         "Fappages",
-        TEX_APP_ICON_FAPPAGES,
+        HOME_APP_ICON_NAME,
+        HOME_APP_ICON_RGBA,
     );
     if launched {
         PENDING_VISE_LAUNCH.store(true, Ordering::Release);
+    }
+    if let Some(icon_key) =
+        crate::vise_bridge::phone_app_picture_key(crate::vise_bridge::PhoneApp::Fappages)
+    {
+        unsafe {
+            let root = &mut *ROOT_DATA.get();
+            root.news.details_author_tiled_tex_id = icon_key;
+            for (ad, source) in root.ads.iter_mut().zip(active_ads()) {
+                if source.badge_tex_id == 0 {
+                    ad.author_tiled_tex_id = icon_key;
+                } else {
+                    ad.author_tiled_tex_id = source.badge_tex_id;
+                }
+            }
+        }
     }
     if !desired {
         PENDING_VISE_LAUNCH.store(false, Ordering::Release);

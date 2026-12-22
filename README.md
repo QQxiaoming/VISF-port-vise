@@ -126,30 +126,29 @@ The VISE build only accepts Street Twerk and Flirt input after their own prompt 
 
 ## Strangers on Jason’s phone
 
-Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
+Strangers is included in the normal VISF plugin and is enabled by default when the phone-art prerequisite is available. No separate Mod Settings switch or app-icon texture patch is required. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
 
 After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
 
 Up to 31 contacts and their portraits stay in the local `strangers` folder beside the runner. A portrait uses one frame from the focused game window only. If Windows blocks capture or the game loses focus, the contact stays saved without a new photo.
 
-## One-Time Texture Patches (1-Click — Zero Game Files Redistributed)
+## Texture Setup
 
-For LARP/VODKA, the standalone patchers modify specific chunks in local game files, save a `.bbc-orig` backup, and can restore the originals. **For VISE, do not patch game files in place:** use the VISE texture generator below, which creates separate VFS copies and leaves source files unchanged.
+VISF UI textures do not modify or replace game data files. Fappages, Pester, and Strangers use VISE picture registration; the plugin contains their independent Home icons and Pester profile PNG assets.
 
-### 1. Pester & Fappages UI Art Patch (50 AI Profile Portraits + Custom Phone App Icons)
-- stock game `data\ttdb\ui\ttdb_ui.ttpf` does not ship Pester's 50 custom AI profile portraits or the custom circular Pester (flame) and Fappages (`"FP"`) home screen icons.
-- Run **`Pester-UI-Patcher.exe`** (`v0.2.0` from **[Releases](../../releases)**) — **or** inside **[BBC Mod Manager](https://github.com/fxceless/bbc-mods/releases)** (`v0.3.42+`), open **Mods → VISF (VI Sex Framework — WIP)** and click **Apply Pester & Fappages UI Art Patch**:
-  1. Close the Xbox title / VODKA / LARP first.
-  2. Click **Apply** (takes ~0.5 seconds; upgrades cleanly from stock or v1 22-slot installs).
-  3. Backs up your original file to `data\ttdb\ui\ttdb_ui.ttpf.bbc-orig`, patches **only** 52 unused slots (50 unused collectible card-back slots + `APP_ICON_CRYPTO` + `APP_ICON_GROUP_MESSENGER`), and verifies the patched output. Click **Restore** anytime to go back to 100% stock.
-- *Without this patch, Pester and Fappages still function without crashing, but show stock placeholder card-backs and unused stock app icons.*
+### 1. Pester & Fappages UI Art
 
-### 2. Mandy Complete Body Setup (Areolas + Nipples + Skin-Tone-Matched Vagina — Required for BOTH VISF & VICBBE)
+- No patcher, VFS copy, `mods/g` texture package, or `ttdb_ui.ttpf` replacement is required.
+- Pester's 50 PNG portraits are embedded in the plugin and uploaded to VISE lazily when selected.
+- Strangers portraits remain in VISF's separate `strangers` directory and are uploaded to VISE when selected.
+- Fappages continues to use existing stock game portrait IDs for its native stock-image roster.
+
+### 2. Mandy Complete Body Setup (Nipples + Skin-Tone-Matched Vagina)
 1. **Skin-Tone-Matched Vagina & Nipples (Automatic in BOTH VISF & VICBBE — No Extra Step Required):**
    - Both **VISF** and **VICBBE** standalone automatically stream, whitelist, and equip Mandy's exact **skin-tone-matched `fr1` vagina (`0x1EE1_EFB2`, lower diffuse `0x02c1b0930d8c1f3f`, byte-for-byte match to Mandy's `bodylowers`)** and **Mandy-tone nipples (`0x768F_20FB`)** at runtime.
-2. **Matching Rosy-Tan Chest Areolas (1-Click Patcher — Required Once for BOTH VISF & VICBBE):**
-   - stock game ships Mandy's chest diffuse texture (`#988` inside `data\ttdb\peds\ttdb_peds_1_3.ttpf`) with smooth, unpainted skin over the chest area.
-   - Run **`Mandy-Areola-Patcher.exe`** (from **[Releases](../../releases)**) — **or** click **Apply Mandy Areola Patch** on the VISF tab inside **BBC Mod Manager** (backs up `ttdb_peds_1_3.ttpf.bbc-orig`, takes ~2 seconds, 1-click Restore anytime). Apply it once and **both** VISF and **[VICBBE](https://github.com/fxceless/VICBBE)** automatically use it.
+2. **Matching chest areolas are not part of the no-game-file-modification build.**
+   - The previous `ttdb_peds_1_3.ttpf` patcher and VFS copy are removed.
+   - This cosmetic change will only return after VISE provides a Ped material texture override API; VISE Game UI `picture_rgba/picture_bind` does not cover world character materials.
 
 ---
 
@@ -159,7 +158,7 @@ For LARP/VODKA, the standalone patchers modify specific chunks in local game fil
 
 1. Download **`BBC-Mod-Manager.exe`** (`v0.3.16+`) from **[fxceless/bbc-mods Releases](https://github.com/fxceless/bbc-mods/releases)**.
 2. In Step 1, pick **VODKA** or **LARP** (BBC Mod Manager auto-detects both and lets you switch in 1 click) and click **Install** — this installs the universal DLL loader, VISF, and both `.panim` animation packs into the exact layout for VODKA or LARP automatically.
-3. Open the **Mods** tab → **VISF (VI Sex Framework — WIP)** → turn on **Intimacy Framework**, then click **Apply Pester & Fappages UI Art Patch** and **Apply Mandy Areola Patch** right on the same tab (auto-detects your the Xbox title folder from `launcher-config.json` on VODKA or `game-dir.txt` on LARP).
+3. Open the **Mods** tab → **VISF (VI Sex Framework — WIP)**. UI art requires no patch step.
 4. Click **Play** (or **Open VODKA** on VODKA to launch `vodka-launcher.exe`).
 
 ### Option 2: Standalone Manual Install (VISF Only — Zero Other Mods)
@@ -168,32 +167,25 @@ For LARP/VODKA, the standalone patchers modify specific chunks in local game fil
 2. Extract **`VISF-v0.1.24-wip.zip`** into your compatibility layer folder:
    - **VODKA (flat layout):** place `xinput1_4.dll` and `bbc_mods.dll` next to `vodka.exe` in your VODKA root folder, and keep `mods\intimacy\packs\...` in the VODKA root folder (or use **BBC Mod Manager** to install automatically).
    - **LARP:** extract directly into your LARP root folder (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `mods\intimacy\packs\...` — never replaces `bin\larp.exe`).
-3. Optional for other features — download and run **`Pester-UI-Patcher.exe`** for Pester portraits and Pester & Fappages icons, or **`Mandy-Areola-Patcher.exe`** for Mandy's skin texture.
+3. UI features require no texture patcher. Ped-skin texture migration is tracked separately because VISE Game UI pictures do not cover world character materials.
 4. Launch the Xbox title. VISF loads automatically as an always-enabled VISE plugin; feature availability still follows in-game progression gates.
 
 ### Experimental VISE Portable Plugin
 
 1. Install VISE (ABI 1.6 or newer), `vise-vfs.asi` and preferably `vise-menu.asi`. Close the game and runner.
-2. Download the **VISF-VISE-Portable** artifact from a successful CI run and extract it to a separate folder on an NTFS drive with at least 1.8 GB free. Do not extract into the game or VISE directory.
-3. Run **Generate-VISF-Textures.exe**. Select the original game directory containing `game_scarlett_master.exe` and `data/ttdb`, then select the extracted package folder. It creates a new `mods` folder there and refuses to overwrite an existing one.
-4. Copy the package's `plugins` and generated `mods` folders into the VISE runner directory (the folder containing `vise_core.dll`). Merge folders, but **do not overwrite existing files**: another mod may use the same texture library. If VISE's `vise-vfs.ini` configures a custom `mods_dir`, merge the *contents* of the generated `mods` into that directory instead.
+2. Download the **VISF-VISE-Portable** artifact from a successful CI run and extract it to a separate folder.
+3. Copy the package's `plugins` folder into the VISE runner directory (the folder containing `vise_core.dll`).
    ```text
    plugins/visf-vise.asi
    plugins/visf/packs/...
-   mods/g/data/ttdb/peds/ttdb_peds_1_3.ttpf
-   mods/g/data/ttdb/ui/ttdb_ui.ttpf
    ```
-5. Start the game. A fresh portable install enables **Intimacy Framework** by default; change it under **Extensions & Custom Menus → VISF** in VISE Menu. The plugin writes its settings, key bindings and log under `plugins/visf/`, preserving existing settings. Environment overrides `BBC_MODS_INI`, `BBC_INTIMACY_KEYS_INI`, and `BBC_INTIMACY_PACKS` still take precedence.
+4. Start the game. VISF is enabled for the process lifetime. The plugin writes settings, key bindings, and logs under `plugins/visf/`.
 
-**中文安装：**关闭游戏和运行器，解压便携包到独立的 NTFS 文件夹，运行 `Generate-VISF-Textures.exe`，先选择包含 `game_scarlett_master.exe` 和 `data/ttdb` 的游戏目录，再选择解压后的便携包目录。生成完成后，将包内的 `plugins` 和 `mods` 合并复制到包含 `vise_core.dll` 的 VISE 目录。若 `vise-vfs.ini` 自定义了 `mods_dir`，应把生成的 `mods` **内容**复制到该目录。遇到同名文件不要覆盖，先确认与其他模组是否冲突。
+**中文安装：**关闭游戏和运行器，将便携包内的 `plugins` 目录复制到包含 `vise_core.dll` 的 VISE 目录。无需运行纹理生成器，也不生成或复制 `mods/g/data/ttdb` 覆盖文件。
 
-**Uninstall / 卸载：** Close the game and runner. Remove only `plugins/visf-vise.asi`, `plugins/visf/`, and the two files listed above under VISE's actual `mods_dir`. Compare them with your generated copies before deleting; do not remove a file another mod replaced or uses. Back up `plugins/visf/` to keep settings or custom packs. Never delete the entire shared `mods` or `plugins` directories or the original game files. 删除前核对文件归属，切勿删除整个共享目录或游戏原文件。
+**Uninstall / 卸载：** Close the game and runner, then remove `plugins/visf-vise.asi` and `plugins/visf/`. Never delete original game files.
 
-A user reports that redirection works for both texture libraries; detailed visual results and gameplay still need separate verification. See `TESTING-VFS.md` in the package for the test record.
-
-For now VISF generates complete `.ttpf` copies for `mods/g/`: VISE's `mods/stream/` support for individual streaming assets has not been shown to load these texture-library entries, and its dynamic picture slots are insufficient for all 52 UI images at once. Whole-file overrides cannot automatically merge another mod's changes to the same library; alternative approaches remain unverified.
-
-目前 VISE 版暂时生成完整 `.ttpf` 副本并通过 `mods/g/` 加载：尚未验证能否通过 `mods/stream/` 加载这些库内纹理，动态图片槽也不足以同时容纳全部 52 张 UI 图片。整文件覆盖不会自动合并其他模组对同一纹理库的修改；其他方案仍待验证。
+Pester portraits are loaded lazily through VISE, so all 50 images do not consume VISE picture slots simultaneously. No `mods/g` texture package is required.
 
 ---
 
@@ -235,8 +227,8 @@ Keyboard zoom works in Free Orbit mode; press `F6` to cycle camera modes. Custom
 
 - **Animation clipping & hand-placement polish is still in progress:** `v0.1.16-wip` heavily refines `mandy_bedroom_core` (plus an initial smooth keyframe pass across all 14 packs), **but not all animation packs or clipping/hand misplacement issues are fixed yet** — several remaining packs (bed, couch, chair, table, car, wall, and Lucia packs) have not yet been individually polished per stage and will be addressed in upcoming updates.
 
-- **One-time UI Art Patch required for custom Pester photos & phone icons:** For LARP/VODKA use **`Pester-UI-Patcher.exe`** or BBC Mod Manager. For VISE, **Generate-VISF-Textures.exe** creates a separate copy for `mods/g/data/ttdb/` without editing the game file. Without the patch, both apps still work functionally without crashing, but show stock unused icons and stock card-back placeholders instead of the custom portraits and icons.
-- **Free-roam Jason & Lucia (hidden during missions):** Pester, Fappages, and Contacts/WhatUp! companions automatically switch rosters between Jason (women) and Lucia (men) during free-roam and stay hidden during active missions. Lucia's Men's Edition Fappages/Pester currently reuse the game's built-in contact/UI portrait slots while Jason's 20 Pester portraits use `Pester-UI-Patcher.exe`.
+- **No UI texture patcher required:** Pester portraits, Home icons, and Strangers portraits use VISE picture resources. They do not require or create game-data overrides.
+- **Free-roam Jason & Lucia (hidden during missions):** Pester, Fappages, and Contacts/WhatUp! companions automatically switch rosters between Jason (women) and Lucia (men) during free-roam and stay hidden during active missions.
 - **No savegame persistence for Pester matches:** Match history and swipe deck position reset on game restart / save reload by design so VISF never mutates or risks corrupting your save files.
 - **Shared intimate audio & text-only WhatUp! scheduling:** Pester dates spawn their real in-game the Xbox title 3D gym/beach ped models & outfits with skin-tone-matched nipples, areolas, and genitals, while in-scene moans use VISF's shared native VOFX voice pool and WhatUp! meetups use text-only replies (no custom voice-acted phone calls).
 - **One active companion at a time:** Only one Pester, Fappages, or Mandy companion is active at a time; send your current partner home (or start a new chat) to switch.

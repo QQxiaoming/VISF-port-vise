@@ -35,6 +35,8 @@ const OFFSET_PHONE_CONTACT_CALLABLE_ADD: usize = 648;
 const OFFSET_PHONE_CONTACT_CALLABLE_REMOVE: usize = 656;
 const OFFSET_PHONE_CONTACT_CALLABLE_POLL: usize = 672;
 const MIN_PHONE_CONTACT_API_SIZE: u32 = 680;
+const OFFSET_PICTURE_RGBA: usize = 592;
+const MIN_PICTURE_RGBA_API_SIZE: u32 = 600;
 const CONTROL_CELLPHONE_SELECT: u32 = 0xDC26_4018;
 const CONTROL_TARGETED_PERSON: u32 = 0xD51B_784F; // INPUT_CONTEXT_Y
 const VISE_ERR_UNAVAILABLE: i32 = 7;
@@ -86,6 +88,8 @@ type PhoneContactCallableAdd = unsafe extern "C" fn(
 type PhoneContactCallableRemove = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type PhoneContactCallablePoll =
     unsafe extern "C" fn(*mut c_void, u32, *mut PhoneContactEvent) -> i32;
+type PictureRgba =
+    unsafe extern "C" fn(*mut c_void, *const i8, u32, u32, *const u8, usize, *mut u64) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -120,6 +124,7 @@ struct GameUiBridge {
     phone_contact_add: PhoneContactCallableAdd,
     phone_contact_remove: PhoneContactCallableRemove,
     phone_contact_poll: PhoneContactCallablePoll,
+    picture_rgba: PictureRgba,
 }
 
 static BRIDGE: OnceLock<Mutex<Option<GameUiBridge>>> = OnceLock::new();
@@ -160,6 +165,8 @@ static PHONE_APPS: LazyLock<Mutex<Vec<PhoneAppState>>> = LazyLock::new(|| {
             .collect(),
     )
 });
+static PHONE_APP_PICTURES: LazyLock<Mutex<[u64; PHONE_APP_COUNT]>> =
+    LazyLock::new(|| Mutex::new([0; PHONE_APP_COUNT]));
 const PHONE_CONTACT_COUNT: usize = 6;
 static PHONE_CONTACTS: LazyLock<Mutex<Vec<PhoneContactState>>> =
     LazyLock::new(|| Mutex::new((0..PHONE_CONTACT_COUNT).map(|_| PhoneContactState::empty()).collect()));
@@ -579,6 +586,21 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
     else {
         return Err("VISE phone contact bridge is incomplete");
     };
+    if prefix.size < MIN_PICTURE_RGBA_API_SIZE {
+        return Err("VISE Game UI ABI does not expose picture_rgba");
+    }
+    let picture_rgba = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_PICTURE_RGBA)
+                .cast::<Option<PictureRgba>>(),
+        )
+    };
+    let Some(picture_rgba) = picture_rgba else {
+        return Err("VISE picture_rgba bridge is incomplete");
+    };
     let api = GameUiBridge {
         ctx: prefix.ctx as usize,
         notice_show,
@@ -598,6 +620,7 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         phone_contact_add,
         phone_contact_remove,
         phone_contact_poll,
+        picture_rgba,
     };
     *cached = Some(api);
     Ok(api)
@@ -1124,7 +1147,8 @@ pub(crate) fn pump_phone_app(
     desired: bool,
     name: &str,
     label: &str,
-    icon_key: u64,
+    icon_name: &str,
+    icon_rgba: &[u8],
 ) -> bool {
     let api = match bridge() {
         Ok(api) => api,
@@ -1159,6 +1183,10 @@ pub(crate) fn pump_phone_app(
     }
 
     let localized_label = localized_prompt_label(label);
+    let icon_key = match load_phone_app_picture(app, icon_name, icon_rgba) {
+        Some(key) => key,
+        None => return false,
+    };
     if state.id == 0 || state.label != localized_label || state.icon_key != icon_key {
         let Ok(name) = CString::new(name) else {
             tracing::error!("intimacy[VISE]: phone app name contains NUL");
@@ -1204,6 +1232,133 @@ pub(crate) fn pump_phone_app(
         return false;
     }
     opened_id == state.id
+}
+
+fn load_phone_app_picture(app: PhoneApp, name: &str, rgba: &[u8]) -> Option<u64> {
+    let Ok(mut pictures) = PHONE_APP_PICTURES.lock() else {
+        tracing::error!("intimacy[VISE]: phone app picture state mutex poisoned");
+        return None;
+    };
+    let cached = &mut pictures[app as usize];
+    if *cached != 0 {
+        return Some(*cached);
+    }
+    if rgba.len() != 128 * 128 * 4 {
+        tracing::error!(
+            "intimacy[VISE]: phone app picture {app:?} has invalid RGBA length {}",
+            rgba.len()
+        );
+        return None;
+    }
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: picture bridge unavailable: {reason}");
+            return None;
+        }
+    };
+    let Ok(name) = CString::new(name) else {
+        tracing::error!("intimacy[VISE]: phone app picture name contains NUL");
+        return None;
+    };
+    let mut key = 0;
+    let status = unsafe {
+        (api.picture_rgba)(
+            api.ctx as *mut c_void,
+            name.as_ptr(),
+            128,
+            128,
+            rgba.as_ptr(),
+            rgba.len(),
+            &mut key,
+        )
+    };
+    if status != VISE_OK || key == 0 {
+        tracing::warn!(
+            "intimacy[VISE]: picture_rgba({app:?}) status={status}, key={key:#018x}"
+        );
+        return None;
+    }
+    *cached = key;
+    tracing::info!("intimacy[VISE]: loaded phone app picture {app:?} key={key:#018x}");
+    Some(key)
+}
+
+pub(crate) fn load_png_picture(name: &str, png: &[u8]) -> Option<u64> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    pixels.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => pixels,
+        png::ColorType::Rgb => {
+            let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
+            for rgb in pixels.chunks_exact(3) {
+                rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+            rgba
+        }
+        png::ColorType::Grayscale => {
+            let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
+            for gray in pixels {
+                rgba.extend_from_slice(&[gray, gray, gray, 255]);
+            }
+            rgba
+        }
+        _ => {
+            tracing::error!("intimacy[VISE]: unsupported PNG color type for {name}");
+            return None;
+        }
+    };
+    load_rgba_picture(name, info.width, info.height, &rgba)
+}
+
+pub(crate) fn load_rgba_picture(
+    name: &str,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Option<u64> {
+    let api = match bridge() {
+        Ok(api) => api,
+        Err(reason) => {
+            tracing::error!("intimacy[VISE]: picture bridge unavailable: {reason}");
+            return None;
+        }
+    };
+    let Ok(name) = CString::new(name) else {
+        tracing::error!("intimacy[VISE]: picture name contains NUL");
+        return None;
+    };
+    if rgba.len() != width as usize * height as usize * 4 {
+        tracing::error!("intimacy[VISE]: picture RGBA size does not match dimensions");
+        return None;
+    }
+    let mut key = 0;
+    let status = unsafe {
+        (api.picture_rgba)(
+            api.ctx as *mut c_void,
+            name.as_ptr(),
+            width,
+            height,
+            rgba.as_ptr(),
+            rgba.len(),
+            &mut key,
+        )
+    };
+    if status != VISE_OK || key == 0 {
+        tracing::warn!("intimacy[VISE]: picture_rgba status={status}, key={key:#018x}");
+        return None;
+    }
+    Some(key)
+}
+
+pub(crate) fn phone_app_picture_key(app: PhoneApp) -> Option<u64> {
+    PHONE_APP_PICTURES
+        .lock()
+        .ok()
+        .and_then(|pictures| (pictures[app as usize] != 0).then_some(pictures[app as usize]))
 }
 
 /// Synchronizes a Lucia story contact and consumes one VISE Select/Call event.
@@ -1507,6 +1662,8 @@ mod tests {
         assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_REMOVE, 656);
         assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_POLL, 672);
         assert_eq!(MIN_PHONE_CONTACT_API_SIZE, 680);
+        assert_eq!(OFFSET_PICTURE_RGBA, 592);
+        assert_eq!(MIN_PICTURE_RGBA_API_SIZE, 600);
         assert_eq!(std::mem::size_of::<PhoneContactOpts>(), 40);
         assert_eq!(std::mem::offset_of!(PhoneContactOpts, subtitle), 8);
         assert_eq!(std::mem::offset_of!(PhoneContactOpts, icon_key), 16);

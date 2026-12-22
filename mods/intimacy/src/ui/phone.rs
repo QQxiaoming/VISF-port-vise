@@ -600,14 +600,20 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
             let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
             (*crate::pester::standard_profiles().get(idx)?, idx)
         };
+        let picture_key = crate::pester::active_picture_key();
+        let portrait_tex_id = if picture_key != 0 {
+            picture_key
+        } else {
+            p.portrait_tex_id
+        };
         return Some(ActivePartnerInfo {
             display_name: p.display_name,
             name_label_hash: p.name_label_hash(idx),
-            portrait_tex_id: p.portrait_tex_id,
+            portrait_tex_id,
             photo_tex_ids: if crate::pester::is_lucia_mode() {
                 [0]
             } else {
-                [p.portrait_tex_id]
+                [portrait_tex_id]
             },
             chat_opening_cstr: p.chat_opening_cstr,
             chat_resp_cstr: p.chat_resp_cstr,
@@ -663,18 +669,36 @@ fn active_partner_photo_binding(slot_idx: i32, texture_id: u64) -> Option<(u64, 
         ));
     }
     if slot_idx >= PESTER_CHAT_OFFSET
-        && ((slot_idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::PROFILE_COUNT
+        && slot_idx < STORY_MALE_CHAT_OFFSET
     {
-        let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
-        return Some((texture_id, crate::pester::PORTRAIT_TEXTURE_NAME_HASHES[idx]));
+        let is_stranger = slot_idx >= STRANGERS_CHAT_OFFSET;
+        let idx = if is_stranger {
+            (slot_idx - STRANGERS_CHAT_OFFSET) as usize
+        } else {
+            (slot_idx - PESTER_CHAT_OFFSET) as usize
+        };
+        return Some((
+            texture_id,
+            if is_stranger || crate::pester::active_picture_key() == texture_id {
+                0
+            } else {
+                crate::pester::PORTRAIT_TEXTURE_NAME_HASHES[idx]
+            },
+        ));
     }
     None
 }
 
 fn set_chat_photo_binding(image: &mut MandyImageData, texture_id: u64, texture_name_hash: u32) {
-    image.primary_tiled_texture_id = 0;
-    image.primary_txd = texture_id;
-    image.primary_txn = texture_name_hash;
+    if texture_name_hash == 0 {
+        image.primary_tiled_texture_id = texture_id;
+        image.primary_txd = 0;
+        image.primary_txn = 0;
+    } else {
+        image.primary_tiled_texture_id = 0;
+        image.primary_txd = texture_id;
+        image.primary_txn = texture_name_hash;
+    }
 }
 
 fn photo_request_matches_active(request_idx: i32, active_idx: i32) -> bool {
@@ -1022,6 +1046,9 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     let p = &list[idx];
     if p.model_key == 0 { return; }
     let slot = crate::strangers::slot_of_tex(p.portrait_tex_id);
+    let portrait_tex_id = (crate::pester::active_picture_key() != 0)
+        .then(crate::pester::active_picture_key)
+        .unwrap_or(p.portrait_tex_id);
     let name_hash = p.name_label_hash(idx);
     let near_crib = local_player_ped()
         .and_then(crate::rva::entity_world_pos)
@@ -1045,7 +1072,7 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.chat.header_label = name_hash;
-        root.chat.icon_tex_id = p.portrait_tex_id;
+        root.chat.icon_tex_id = portrait_tex_id;
         root.chat.group_member_count = 0;
         root.chat.conversation_view_is_typing = 0;
         root.chat.accept_prompt_label = TXT_PROMPT_SEND;
@@ -1054,7 +1081,7 @@ pub fn open_pester_match_chat(profile_idx: usize) {
         root.chat.enable_inputs = 1;
         for m in root.msgs.iter_mut() {
             m.sender_name = name_hash;
-            m.sender_tex_id = p.portrait_tex_id;
+            m.sender_tex_id = portrait_tex_id;
         }
     }
 

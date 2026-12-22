@@ -60,9 +60,8 @@ pub const CLUB_DOIGT_DOR_POS: Vec3 = Vec3::new(1969.84, 1121.94, 7.20);
 // Verified Native TiledTextureId Hashes (`ttdb_ui.ttpf`, MurmurHash3_x64 seed=0)
 // =================================================================================================
 
-/// Custom 128×128 Pester Tinder-style coral/pink flame icon packed into unused `APP_ICON_CRYPTO`
-/// slot (`0x59F8_0CD8_5776_D231`) in `ttdb_ui.ttpf`.
-const TEX_APP_ICON_DATING: u64 = 0x59F8_0CD8_5776_D231;
+const HOME_APP_ICON_PESTER: &[u8] = include_bytes!("../../assets/apps/pester.rgba");
+const HOME_APP_ICON_STRANGERS: &[u8] = include_bytes!("../../assets/apps/strangers.rgba");
 /// Jason's contact avatar (`CONTACT_JASON`, 128×128) for Match screen rear avatar.
 const TEX_CONTACT_JASON: u64 = 0x5D6B_EE33_AE68_1F21;
 /// Lucia's contact avatar (`CONTACT_LUCIA`, 128×128, chunk 2559 in stock `ttdb_ui.ttpf`) for Match screen rear avatar.
@@ -1542,7 +1541,6 @@ const HASH_STRUCT_PESTER_DATING: u32 = 0x9A36_E4DF; // CS_JOAAT("PesterDatingApp
 const HASH_FIELD_DATING: u32 = 0x1AA6_B381; // CS_JOAAT("_dating")
 
 /// The mod supplies the Strangers artwork for this unused app icon in memory.
-const TEX_APP_ICON_STRANGERS: u64 = 0x7F76_BAFA_77B6_7264;
 const TXT_STRANGERS_APP_NAME: u32 = 0xBEBE_5402;
 const STRANGER_LABEL_ROW: u32 = 128;
 
@@ -1594,6 +1592,8 @@ static LOGGED_REG_FAIL: AtomicBool = AtomicBool::new(false);
 
 static VIEW_STATE: AtomicU8 = AtomicU8::new(PesterView::Closed as u8);
 static PENDING_VISE_LAUNCH: AtomicU8 = AtomicU8::new(0);
+static PENDING_PROFILE_PICTURE: AtomicI32 = AtomicI32::new(-1);
+static ACTIVE_PROFILE_PICTURE: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_PROFILE_IDX: AtomicI32 = AtomicI32::new(0);
 static CARD_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
 static MATCH_NOTIFY_FRAMES: AtomicU8 = AtomicU8::new(0);
@@ -2262,6 +2262,7 @@ fn load_profile_into_card(idx: usize) {
         }
     }
     ACTIVE_PROFILE_IDX.store(idx as i32, Ordering::Release);
+    PENDING_PROFILE_PICTURE.store(idx as i32, Ordering::Release);
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.dating.back_prompt_text_label = TXT_PESTER_BACK;
@@ -2270,12 +2271,65 @@ fn load_profile_into_card(idx: usize) {
         root.dating.occupation_text = TXT_PESTER_OCC_BASE + row;
         root.dating.bio_text = TXT_PESTER_BIO_BASE + row;
         root.dating.matched_text = TXT_PESTER_MATCHED_BASE + row;
-        root.dating.profile_tiled_tex_id = p.portrait_tex_id;
-        root.dating.front_profile_tiled_tex_id = p.portrait_tex_id;
+        root.dating.profile_tiled_tex_id = 0;
+        root.dating.front_profile_tiled_tex_id = 0;
         root.dating.rear_profile_tiled_tex_id = rear_tex;
     }
     REMOVE_ARMED_MS.store(0, Ordering::Release);
     CARD_NOTIFY_FRAMES.store(3, Ordering::Release);
+}
+
+fn pump_pending_profile_picture() -> bool {
+    let idx = PENDING_PROFILE_PICTURE.load(Ordering::Acquire);
+    if idx < 0 {
+        return true;
+    }
+    let profiles = active_profiles();
+    let idx = idx as usize;
+    let Some(profile) = profiles.get(idx) else {
+        PENDING_PROFILE_PICTURE.store(-1, Ordering::Release);
+        return false;
+    };
+    let picture_key = if is_lucia_mode() {
+        profile.portrait_tex_id
+    } else if STRANGERS_MODE.load(Ordering::Acquire) {
+        let Some(slot) = crate::strangers::slot_of_tex(profile.portrait_tex_id) else {
+            return false;
+        };
+        let Some(rgba) = crate::strangers_textures::rgba(slot) else {
+            return false;
+        };
+        match crate::vise_bridge::load_rgba_picture(
+            "visf.phone.profile",
+            crate::strangers_photo::W as u32,
+            crate::strangers_photo::H as u32,
+            &rgba,
+        ) {
+            Some(key) => key,
+            None => return false,
+        }
+    } else {
+        let Some(png) = crate::pester_assets::PESTER_PROFILE_PNGS.get(idx) else {
+            return false;
+        };
+        match crate::vise_bridge::load_png_picture("visf.phone.profile", png) {
+            Some(key) => key,
+            None => return false,
+        }
+    };
+    ACTIVE_PROFILE_PICTURE.store(picture_key, Ordering::Release);
+    PENDING_PROFILE_PICTURE.store(-1, Ordering::Release);
+    unsafe {
+        let root = &mut *ROOT_DATA.get();
+        root.dating.profile_tiled_tex_id = picture_key;
+        root.dating.front_profile_tiled_tex_id = picture_key;
+    }
+    CARD_NOTIFY_FRAMES.store(3, Ordering::Release);
+    true
+}
+
+pub(crate) fn active_picture_key() -> u64 {
+    ACTIVE_PROFILE_PICTURE.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -2314,6 +2368,9 @@ fn launch_from_home(strangers: bool) -> bool {
             .clamp(0, (list.len() - 1) as i32) as usize
     };
     load_profile_into_card(cur);
+    if !pump_pending_profile_picture() {
+        return false;
+    }
     VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
     let ok = request_cellphone_transition(TRANS_TO_APP_DATING);
     if !ok {
@@ -2328,20 +2385,23 @@ fn launch_from_home(strangers: bool) -> bool {
 }
 
 pub(crate) fn pump_vise_home_apps() {
+    let _ = pump_pending_profile_picture();
     let desired = should_expose_pester();
     let pester_launch = crate::vise_bridge::pump_phone_app(
         crate::vise_bridge::PhoneApp::Pester,
         desired,
         "visf.pester",
         "Pester",
-        TEX_APP_ICON_DATING,
+        "visf.phone.pester",
+        HOME_APP_ICON_PESTER,
     );
     let strangers_launch = crate::vise_bridge::pump_phone_app(
         crate::vise_bridge::PhoneApp::Strangers,
         desired && !is_lucia_mode() && crate::strangers::enabled(),
         "visf.strangers",
         "Strangers",
-        TEX_APP_ICON_STRANGERS,
+        "visf.phone.strangers",
+        HOME_APP_ICON_STRANGERS,
     );
     if pester_launch {
         PENDING_VISE_LAUNCH.store(1, Ordering::Release);

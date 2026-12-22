@@ -24,14 +24,6 @@ jobs:
         run: cargo build --manifest-path vise-plugin/Cargo.toml
       - name: Test VISE plugin
         run: cargo test --lib --manifest-path vise-plugin/Cargo.toml
-      - name: Test Mandy Areola Patcher
-        run: cargo test --manifest-path tools/mandy-areola-patcher/Cargo.toml
-      - name: Test Pester UI Art Patcher
-        run: cargo test --manifest-path tools/pester-ui-patcher/Cargo.toml
-      - name: Test VISE texture generator
-        run: cargo test --manifest-path tools/vise-texture-installer/Cargo.toml
-      - name: Build VISE texture generator
-        run: cargo build --release --manifest-path tools/vise-texture-installer/Cargo.toml
       - name: Build VISE plugin for distribution
         run: cargo build --release --manifest-path vise-plugin/Cargo.toml
       - name: Assemble portable VISF VISE bundle
@@ -42,10 +34,8 @@ jobs:
           New-Item -ItemType Directory -Force "$bundle/plugins/visf" | Out-Null
           Copy-Item 'vise-plugin/target/release/visf_vise.dll' "$bundle/plugins/visf-vise.asi"
           Copy-Item 'packs' "$bundle/plugins/visf/packs" -Recurse
-          Copy-Item 'tools/vise-texture-installer/target/release/vise-texture-installer.exe' "$bundle/Generate-VISF-Textures.exe"
           Copy-Item 'LICENSE' "$bundle/LICENSE.txt"
           Copy-Item 'README.md' "$bundle/README.md"
-          Copy-Item 'vise-plugin/TESTING-VFS.md' "$bundle/TESTING-VFS.md"
           $packCount = @(Get-ChildItem "$bundle/plugins/visf/packs" -Directory).Count
           if ($packCount -ne 15) { throw "Expected 15 animation packs; found $packCount" }
           Get-ChildItem "$bundle/plugins/visf/packs" -Directory | ForEach-Object {

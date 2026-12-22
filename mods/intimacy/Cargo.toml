@@ -6,6 +6,8 @@ license = "GPL-3.0-or-later"
 description = "the Xbox title paired animation framework (runtime skeleton pose driver + drop-in .panim packs) and Mandy sink mission (COM_KBOS_NEIGHB) scene trigger"
 
 [dependencies]
+png = "0.17"
+texture2ddecoder = "0.1.2"
 bbc-mods = { path = "../.." }
 tracing = "0.1"
 windows = { version = "0.62.2", features = [
