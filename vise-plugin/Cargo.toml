@@ -1,0 +1,20 @@
+[package]
+name = "visf-vise-plugin"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "VISE-native entry point for VISF"
+
+[lib]
+name = "visf_vise"
+crate-type = ["cdylib"]
+
+[dependencies]
+bbc-mods = { path = ".." }
+intimacy = { path = "../mods/intimacy" }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+] }

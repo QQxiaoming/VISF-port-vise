@@ -4,12 +4,26 @@
 //! separate crates in `mods/`. See README.md.
 
 pub mod host;
+pub mod i18n;
 pub mod native_screen;
 pub mod pause_entries;
 pub mod settings;
 pub mod switches;
 
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the host-specific data directory before installing any mods.
+pub fn set_data_dir(path: PathBuf) -> Result<(), PathBuf> {
+    DATA_DIR.set(path)
+}
+
+pub fn data_dir() -> Option<&'static Path> {
+    DATA_DIR.get().map(PathBuf::as_path)
+}
 
 /// Set while the local player is clocked into an interior club stage shift so existing
 /// VolumeLock / input hooks lift only the verified jump/climb/vault stage locks (restored on clock-out).

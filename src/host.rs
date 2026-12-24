@@ -3,7 +3,7 @@
 //! `VirtualProtect`.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// The host's inline detour: patch `target` (whose first bytes must equal `entry`, with
 /// `rip_rel` listing RIP-relative instruction offsets inside them) to jump to `hook`, and store a
@@ -12,10 +12,21 @@ pub type DetourFn = fn(target: usize, entry: &[u8], rip_rel: &[usize], hook: usi
 
 static DETOUR: OnceLock<DetourFn> = OnceLock::new();
 static TITLE_TLS_INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
+static VISE_MANAGED_HOOKS: AtomicBool = AtomicBool::new(false);
 
 /// Stores the host's detour helper (once; later calls keep the first).
 pub fn set_detour(detour: DetourFn) {
     let _ = DETOUR.set(detour);
+}
+
+/// Marks hooks as owned by VISE, whose hook API deliberately does not support chaining.
+pub fn set_vise_managed_hooks(enabled: bool) {
+    VISE_MANAGED_HOOKS.store(enabled, Ordering::Release);
+}
+
+/// Returns whether hooks are being installed through VISE's managed hook API.
+pub fn vise_managed_hooks() -> bool {
+    VISE_MANAGED_HOOKS.load(Ordering::Acquire)
 }
 
 /// Stores the mapped title's TLS slot index (provided by `xinput1_4.dll` or `larp-loader`).

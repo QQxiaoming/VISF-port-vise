@@ -1,10 +1,11 @@
 //! The "Mod Settings" screen's contents: every mod's live switches, sliders and choices, registered
 //! by the mods themselves at start. A switch or slider acts at once (the mod's own `set`) and its
-//! value is kept in `mods.ini`, read back at the next start. The file is `BBC_MODS_INI` if set,
-//! else `mods.ini` in the folder above the launcher's executable.
+//! value is kept in `mods.ini`, read back at the next start. `BBC_MODS_INI` takes precedence, followed
+//! by the host data directory when configured, then the launcher's usual location.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
 /// One switch of a mod.
@@ -26,8 +27,14 @@ pub struct Switch {
 /// C-ABI callback variant for external plugin DLLs (`mods/*.dll`).
 #[derive(Clone, Copy)]
 pub enum SwitchKind {
-    Rust { get: fn() -> bool, set: fn(bool) },
-    C { get: extern "C" fn() -> bool, set: extern "C" fn(bool) },
+    Rust {
+        get: fn() -> bool,
+        set: fn(bool),
+    },
+    C {
+        get: extern "C" fn() -> bool,
+        set: extern "C" fn(bool),
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -242,7 +249,11 @@ pub fn register_choice(choice: Choice) {
         key: choice.key,
         label: choice.label,
         help: choice.help,
-        kind: ChoiceKind::Rust { values: choice.values, get: choice.get, set: choice.set },
+        kind: ChoiceKind::Rust {
+            values: choice.values,
+            get: choice.get,
+            set: choice.set,
+        },
     });
 }
 
@@ -370,7 +381,12 @@ fn register_slider_entry(entry: SliderEntry) {
 
 /// Sets a choice by key; false for an unknown key or index.
 pub fn set_choice(key: &str, index: usize) -> bool {
-    let found = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.key == key).copied();
+    let found = CHOICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|c| c.key == key)
+        .copied();
     let Some(c) = found else {
         return false;
     };
@@ -395,7 +411,10 @@ pub fn register(switch: Switch) {
         key: switch.key,
         label: switch.label,
         help: switch.help,
-        kind: SwitchKind::Rust { get: switch.get, set: switch.set },
+        kind: SwitchKind::Rust {
+            get: switch.get,
+            set: switch.set,
+        },
     });
 }
 
@@ -457,8 +476,13 @@ pub fn set(key: &str, on: bool) -> bool {
 
 fn launcher_root_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
-    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
-        dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
+    if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
+        dir.parent()
+            .map(PathBuf::from)
+            .or_else(|| Some(dir.to_path_buf()))
     } else {
         Some(dir.to_path_buf())
     }
@@ -472,6 +496,9 @@ fn launcher_root() -> Option<PathBuf> {
 fn ini_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("BBC_MODS_INI").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
+    }
+    if let Some(dir) = crate::data_dir() {
+        return Some(dir.join("mods.ini"));
     }
     Some(launcher_root()?.join("mods.ini"))
 }
@@ -518,7 +545,9 @@ fn parse_slider_value(raw: &str, entry: SliderEntry) -> i32 {
 }
 
 fn text() -> String {
-    let mut out = String::from("; Mod Settings (pause menu > Mod Settings). Switches use 1 = on, 0 = off. Sliders store numbers. Written by the game.\n");
+    let mut out = String::from(
+        "; Mod Settings (pause menu > Mod Settings). Switches use 1 = on, 0 = off. Sliders store numbers. Written by the game.\n",
+    );
     for (group, list, _choices, sliders) in tabs() {
         if list.is_empty() && sliders.is_empty() {
             continue;
@@ -537,49 +566,72 @@ fn text() -> String {
 struct Saver {
     dirty: Mutex<bool>,
     wake: Condvar,
+    stopping: AtomicBool,
 }
 
 static SAVER: OnceLock<&'static Saver> = OnceLock::new();
+static SAVER_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
 fn start_saver() {
+    let mut thread = SAVER_THREAD.lock().unwrap_or_else(|e| e.into_inner());
     SAVER.get_or_init(|| {
-        let saver: &'static Saver = Box::leak(Box::new(Saver { dirty: Mutex::new(false), wake: Condvar::new() }));
-        let _ = std::thread::Builder::new().name("bbc-mods-save".into()).spawn(move || {
-            loop {
-                let mut dirty = saver.dirty.lock().unwrap_or_else(|e| e.into_inner());
-                while !*dirty {
-                    dirty = saver.wake.wait(dirty).unwrap_or_else(|e| e.into_inner());
-                }
-                *dirty = false;
-                drop(dirty);
-                // A burst of changes is written once.
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                if let Some(path) = ini_path() {
-                    match std::fs::write(&path, text()) {
-                        Ok(()) => tracing::info!("mod settings: saved {}", path.display()),
-                        Err(e) => tracing::warn!("mod settings: {} not saved: {e}", path.display()),
+        let saver: &'static Saver = Box::leak(Box::new(Saver {
+            dirty: Mutex::new(false),
+            wake: Condvar::new(),
+            stopping: AtomicBool::new(false),
+        }));
+        match std::thread::Builder::new()
+            .name("bbc-mods-save".into())
+            .spawn(move || {
+                loop {
+                    let mut dirty = saver.dirty.lock().unwrap_or_else(|e| e.into_inner());
+                    while !*dirty && !saver.stopping.load(Ordering::Acquire) {
+                        dirty = saver.wake.wait(dirty).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if !*dirty && saver.stopping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    *dirty = false;
+                    drop(dirty);
+                    // A burst of changes is written once.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    if let Some(path) = ini_path() {
+                        match std::fs::write(&path, text()) {
+                            Ok(()) => tracing::info!("mod settings: saved {}", path.display()),
+                            Err(e) => {
+                                tracing::warn!("mod settings: {} not saved: {e}", path.display())
+                            }
+                        }
                     }
                 }
+            }) {
+            Ok(handle) => *thread = Some(handle),
+            Err(error) => {
+                tracing::warn!("mod settings: could not start save thread: {error}");
             }
-        });
+        }
         saver
     });
 }
 
+/// Stops and joins the settings saver before a managed plugin module unloads.
+pub fn shutdown_saver() {
+    let mut thread = SAVER_THREAD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(saver) = SAVER.get() {
+        saver.stopping.store(true, Ordering::Release);
+        saver.wake.notify_all();
+    }
+    if let Some(thread) = thread.take()
+        && thread.join().is_err()
+    {
+        tracing::warn!("mod settings: save thread panicked during shutdown");
+    }
+}
+
 fn wake_saver() {
     if let Some(saver) = SAVER.get() {
-        // try_lock: the UI thread never waits on the saver.
-        if let Ok(mut d) = saver.dirty.try_lock() {
-            *d = true;
-            saver.wake.notify_one();
-        } else {
-            let _ = std::thread::Builder::new().name("bbc-mods-mark".into()).spawn(|| {
-                if let Some(s) = SAVER.get() {
-                    *s.dirty.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                    s.wake.notify_one();
-                }
-            });
-        }
+        *saver.dirty.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        saver.wake.notify_one();
     }
 }
 
@@ -631,13 +683,18 @@ mod tests {
         let vodka_exe = Path::new(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test\vodka.exe");
         assert_eq!(
             launcher_root_from_exe(vodka_exe),
-            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"))
+            Some(PathBuf::from(
+                r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"
+            ))
         );
 
-        let larp_exe = Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
+        let larp_exe =
+            Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
         assert_eq!(
             launcher_root_from_exe(larp_exe),
-            Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"))
+            Some(PathBuf::from(
+                r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"
+            ))
         );
     }
 }

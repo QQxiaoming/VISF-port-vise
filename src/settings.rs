@@ -4,7 +4,9 @@
 //! **Mod Settings** via [`crate::switches`] instead.
 
 /// Deprecated: one row for the removed "PC Port Settings" screen.
-#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[deprecated(
+    note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead"
+)]
 #[derive(Clone, Debug)]
 pub struct SettingsRow {
     pub row: usize,
@@ -18,7 +20,9 @@ pub struct SettingsRow {
 }
 
 /// Deprecated: one section for the removed "PC Port Settings" screen.
-#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[deprecated(
+    note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead"
+)]
 #[derive(Clone, Debug)]
 pub struct SettingsSection {
     pub title: String,
@@ -27,7 +31,9 @@ pub struct SettingsSection {
 }
 
 /// Deprecated: one tab for the removed "PC Port Settings" screen.
-#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[deprecated(
+    note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead"
+)]
 #[derive(Clone, Debug)]
 pub struct SettingsTab {
     pub title: String,
@@ -36,7 +42,9 @@ pub struct SettingsTab {
 }
 
 /// Deprecated: provider for the removed "PC Port Settings" screen.
-#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[deprecated(
+    note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead"
+)]
 #[allow(deprecated)]
 #[derive(Clone, Copy)]
 pub struct SettingsProvider {
@@ -45,6 +53,8 @@ pub struct SettingsProvider {
 }
 
 /// Deprecated no-op: "PC Port Settings" is no longer added to the pause menu.
-#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[deprecated(
+    note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead"
+)]
 #[allow(deprecated)]
 pub fn set_provider(_provider: SettingsProvider) {}

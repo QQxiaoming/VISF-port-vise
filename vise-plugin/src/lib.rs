@@ -1,0 +1,1059 @@
+use std::ffi::CString;
+use std::ffi::c_void;
+use std::fs::OpenOptions;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use windows_sys::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
+};
+
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+compile_error!("the VISE plugin target requires Windows x86-64");
+
+const VISE_ABI_MAJOR: u16 = 1;
+const VISE_ABI_MINOR: u16 = 10;
+const VISE_OK: i32 = 0;
+const VISE_ERR_INVALID_ARG: i32 = 1;
+const VISE_ERR_ABI_MISMATCH: i32 = 2;
+const VISE_ERR_NOT_SUPPORTED: i32 = 3;
+const VISE_ERR_INTERNAL: i32 = 8;
+const VISE_LOG_INFO: i32 = 2;
+const VISE_LOG_WARN: i32 = 3;
+const VISE_HOOK_MAX_EXPECTED_BYTES: usize = 32;
+
+type Status = i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AbiHeader {
+    size: u32,
+    abi_major: u16,
+    abi_minor: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct StrView {
+    data: *const u8,
+    len: usize,
+}
+
+#[repr(C)]
+struct TargetImageInfo {
+    size: u32,
+    coff_timestamp: u32,
+    base_address: u64,
+    image_size: u64,
+    build: StrView,
+}
+
+#[repr(C)]
+struct HookDesc {
+    size: u32,
+    flags: u32,
+    target_rva: u64,
+    detour: *mut c_void,
+    original: *mut *mut c_void,
+    expected: *const u8,
+    expected_len: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Handle {
+    id: u32,
+    generation: u32,
+}
+
+type OpaqueFn = unsafe extern "C" fn();
+type LogFn = unsafe extern "C" fn(*mut c_void, i32, StrView);
+type TickFn = unsafe extern "C" fn(*mut c_void, f64);
+type RegisterTickFn =
+    unsafe extern "C" fn(*mut c_void, Option<TickFn>, *mut c_void, *mut Handle) -> Status;
+type UnregisterTickFn = unsafe extern "C" fn(*mut c_void, Handle) -> Status;
+type QueryCapabilityFn = unsafe extern "C" fn(*mut c_void, StrView, *mut i32) -> Status;
+type TargetImageFn = unsafe extern "C" fn(*mut c_void, *mut TargetImageInfo) -> Status;
+type RegisterHookFn = unsafe extern "C" fn(*mut c_void, *const HookDesc, *mut Handle) -> Status;
+type UnregisterHookFn = unsafe extern "C" fn(*mut c_void, Handle) -> Status;
+type InvokeNativeFn = unsafe extern "C" fn(*mut c_void, u64, *mut NativeCtx) -> Status;
+
+#[repr(C)]
+struct NativeCtx {
+    size: u32,
+    arg_count: u32,
+    return_count: u32,
+    flags: u32,
+    args: [u64; 32],
+    returns: [u64; 4],
+}
+
+type MenuExtHandle = u64;
+type MenuToggleFn = unsafe extern "C" fn(*mut c_void, i32);
+type MenuListFn = unsafe extern "C" fn(*mut c_void, i32);
+type RegisterSubmenuFn =
+    unsafe extern "C" fn(*const i8, *const i8, *const i8, *mut MenuExtHandle) -> Status;
+type UnregisterSubmenuFn = unsafe extern "C" fn(MenuExtHandle) -> Status;
+type RegisterToggleFn = unsafe extern "C" fn(
+    *const i8,
+    *const i8,
+    *const i8,
+    i32,
+    Option<MenuToggleFn>,
+    *mut c_void,
+    *mut MenuExtHandle,
+) -> Status;
+type RegisterListFn = unsafe extern "C" fn(
+    *const i8,
+    *const i8,
+    *const i8,
+    *const *const i8,
+    u32,
+    i32,
+    Option<MenuListFn>,
+    *mut c_void,
+    *mut MenuExtHandle,
+) -> Status;
+type UnregisterItemFn = unsafe extern "C" fn(MenuExtHandle) -> Status;
+type GetMenuExtFn = unsafe extern "C" fn() -> *const MenuExtApi;
+
+#[repr(C)]
+struct MenuExtApi {
+    size: u32,
+    abi_major: u16,
+    abi_minor: u16,
+    register_submenu: Option<RegisterSubmenuFn>,
+    unregister_submenu: Option<UnregisterSubmenuFn>,
+    register_action: Option<OpaqueFn>,
+    register_toggle: Option<RegisterToggleFn>,
+    unregister_item: Option<UnregisterItemFn>,
+    set_toggle_state: Option<OpaqueFn>,
+    is_menu_open: Option<OpaqueFn>,
+    register_int: Option<OpaqueFn>,
+    register_float: Option<OpaqueFn>,
+    register_list: Option<RegisterListFn>,
+    register_header: Option<OpaqueFn>,
+    set_int: Option<OpaqueFn>,
+    set_float: Option<OpaqueFn>,
+    set_list_index: Option<OpaqueFn>,
+    register_info: Option<OpaqueFn>,
+    set_info_text: Option<OpaqueFn>,
+    set_label: Option<OpaqueFn>,
+    set_description: Option<OpaqueFn>,
+    set_visible: Option<OpaqueFn>,
+}
+
+const _: () = {
+    assert!(std::mem::offset_of!(MenuExtApi, register_list) == 80);
+    assert!(std::mem::size_of::<MenuExtApi>() == 160);
+};
+
+#[repr(C)]
+pub struct HostApi {
+    size: u32,
+    abi_major: u16,
+    abi_minor: u16,
+    ctx: *mut c_void,
+    log: Option<LogFn>,
+    register_tick: Option<RegisterTickFn>,
+    unregister_tick: Option<UnregisterTickFn>,
+    query_capability: Option<QueryCapabilityFn>,
+    register_ui: Option<OpaqueFn>,
+    unregister_ui: Option<OpaqueFn>,
+    invoke_native: Option<InvokeNativeFn>,
+    invoke_interface: Option<OpaqueFn>,
+    resolve_native_name: Option<OpaqueFn>,
+    is_menu_open: Option<OpaqueFn>,
+    target_image: Option<TargetImageFn>,
+    subscribe_event: Option<OpaqueFn>,
+    unsubscribe_event: Option<OpaqueFn>,
+    emit_event: Option<OpaqueFn>,
+    register_script: Option<OpaqueFn>,
+    unregister_script: Option<OpaqueFn>,
+    script_wait: Option<OpaqueFn>,
+    register_hud: Option<OpaqueFn>,
+    unregister_hud: Option<OpaqueFn>,
+    register_key: Option<OpaqueFn>,
+    unregister_key: Option<OpaqueFn>,
+    register_pause_entry: Option<OpaqueFn>,
+    unregister_pause_entry: Option<OpaqueFn>,
+    set_pause_page_active: Option<OpaqueFn>,
+    return_to_pause_entry: Option<OpaqueFn>,
+    register_hook: Option<RegisterHookFn>,
+    unregister_hook: Option<UnregisterHookFn>,
+}
+
+#[repr(C)]
+pub struct PluginInfo {
+    size: u32,
+    abi_major: u16,
+    abi_minor: u16,
+    name: StrView,
+    version: StrView,
+    author: StrView,
+}
+
+const _: () = {
+    assert!(std::mem::offset_of!(HostApi, target_image) == 96);
+    assert!(std::mem::offset_of!(HostApi, register_hook) == 216);
+    assert!(std::mem::size_of::<HostApi>() == 232);
+};
+
+struct HostState {
+    ctx: usize,
+    base: usize,
+    image_size: usize,
+    log: Option<LogFn>,
+    invoke_native: InvokeNativeFn,
+    register_hook: RegisterHookFn,
+    unregister_tick: UnregisterTickFn,
+    unregister_hook: UnregisterHookFn,
+}
+
+#[derive(Clone)]
+enum MenuBinding {
+    Switch(String),
+    Choice(String),
+}
+
+struct MenuAttachment {
+    api: usize,
+    module: usize,
+    submenu: MenuExtHandle,
+    items: Vec<MenuExtHandle>,
+}
+
+static HOST: OnceLock<HostState> = OnceLock::new();
+static MENU_BINDINGS: OnceLock<Mutex<Vec<MenuBinding>>> = OnceLock::new();
+static PENDING_MENU_CHANGES: Mutex<Vec<(usize, i32)>> = Mutex::new(Vec::new());
+static MENU_ATTACHMENT: Mutex<Option<MenuAttachment>> = Mutex::new(None);
+static TICK_HANDLE: Mutex<Option<Handle>> = Mutex::new(None);
+static VISE_HOOK_HANDLES: Mutex<Vec<Handle>> = Mutex::new(Vec::new());
+static MENU_RETRY_TICKS: AtomicUsize = AtomicUsize::new(0);
+static SETTINGS_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn view(value: &[u8]) -> StrView {
+    StrView {
+        data: value.as_ptr(),
+        len: value.len(),
+    }
+}
+
+fn log_host(level: i32, message: &[u8]) {
+    if let Some(host) = HOST.get() {
+        if let Some(log) = host.log {
+            unsafe {
+                log(host.ctx as *mut c_void, level, view(message));
+            }
+        }
+    }
+}
+
+fn unregister_vise_tick() -> Result<(), Status> {
+    let Some(host) = HOST.get() else {
+        return Ok(());
+    };
+    let handle = TICK_HANDLE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    let Some(handle) = handle else {
+        return Ok(());
+    };
+    let status = unsafe { (host.unregister_tick)(host.ctx as *mut c_void, handle) };
+    if status == VISE_OK {
+        Ok(())
+    } else {
+        *TICK_HANDLE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(handle);
+        Err(status)
+    }
+}
+
+fn unregister_vise_hooks() -> Result<(), Vec<Status>> {
+    let Some(host) = HOST.get() else {
+        return Ok(());
+    };
+    let handles = std::mem::take(
+        &mut *VISE_HOOK_HANDLES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    );
+    let mut failures = Vec::new();
+    for handle in handles.into_iter().rev() {
+        let status = unsafe { (host.unregister_hook)(host.ctx as *mut c_void, handle) };
+        if status != VISE_OK {
+            failures.push((handle, status));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        let mut handles = VISE_HOOK_HANDLES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        handles.extend(failures.iter().map(|(handle, _)| *handle));
+        Err(failures.into_iter().map(|(_, status)| status).collect())
+    }
+}
+
+fn abort_plugin_init(message: &str) -> Status {
+    SETTINGS_READY.store(false, Ordering::Release);
+    if let Err(status) = unregister_vise_tick() {
+        let detail = format!("VISF could not unregister its VISE tick (status {status})");
+        tracing::error!("{detail}");
+        log_host(VISE_LOG_WARN, detail.as_bytes());
+    }
+    if let Err(statuses) = unregister_vise_hooks() {
+        let detail = format!(
+            "VISF could not unregister {} VISE hook(s) (status {})",
+            statuses.len(),
+            statuses[0]
+        );
+        tracing::error!("{detail}");
+        log_host(VISE_LOG_WARN, detail.as_bytes());
+    }
+    intimacy::shutdown();
+    tracing::error!("{message}");
+    log_host(VISE_LOG_WARN, message.as_bytes());
+    VISE_ERR_INTERNAL
+}
+
+fn plugin_dir() -> Result<PathBuf, String> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut module = std::ptr::null_mut();
+    let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if unsafe { GetModuleHandleExW(flags, plugin_dir as *const () as *const u16, &mut module) } == 0 {
+        return Err(format!("cannot locate VISF module: {}", std::io::Error::last_os_error()));
+    }
+    let mut buffer = vec![0u16; 32768];
+    let len = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(format!("cannot locate VISF plugin path: {}", std::io::Error::last_os_error()));
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    plugin_dir_for_path(&path)
+}
+
+fn plugin_dir_for_path(path: &std::path::Path) -> Result<PathBuf, String> {
+    let dir = path.parent().ok_or("VISF plugin has no parent directory")?;
+    let dir = if dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case(".vise-hot")) {
+        dir.parent().ok_or("VISE shadow directory has no parent")?
+    } else {
+        dir
+    };
+    Ok(dir.to_path_buf())
+}
+
+fn ensure_default_settings(path: &std::path::Path) -> Result<(), String> {
+    let file = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let metadata = std::fs::metadata(path)
+                .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+            if metadata.is_file() {
+                return Ok(());
+            }
+            return Err(format!("{} is not a file", path.display()));
+        }
+        Err(error) => return Err(format!("cannot create {}: {error}", path.display())),
+    };
+    file.sync_all()
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn init_logging() -> Result<(), String> {
+    let log_dir = bbc_mods::data_dir().ok_or("VISF data directory is not configured")?;
+    std::fs::create_dir_all(&log_dir)
+        .map_err(|error| format!("cannot create {}: {error}", log_dir.display()))?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_dir.join("visf.log"))
+        .map_err(|error| format!("cannot open VISF log: {error}"))?;
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::sync::Mutex::new(file))
+        .try_init()
+        .map_err(|error| format!("cannot initialize VISF tracing: {error}"))
+}
+
+fn init_language() -> Result<(), String> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let menu_name: Vec<u16> = "vise-menu.asi\0".encode_utf16().collect();
+    let mut module = unsafe { GetModuleHandleW(menu_name.as_ptr()) };
+    if module.is_null() {
+        let flags =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        if unsafe {
+            GetModuleHandleExW(flags, init_language as *const () as *const u16, &mut module)
+        } == 0
+        {
+            return Err(format!(
+                "cannot locate VISF module: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    let mut buffer = vec![0u16; 32768];
+    let len =
+        unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(format!(
+            "cannot locate plugin directory: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    let path = path
+        .parent()
+        .ok_or("plugin has no parent directory")?
+        .join("vise-menu-settings.json");
+    let json = match std::fs::read_to_string(&path) {
+        Ok(json) => json,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            tracing::info!("VISF: VISE menu settings not saved; using English");
+            bbc_mods::i18n::set_language("en");
+            return Ok(());
+        }
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    let language = bbc_mods::i18n::language_from_settings(&json)?;
+    bbc_mods::i18n::set_language(&language);
+    if !language.eq_ignore_ascii_case("en") && !language.eq_ignore_ascii_case("zh-CN") {
+        tracing::info!("VISF: language {language} is not translated; using English");
+    } else {
+        tracing::info!(
+            "VISF: using VISE menu language {language} from {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn menu_text(text: &str, max_bytes: usize) -> Result<CString, String> {
+    CString::new(bbc_mods::i18n::truncate_utf8(text, max_bytes)).map_err(|error| error.to_string())
+}
+
+fn vise_detour(
+    target: usize,
+    entry: &[u8],
+    _rip_rel: &[usize],
+    hook: usize,
+    original: &AtomicUsize,
+) -> Result<(), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "VISE host API is not initialized".to_owned())?;
+    if entry.is_empty() || entry.len() > VISE_HOOK_MAX_EXPECTED_BYTES {
+        return Err(format!("unsupported expected-byte length {}", entry.len()));
+    }
+    let rva = target
+        .checked_sub(host.base)
+        .ok_or_else(|| format!("hook target {target:#x} is before the game image"))?;
+    if rva >= host.image_size || entry.len() > host.image_size - rva {
+        return Err(format!(
+            "hook target RVA {rva:#x} is outside the game image"
+        ));
+    }
+
+    let desc = HookDesc {
+        size: std::mem::size_of::<HookDesc>() as u32,
+        flags: 0,
+        target_rva: rva as u64,
+        detour: hook as *mut c_void,
+        original: original as *const AtomicUsize as *mut *mut c_void,
+        expected: entry.as_ptr(),
+        expected_len: entry.len() as u32,
+        reserved: 0,
+    };
+    let mut handle = Handle {
+        id: 0,
+        generation: 0,
+    };
+    let status = unsafe { (host.register_hook)(host.ctx as *mut c_void, &desc, &mut handle) };
+    if status != VISE_OK {
+        return Err(format!(
+            "VISE register_hook rejected RVA {rva:#x} (status {status})"
+        ));
+    }
+    VISE_HOOK_HANDLES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(handle);
+    Ok(())
+}
+
+fn menu_binding(binding: MenuBinding) -> *mut c_void {
+    let bindings = MENU_BINDINGS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut bindings = bindings.lock().unwrap_or_else(|error| error.into_inner());
+    let index = bindings.len();
+    bindings.push(binding);
+    (index + 1) as *mut c_void
+}
+
+fn queue_menu_change(user: *mut c_void, value: i32) {
+    let encoded = user as usize;
+    if encoded == 0 {
+        return;
+    }
+    PENDING_MENU_CHANGES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push((encoded - 1, value));
+}
+
+unsafe extern "C" fn on_menu_toggle(user: *mut c_void, enabled: i32) {
+    queue_menu_change(user, i32::from(enabled != 0));
+}
+
+unsafe extern "C" fn on_menu_list(user: *mut c_void, index: i32) {
+    if index >= 0 {
+        queue_menu_change(user, index);
+    }
+}
+
+fn process_menu_changes() {
+    let changes = std::mem::take(
+        &mut *PENDING_MENU_CHANGES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    );
+    if changes.is_empty() {
+        return;
+    }
+    let bindings = MENU_BINDINGS.get_or_init(|| Mutex::new(Vec::new()));
+    let bindings = bindings
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    for (index, value) in changes {
+        let Some(binding) = bindings.get(index) else {
+            continue;
+        };
+        match binding {
+            MenuBinding::Switch(key) => {
+                bbc_mods::switches::set(key, value != 0);
+            }
+            MenuBinding::Choice(key) => {
+                bbc_mods::switches::set_choice(key, value as usize);
+            }
+        }
+    }
+}
+
+fn rollback_menu(api: &MenuExtApi, submenu: MenuExtHandle, items: &[MenuExtHandle]) {
+    if let Some(unregister_item) = api.unregister_item {
+        for &item in items.iter().rev() {
+            let status = unsafe { unregister_item(item) };
+            if status != VISE_OK {
+                tracing::warn!(
+                    "VISF: could not unregister VISE menu item {item} (status {status})"
+                );
+            }
+        }
+    }
+    if let Some(unregister_submenu) = api.unregister_submenu {
+        let status = unsafe { unregister_submenu(submenu) };
+        if status != VISE_OK {
+            tracing::warn!(
+                "VISF: could not unregister VISE menu submenu {submenu} (status {status})"
+            );
+        }
+    }
+}
+
+fn register_menu_rows(api: &MenuExtApi, module: usize) -> Result<MenuAttachment, String> {
+    let (Some(register_submenu), Some(register_toggle)) =
+        (api.register_submenu, api.register_toggle)
+    else {
+        return Err("vise-menu extension is missing registration functions".to_owned());
+    };
+    if api.unregister_submenu.is_none() || api.unregister_item.is_none() {
+        return Err("vise-menu extension is missing required ABI functions".to_owned());
+    }
+    let page = CString::new("visf_intimacy").expect("static page id");
+    let title = CString::new("VISF").expect("static title");
+    let description = CString::new(bbc_mods::i18n::translate("VI Sex Framework settings"))
+        .expect("static description");
+    let mut submenu = 0;
+    let status = unsafe {
+        register_submenu(
+            page.as_ptr(),
+            title.as_ptr(),
+            description.as_ptr(),
+            &mut submenu,
+        )
+    };
+    if status != VISE_OK {
+        return Err(format!("register_submenu failed (status {status})"));
+    }
+
+    let mut items = Vec::new();
+    let result = (|| {
+        for (group, switches, choices, _sliders) in bbc_mods::switches::tabs() {
+            for entry in switches {
+                let label = menu_text(
+                    &format!(
+                        "{}: {}",
+                        bbc_mods::i18n::translate(&group),
+                        bbc_mods::i18n::translate(entry.label)
+                    ),
+                    80,
+                )?;
+                let help = menu_text(bbc_mods::i18n::translate(entry.help), 240)?;
+                let binding = menu_binding(MenuBinding::Switch(entry.key.to_owned()));
+                let mut handle = 0;
+                let status = unsafe {
+                    register_toggle(
+                        page.as_ptr(),
+                        label.as_ptr(),
+                        help.as_ptr(),
+                        i32::from(entry.get()),
+                        Some(on_menu_toggle),
+                        binding,
+                        &mut handle,
+                    )
+                };
+                if status != VISE_OK {
+                    return Err(format!(
+                        "register_toggle '{}' failed (status {status})",
+                        entry.key
+                    ));
+                }
+                items.push(handle);
+            }
+            for entry in choices {
+                let Some(register_list) = api.register_list else {
+                    return Err("vise-menu extension does not support list settings".to_owned());
+                };
+                let options = entry.values();
+                if options.is_empty() || options.len() > 64 {
+                    return Err(format!(
+                        "choice '{}' has {} options; VISE menu supports 1..64",
+                        entry.key,
+                        options.len()
+                    ));
+                }
+                let initial_index = entry.get();
+                if initial_index >= options.len() {
+                    return Err(format!(
+                        "choice '{}' has invalid selected index {initial_index}",
+                        entry.key
+                    ));
+                }
+                let label = menu_text(
+                    &format!(
+                        "{}: {}",
+                        bbc_mods::i18n::translate(&group),
+                        bbc_mods::i18n::translate(entry.label)
+                    ),
+                    80,
+                )?;
+                let help = menu_text(bbc_mods::i18n::translate(entry.help), 240)?;
+                let options: Vec<CString> = options
+                    .iter()
+                    .map(|option| menu_text(&bbc_mods::i18n::translate_owned(option), 80))
+                    .collect::<Result<_, _>>()?;
+                let option_ptrs: Vec<*const i8> =
+                    options.iter().map(|option| option.as_ptr()).collect();
+                let binding = menu_binding(MenuBinding::Choice(entry.key.to_owned()));
+                let mut handle = 0;
+                let status = unsafe {
+                    register_list(
+                        page.as_ptr(),
+                        label.as_ptr(),
+                        help.as_ptr(),
+                        option_ptrs.as_ptr(),
+                        option_ptrs.len() as u32,
+                        initial_index as i32,
+                        Some(on_menu_list),
+                        binding,
+                        &mut handle,
+                    )
+                };
+                if status != VISE_OK {
+                    return Err(format!(
+                        "register_list '{}' failed (status {status})",
+                        entry.key
+                    ));
+                }
+                items.push(handle);
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        rollback_menu(api, submenu, &items);
+        return Err(error);
+    }
+    Ok(MenuAttachment {
+        api: api as *const MenuExtApi as usize,
+        module: module as usize,
+        submenu,
+        items,
+    })
+}
+
+fn try_attach_menu() {
+    if MENU_ATTACHMENT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_some()
+    {
+        return;
+    }
+    let menu_name: Vec<u16> = "vise-menu.asi\0".encode_utf16().collect();
+    let module = unsafe { GetModuleHandleW(menu_name.as_ptr()) };
+    if module.is_null() {
+        return;
+    }
+    let symbol = unsafe { GetProcAddress(module, b"vise_menu_get_ext_v1\0".as_ptr()) };
+    let Some(symbol) = symbol else {
+        log_host(
+            VISE_LOG_WARN,
+            b"VISF: vise-menu.asi has no menu extension export",
+        );
+        return;
+    };
+    let get_ext: GetMenuExtFn = unsafe { std::mem::transmute(symbol) };
+    let api = unsafe { get_ext() };
+    if api.is_null() {
+        return;
+    }
+    let api = unsafe { &*api };
+    let min_size = std::mem::offset_of!(MenuExtApi, register_list)
+        + std::mem::size_of::<Option<RegisterListFn>>();
+    if api.abi_major != 1 || api.size < min_size as u32 {
+        log_host(
+            VISE_LOG_WARN,
+            b"VISF: vise-menu extension ABI is incompatible; settings were not registered",
+        );
+        return;
+    }
+    match register_menu_rows(api, module as usize) {
+        Ok(attachment) => {
+            let count = attachment.items.len();
+            *MENU_ATTACHMENT
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(attachment);
+            tracing::info!("VISF: registered {count} settings in VISE Menu");
+            log_host(VISE_LOG_INFO, b"VISF settings are available in VISE Menu");
+        }
+        Err(error) => {
+            tracing::warn!("VISF: VISE Menu settings registration failed: {error}");
+            log_host(
+                VISE_LOG_WARN,
+                b"VISF could not register its settings in VISE Menu; see visf.log",
+            );
+        }
+    }
+}
+
+unsafe extern "C" fn on_vise_tick(_user: *mut c_void, _dt_seconds: f64) {
+    if !SETTINGS_READY.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(host) = HOST.get() {
+        intimacy::pump_model_outfits(|hash, args| {
+            let mut call = NativeCtx {
+                size: std::mem::size_of::<NativeCtx>() as u32,
+                arg_count: args.len() as u32,
+                return_count: 0,
+                flags: 0,
+                args: [0; 32],
+                returns: [0; 4],
+            };
+            call.args[..args.len()].copy_from_slice(args);
+            let status = unsafe { (host.invoke_native)(host.ctx as *mut c_void, hash, &mut call) };
+            if status != VISE_OK {
+                Err(status)
+            } else if (hash == 0x5649_5345_4D4F_5231 && call.return_count < 2)
+                || (hash == 0xFCB8_DFE9_6657_55DB && call.return_count < 1)
+            {
+                Err(VISE_ERR_INTERNAL)
+            } else {
+                Ok(call.returns)
+            }
+        });
+    }
+    intimacy::pump_vise_game_ui();
+    process_menu_changes();
+    if MENU_RETRY_TICKS.fetch_add(1, Ordering::Relaxed) % 120 == 0 {
+        try_attach_menu();
+    }
+}
+
+fn host_init(host: &HostApi, info: &mut PluginInfo) -> Status {
+    if host.abi_major != VISE_ABI_MAJOR || host.abi_minor < VISE_ABI_MINOR {
+        return VISE_ERR_ABI_MISMATCH;
+    }
+    if host.size < std::mem::size_of::<HostApi>() as u32 {
+        return VISE_ERR_ABI_MISMATCH;
+    }
+    let (
+        Some(query_capability),
+        Some(target_image),
+        Some(register_hook),
+        Some(register_tick),
+        Some(unregister_tick),
+        Some(unregister_hook),
+        Some(invoke_native),
+    ) = (
+        host.query_capability,
+        host.target_image,
+        host.register_hook,
+        host.register_tick,
+        host.unregister_tick,
+        host.unregister_hook,
+        host.invoke_native,
+    )
+    else {
+        return VISE_ERR_ABI_MISMATCH;
+    };
+
+    let mut has_hooks = 0;
+    let status = unsafe { query_capability(host.ctx, view(b"hooks"), &mut has_hooks) };
+    if status != VISE_OK || has_hooks == 0 {
+        return VISE_ERR_NOT_SUPPORTED;
+    }
+    let mut has_script_tick = 0;
+    let status = unsafe { query_capability(host.ctx, view(b"script_tick"), &mut has_script_tick) };
+    if status != VISE_OK || has_script_tick == 0 {
+        return VISE_ERR_NOT_SUPPORTED;
+    }
+
+    let mut image = TargetImageInfo {
+        size: std::mem::size_of::<TargetImageInfo>() as u32,
+        coff_timestamp: 0,
+        base_address: 0,
+        image_size: 0,
+        build: StrView {
+            data: std::ptr::null(),
+            len: 0,
+        },
+    };
+    let status = unsafe { target_image(host.ctx, &mut image) };
+    if status != VISE_OK || image.base_address == 0 || image.image_size == 0 {
+        return VISE_ERR_NOT_SUPPORTED;
+    }
+    if image.build.data.is_null() && image.build.len != 0 {
+        return VISE_ERR_INTERNAL;
+    }
+    let build = if image.build.len == 0 {
+        ""
+    } else {
+        let bytes = unsafe { std::slice::from_raw_parts(image.build.data, image.build.len) };
+        match std::str::from_utf8(bytes) {
+            Ok(build) => build,
+            Err(_) => return VISE_ERR_INTERNAL,
+        }
+    };
+    if build != "1.0.2.1" {
+        return VISE_ERR_NOT_SUPPORTED;
+    }
+
+    info.size = std::mem::size_of::<PluginInfo>() as u32;
+    info.abi_major = VISE_ABI_MAJOR;
+    info.abi_minor = VISE_ABI_MINOR;
+    info.name = view(b"VISF");
+    info.version = view(env!("CARGO_PKG_VERSION").as_bytes());
+    info.author = view(b"VISF");
+
+    let state = HostState {
+        ctx: host.ctx as usize,
+        base: image.base_address as usize,
+        image_size: image.image_size as usize,
+        log: host.log,
+        invoke_native,
+        register_hook,
+        unregister_tick,
+        unregister_hook,
+    };
+    if HOST.set(state).is_err() {
+        return VISE_ERR_INTERNAL;
+    }
+    let portable_dir = match plugin_dir() {
+        Ok(dir) => dir.join("visf"),
+        Err(error) => {
+            log_host(VISE_LOG_WARN, format!("VISF cannot locate its data directory: {error}").as_bytes());
+            return VISE_ERR_INTERNAL;
+        }
+    };
+    match std::fs::metadata(&portable_dir) {
+        Ok(metadata) if metadata.is_dir() => {
+            if std::env::var_os("BBC_MODS_INI").is_none_or(|value| value.is_empty())
+                && let Err(error) = ensure_default_settings(&portable_dir.join("mods.ini"))
+            {
+                log_host(VISE_LOG_WARN, format!("VISF: {error}").as_bytes());
+                return VISE_ERR_INTERNAL;
+            }
+            if bbc_mods::set_data_dir(portable_dir).is_err() {
+                log_host(VISE_LOG_WARN, b"VISF data directory has already been configured");
+                return VISE_ERR_INTERNAL;
+            }
+        }
+        result => {
+            let detail = match result {
+                Ok(_) => "not a directory".to_owned(),
+                Err(error) => error.to_string(),
+            };
+            log_host(VISE_LOG_WARN, format!("VISF cannot use {}: {detail}", portable_dir.display()).as_bytes());
+            return VISE_ERR_INTERNAL;
+        }
+    }
+    bbc_mods::host::set_detour(vise_detour);
+    bbc_mods::host::set_vise_managed_hooks(true);
+
+    if let Err(error) = init_logging() {
+        let message = format!("VISF could not initialize visf.log: {error}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
+
+    if let Err(error) = init_language() {
+        let message = format!("VISF could not load VISE language settings; using English: {error}");
+        tracing::warn!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
+
+    tracing::info!(
+        "VISF {} initializing through VISE (base={:#x}, build={build})",
+        env!("CARGO_PKG_VERSION"),
+        image.base_address
+    );
+    log_host(
+        VISE_LOG_INFO,
+        b"VISF: installing gameplay hooks through VISE",
+    );
+    let mut tick = Handle {
+        id: 0,
+        generation: 0,
+    };
+    let status = unsafe {
+        register_tick(
+            host.ctx,
+            Some(on_vise_tick),
+            std::ptr::null_mut(),
+            &mut tick,
+        )
+    };
+    if status != VISE_OK {
+        return status;
+    }
+    *TICK_HANDLE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(tick);
+    let report = intimacy::install(image.base_address as usize);
+    if !report.failures.is_empty() {
+        let message = if report.total == 0 {
+            format!("VISF hook preflight failed: {}", report.failures.join("; "))
+        } else {
+            format!(
+                "VISF hook installation incomplete ({}/{} hooks placed; {} failure(s)); refusing partial initialization: {}",
+                report.placed,
+                report.total,
+                report.failures.len(),
+                report.failures.join("; ")
+            )
+        };
+        return abort_plugin_init(&message);
+    }
+    if let Err(error) =
+        bbc_mods::pause_entries::install_vise_text_lookup(image.base_address as usize)
+    {
+        let message = format!(
+            "VISF could not install its optional VISE text lookup hook; gameplay remains enabled: {error}"
+        );
+        tracing::warn!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
+    SETTINGS_READY.store(true, Ordering::Release);
+    tracing::info!("VISF gameplay hooks and VISE settings integration initialized");
+    VISE_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vise_plugin_init(host: *const HostApi, info: *mut PluginInfo) -> Status {
+    if host.is_null() || info.is_null() {
+        return VISE_ERR_INVALID_ARG;
+    }
+
+    let header = unsafe { std::ptr::read_unaligned(host.cast::<AbiHeader>()) };
+    if header.size < std::mem::size_of::<HostApi>() as u32 {
+        return VISE_ERR_ABI_MISMATCH;
+    }
+
+    unsafe { host_init(&*host, &mut *info) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
+    SETTINGS_READY.store(false, Ordering::Release);
+    intimacy::shutdown();
+    if let Err(status) = unregister_vise_tick() {
+        let message = format!("VISF could not unregister its VISE tick (status {status})");
+        tracing::error!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
+    if let Err(statuses) = unregister_vise_hooks() {
+        let message = format!(
+            "VISF could not unregister {} VISE hook(s) (status {})",
+            statuses.len(),
+            statuses[0]
+        );
+        tracing::error!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
+    if let Some(attachment) = MENU_ATTACHMENT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()
+    {
+        let menu_name: Vec<u16> = "vise-menu.asi\0".encode_utf16().collect();
+        if unsafe { GetModuleHandleW(menu_name.as_ptr()) } as usize == attachment.module {
+            let api = unsafe { &*(attachment.api as *const MenuExtApi) };
+            rollback_menu(api, attachment.submenu, &attachment.items);
+        }
+    }
+    log_host(VISE_LOG_INFO, b"VISF VISE plugin session stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_default_settings, plugin_dir_for_path};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn resolves_plugin_and_shadow_copy_to_same_directory() {
+        assert_eq!(
+            plugin_dir_for_path(Path::new("runner/plugins/visf-vise.asi")).unwrap(),
+            PathBuf::from("runner/plugins")
+        );
+        assert_eq!(
+            plugin_dir_for_path(Path::new("runner/plugins/.vise-hot/visf-vise.123.asi")).unwrap(),
+            PathBuf::from("runner/plugins")
+        );
+    }
+
+    #[test]
+    fn portable_defaults_do_not_overwrite_existing_settings() {
+        let dir = std::env::temp_dir().join(format!("visf-portable-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mods.ini");
+        ensure_default_settings(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        std::fs::write(&path, "intimacy.flirt=0\n").unwrap();
+        ensure_default_settings(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "intimacy.flirt=0\n");
+        std::fs::remove_file(path).unwrap();
+        assert!(ensure_default_settings(&dir).is_err());
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

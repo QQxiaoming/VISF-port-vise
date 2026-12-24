@@ -22,7 +22,9 @@ use crate::switches;
 
 // `the text lookup` (labels of our entries). First 12 bytes, 0 RIP-relative.
 const RVA_TEXT_LOOKUP: usize = 0x0375_D280;
-const PROLOGUE_TEXT_LOOKUP: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6];
+const PROLOGUE_TEXT_LOOKUP: &[u8] = &[
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6,
+];
 
 // The title's own path-to-key function (`0x1a3f1e0` uses it before its lookup): writes only
 // `out = (path[0], hash(path[1..]))`, the key a widget keeps at `+0x80`/`+0x84` (`0x66a840`).
@@ -85,7 +87,8 @@ static ORIG_LAUNCH_NODE_EXEC: AtomicUsize = AtomicUsize::new(0);
 /// Behaviour objects of our entry's subtree (and of stock Settings, for the log), collected right
 /// after the entry is inserted; only compared, never dereferenced by the press hook.
 const MAX_BEHS: usize = 48;
-static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 1] = [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 1];
+static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 1] =
+    [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 1];
 static SETTINGS_BEHS: [AtomicUsize; MAX_BEHS] = [const { AtomicUsize::new(0) }; MAX_BEHS];
 /// The button whose focus flag was last seen set while the landing page was up (0 none, 1 Mod
 /// Settings, 2 stock Settings, 3 another button) and when (ms since start).
@@ -97,14 +100,18 @@ static BUTTONS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 /// The registry keys (`[w+0x80]`, `[w+0x84]`) of every widget in each button's subtree (Mod
 /// Settings, stock Settings), taken at injection: plain numbers, so the launch-time comparison
 /// never walks widgets that may be gone.
-static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 2]> = std::sync::Mutex::new([Vec::new(), Vec::new()]);
+static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 2]> =
+    std::sync::Mutex::new([Vec::new(), Vec::new()]);
 /// Page-host calls logged (to learn the landing page's lifecycle), a few per run.
 static HOST_LOGS: AtomicU32 = AtomicU32::new(0);
 static LAST_FOCUS_MS: AtomicU64 = AtomicU64::new(0);
 static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn now_ms() -> u64 {
-    CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+    CLOCK
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 /// Launches traced (call stack + focus flags), a few per run.
 static LAUNCH_TRACES: AtomicU32 = AtomicU32::new(0);
@@ -303,15 +310,13 @@ unsafe fn clone_alias_check(
             return Some((depth, off));
         }
     }
-    let (Some((sn, sp)), Some((cn, cp))) =
-        (unsafe { container_children(base, src) }, unsafe { container_children(base, clone) })
-    else {
+    let (Some((sn, sp)), Some((cn, cp))) = (unsafe { container_children(base, src) }, unsafe {
+        container_children(base, clone)
+    }) else {
         return None;
     };
     for i in 0..sn.min(cn) as usize {
-        if let Some(hit) =
-            unsafe { clone_alias_check(base, *sp.add(i), *cp.add(i), depth + 1) }
-        {
+        if let Some(hit) = unsafe { clone_alias_check(base, *sp.add(i), *cp.add(i), depth + 1) } {
             return Some(hit);
         }
     }
@@ -331,9 +336,24 @@ enum Owned {
 }
 const OWNED_BEHAVIOUR_FIELDS: &[(usize, &[(usize, Owned)])] = &[
     // Press behaviour, dtor 0x232c4d0: +0x80 free; +0x60/+0x68/+0x70 virtual delete.
-    (0x061B_ED90, &[(0x80, Owned::Clear), (0x60, Owned::Reject), (0x68, Owned::Reject), (0x70, Owned::Reject)]),
+    (
+        0x061B_ED90,
+        &[
+            (0x80, Owned::Clear),
+            (0x60, Owned::Reject),
+            (0x68, Owned::Reject),
+            (0x70, Owned::Reject),
+        ],
+    ),
     // dtor 0x234cd80: +0x1c0 and +0x80 free; +0xb8 unlinked from a list (lock cmpxchg).
-    (0x061B_D1E0, &[(0x80, Owned::Clear), (0x1C0, Owned::Clear), (0xB8, Owned::Reject)]),
+    (
+        0x061B_D1E0,
+        &[
+            (0x80, Owned::Clear),
+            (0x1C0, Owned::Clear),
+            (0xB8, Owned::Reject),
+        ],
+    ),
     // dtor 0x22faa60 -> 0x22fa550: +0x50 freed when non-null.
     (0x061B_0380, &[(0x50, Owned::Clear)]),
     // dtor 0x22fc200 -> 0x22fc230: +0x70 an array of objects (each deleted), count at +0x78.
@@ -359,7 +379,10 @@ const OWNED_WIDGET_CLASS_FIELDS: &[(usize, &[(usize, usize)])] = &[
 ];
 
 fn widget_class_fields(base: usize, vt: usize) -> &'static [(usize, usize)] {
-    OWNED_WIDGET_CLASS_FIELDS.iter().find(|(v, _)| base + v == vt).map_or(&[], |(_, f)| *f)
+    OWNED_WIDGET_CLASS_FIELDS
+        .iter()
+        .find(|(v, _)| base + v == vt)
+        .map_or(&[], |(_, f)| *f)
 }
 
 /// Empties a shared owned field of a widget: pointer 0 and, for an array, count + capacity 0.
@@ -371,26 +394,43 @@ unsafe fn empty_field(node: *mut c_void, off: usize, count_at: usize) {
 }
 
 fn owned_fields(base: usize, vt: usize) -> &'static [(usize, Owned)] {
-    OWNED_BEHAVIOUR_FIELDS.iter().find(|(v, _)| base + v == vt).map_or(&[], |(_, f)| *f)
+    OWNED_BEHAVIOUR_FIELDS
+        .iter()
+        .find(|(v, _)| base + v == vt)
+        .map_or(&[], |(_, f)| *f)
 }
 
 /// Compares the behaviour objects of `clone` with stock's, pairwise (same place in the set, same
 /// vtable). A shared press-behaviour buffer (`+0x80`) is cleared in the clone (its destructor
 /// skips a null one); a shared node aborts the clone. Any other shared heap pointer in the first
 /// 0x100 bytes of a behaviour is logged (evidence, no change).
-unsafe fn behaviour_alias_check(base: usize, src: *mut c_void, clone: *mut c_void, depth: u32) -> Option<(u32, usize)> {
+unsafe fn behaviour_alias_check(
+    base: usize,
+    src: *mut c_void,
+    clone: *mut c_void,
+    depth: u32,
+) -> Option<(u32, usize)> {
     let mut sb = Vec::new();
     let mut cb = Vec::new();
     unsafe { collect_own_behaviours(src, &mut sb) };
     unsafe { collect_own_behaviours(clone, &mut cb) };
     if sb.len() != cb.len() {
-        tracing::warn!(depth, stock = sb.len(), clone = cb.len(), "pause_menu: clone has a different behaviour count");
+        tracing::warn!(
+            depth,
+            stock = sb.len(),
+            clone = cb.len(),
+            "pause_menu: clone has a different behaviour count"
+        );
         return None;
     }
     let image = base..base + 0x0B00_0000;
     for (&s, &c) in sb.iter().zip(&cb) {
         if s == c {
-            tracing::warn!(depth, beh = format_args!("{s:#x}"), "pause_menu: clone SHARES a behaviour object with Settings");
+            tracing::warn!(
+                depth,
+                beh = format_args!("{s:#x}"),
+                "pause_menu: clone SHARES a behaviour object with Settings"
+            );
             return Some((depth, 0x78));
         }
         let svt = unsafe { *(s as *const usize) };
@@ -427,7 +467,13 @@ unsafe fn behaviour_alias_check(base: usize, src: *mut c_void, clone: *mut c_voi
         }
         for off in (0x30..0x100).step_by(8) {
             let v = read(c, off);
-            if v != 0 && v == read(s, off) && v % 8 == 0 && v >= 0x1_0000_0000 && v < 0x8_0000_0000 && !image.contains(&v) {
+            if v != 0
+                && v == read(s, off)
+                && v % 8 == 0
+                && v >= 0x1_0000_0000
+                && v < 0x8_0000_0000
+                && !image.contains(&v)
+            {
                 tracing::info!(
                     depth,
                     vt = format_args!("{:#x}", svt.wrapping_sub(base)),
@@ -473,8 +519,7 @@ unsafe fn clone_settings_button(
     }
     let deep_clone: DeepCloneFn = unsafe { std::mem::transmute(base + RVA_DEEP_CLONE) };
     let init_widget: InitWidgetFn = unsafe { std::mem::transmute(base + RVA_INIT_WIDGET) };
-    let assign_unique_id: AssignIdFn =
-        unsafe { std::mem::transmute(base + RVA_ASSIGN_UNIQUE_ID) };
+    let assign_unique_id: AssignIdFn = unsafe { std::mem::transmute(base + RVA_ASSIGN_UNIQUE_ID) };
     let insert_child: InsertChildFn = unsafe { std::mem::transmute(base + RVA_INSERT_CHILD) };
     let destroy_widget: DestroyWidget = unsafe { std::mem::transmute(base + RVA_DESTROY_WIDGET) };
     let refresh_text: RefreshText = unsafe { std::mem::transmute(base + RVA_UITEXT_REFRESH) };
@@ -543,7 +588,8 @@ unsafe fn clone_settings_button(
     // now that the clone is attached (the focus manager's bookkeeping stays right).
     let (_, focus) = unsafe { button_behaviours(base, cloned) };
     if focus != 0 && unsafe { *((focus + 0x40) as *const u8) } != 0 {
-        let set_focused: SetFocused = unsafe { std::mem::transmute(base + RVA_FOCUSABLE_SET_FOCUSED) };
+        let set_focused: SetFocused =
+            unsafe { std::mem::transmute(base + RVA_FOCUSABLE_SET_FOCUSED) };
         let _ = unsafe { set_focused(focus as *mut c_void, 0) };
     }
     cloned
@@ -568,7 +614,12 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
         let node_vt = unsafe { *(clone as *const usize) };
         if node_vt == unsafe { *(src as *const usize) } {
             for &(off, count_at) in widget_class_fields(base, node_vt) {
-                let (c, sv) = unsafe { (*((clone as usize + off) as *const usize), *((src as usize + off) as *const usize)) };
+                let (c, sv) = unsafe {
+                    (
+                        *((clone as usize + off) as *const usize),
+                        *((src as usize + off) as *const usize),
+                    )
+                };
                 if c != 0 && c == sv {
                     unsafe { empty_field(clone, off, count_at) };
                 }
@@ -576,13 +627,25 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
         }
         // Behaviours: a behaviour object shared with Settings is dropped from the clone's set; a
         // shared press-behaviour node or buffer is cleared in the clone's behaviour.
-        let (cset, sset) = unsafe { (*((clone as usize + 0x78) as *const usize), *((src as usize + 0x78) as *const usize)) };
+        let (cset, sset) = unsafe {
+            (
+                *((clone as usize + 0x78) as *const usize),
+                *((src as usize + 0x78) as *const usize),
+            )
+        };
         if cset != 0 && sset != 0 && cset != sset {
             let (carr, sarr) = unsafe { (*(cset as *const usize), *(sset as *const usize)) };
-            let n = usize::from(unsafe { *((cset + 8) as *const u16) }).min(usize::from(unsafe { *((sset + 8) as *const u16) })).min(16);
+            let n = usize::from(unsafe { *((cset + 8) as *const u16) })
+                .min(usize::from(unsafe { *((sset + 8) as *const u16) }))
+                .min(16);
             if carr != 0 && sarr != 0 && carr != sarr {
                 for i in 0..n {
-                    let (c, sb) = unsafe { (*((carr + i * 8) as *const usize), *((sarr + i * 8) as *const usize)) };
+                    let (c, sb) = unsafe {
+                        (
+                            *((carr + i * 8) as *const usize),
+                            *((sarr + i * 8) as *const usize),
+                        )
+                    };
                     if c == 0 {
                         continue;
                     }
@@ -594,7 +657,9 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
                     if sb != 0 && unsafe { *(sb as *const usize) } == cvt {
                         for &(off, _) in owned_fields(base, cvt) {
                             let cp = (c + off) as *mut usize;
-                            if unsafe { cp.read() } != 0 && unsafe { cp.read() } == unsafe { *((sb + off) as *const usize) } {
+                            if unsafe { cp.read() } != 0
+                                && unsafe { cp.read() } == unsafe { *((sb + off) as *const usize) }
+                            {
                                 unsafe { cp.write(0) };
                             }
                         }
@@ -614,7 +679,9 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
         if sc.is_null() || cc.is_null() {
             return;
         }
-        let kids = (unsafe { container_children(base, src) }, unsafe { container_children(base, clone) });
+        let kids = (unsafe { container_children(base, src) }, unsafe {
+            container_children(base, clone)
+        });
         if let (Some((sn, sp)), Some((cn, cp))) = kids {
             for i in 0..sn.min(cn) as usize {
                 unsafe { unshare(base, *sp.add(i), *cp.add(i), depth + 1) };
@@ -629,7 +696,6 @@ unsafe fn destroy_after_unshare(base: usize, src: *mut c_void, clone: *mut c_voi
     let destroy_widget: DestroyWidget = unsafe { std::mem::transmute(base + RVA_DESTROY_WIDGET) };
     unsafe { destroy_widget(clone) };
 }
-
 
 /// Every behaviour object of `node`'s subtree (`[w+0x78]` = behaviour set: `[set]` array,
 /// `u16 [set+8]` count), in order, at most `out.len()`.
@@ -720,7 +786,9 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
     if path == 0 || count == 0 || count > 32 {
         return (0, format!("path {path:#x} count {count}"));
     }
-    let ids: Vec<String> = (0..count).map(|i| format!("{:#x}", unsafe { *((path + i * 4) as *const u32) })).collect();
+    let ids: Vec<String> = (0..count)
+        .map(|i| format!("{:#x}", unsafe { *((path + i * 4) as *const u32) }))
+        .collect();
     type PathKey = unsafe extern "system" fn(usize, usize, *mut [u32; 2]);
     let path_key: PathKey = unsafe { std::mem::transmute(base + RVA_PATH_KEY) };
     let mut key = [0u32; 2];
@@ -729,10 +797,23 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
     let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     for (k, code) in [(0usize, 1u32), (1, 2)] {
         if keys[k].contains(&key) {
-            return (code, format!("path [{}] key {:#x}/{:#x}", ids.join(" "), key.0, key.1));
+            return (
+                code,
+                format!("path [{}] key {:#x}/{:#x}", ids.join(" "), key.0, key.1),
+            );
         }
     }
-    (3, format!("path [{}] key {:#x}/{:#x} (mods {:?}, settings {:?})", ids.join(" "), key.0, key.1, keys[0], keys[1]))
+    (
+        3,
+        format!(
+            "path [{}] key {:#x}/{:#x} (mods {:?}, settings {:?})",
+            ids.join(" "),
+            key.0,
+            key.1,
+            keys[0],
+            keys[1]
+        ),
+    )
 }
 
 fn store_behaviours(slots: &[AtomicUsize; MAX_BEHS], list: &[usize]) {
@@ -789,7 +870,11 @@ unsafe fn inject_entries(base: usize) -> bool {
     // The sidebar's focus group behaviour (the list panel's own behaviour set, exact vtable).
     let mut panel_behs = Vec::new();
     unsafe { collect_own_behaviours(stack_panel, &mut panel_behs) };
-    let group = panel_behs.iter().copied().find(|&b| unsafe { *(b as *const usize) } == base + VT_SP_FOCUS_GROUP).unwrap_or(0);
+    let group = panel_behs
+        .iter()
+        .copied()
+        .find(|&b| unsafe { *(b as *const usize) } == base + VT_SP_FOCUS_GROUP)
+        .unwrap_or(0);
     FOCUS_GROUP.store(group, Ordering::Release);
     BUTTONS[1].store(settings_btn as usize, Ordering::Release);
     let mut settings_behs = Vec::new();
@@ -809,7 +894,9 @@ unsafe fn inject_entries(base: usize) -> bool {
             if INJECT_DISABLED.load(Ordering::Acquire) {
                 break;
             }
-            let b = unsafe { clone_settings_button(base, stack_panel, settings_btn, settings_text, *hash, slot) };
+            let b = unsafe {
+                clone_settings_button(base, stack_panel, settings_btn, settings_text, *hash, slot)
+            };
             if b.is_null() {
                 break;
             }
@@ -861,7 +948,8 @@ unsafe fn inject_entries(base: usize) -> bool {
 
 /// Texts mods serve through the game's own text lookup: their own label hashes, or a stock key a mod overrides for
 /// a while (e.g. a prompt). Set with [`set_label`]; read without waiting by the lookup hook.
-static LABELS: std::sync::Mutex<Vec<(u32, &'static std::ffi::CStr)>> = std::sync::Mutex::new(Vec::new());
+static LABELS: std::sync::Mutex<Vec<(u32, &'static std::ffi::CStr)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// Dynamic UTF-8 texts (e.g. live radio station / song / artist names), stored in a fixed static ring buffer so
 /// pointers handed to the game's UI stay valid across many updates with zero heap leaks or use-after-free.
@@ -924,6 +1012,7 @@ pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
 /// Serves `text` for the game text key `hash` (None stops serving it, the game's own text returns).
 /// Needs the pause entries installed (they place the text-lookup hook).
 pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
+    let text = text.map(crate::i18n::translate_cstr);
     let mut l = LABELS.lock().unwrap_or_else(|e| e.into_inner());
     l.retain(|(h, _)| *h != hash);
     if let Some(t) = text {
@@ -931,7 +1020,11 @@ pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
     }
 }
 
-unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+unsafe extern "system" fn hook_text_lookup(
+    ctx: *mut c_void,
+    hash: u32,
+    flag: u32,
+) -> *const c_char {
     if let Some(m) = DYN_LABELS.get()
         && let Ok(d) = m.try_lock()
         && let Some(&(_, ptr)) = d.entries.iter().find(|(h, _)| *h == hash)
@@ -944,7 +1037,7 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
         return t.as_ptr();
     }
     if hash == HASH_MODS {
-        return c"Mod Settings".as_ptr();
+        return crate::i18n::translate_cstr(c"Mod Settings").as_ptr();
     }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;
@@ -954,8 +1047,33 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     unsafe { orig(ctx, hash, flag) }
 }
 
+/// Installs only the managed text-lookup hook needed by VISF's in-game UI.
+/// The legacy pause-menu entry and settings-screen hooks are not used by VISE.
+pub fn install_vise_text_lookup(base: usize) -> Result<(), String> {
+    let actual = unsafe {
+        std::slice::from_raw_parts(
+            (base + RVA_TEXT_LOOKUP) as *const u8,
+            PROLOGUE_TEXT_LOOKUP.len(),
+        )
+    };
+    if actual != PROLOGUE_TEXT_LOOKUP {
+        return Err("text lookup entry bytes differ from supported build".to_owned());
+    }
+    crate::host::detour(
+        base + RVA_TEXT_LOOKUP,
+        PROLOGUE_TEXT_LOOKUP,
+        hook_text_lookup as *const () as usize,
+        &ORIG_TEXT_LOOKUP,
+    )
+}
+
 /// `page host enter slot` (ticks every frame while a page is up).
-unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+unsafe extern "system" fn hook_page_enter(
+    host: *mut c_void,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> usize {
     type Orig = unsafe extern "system" fn(*mut c_void, usize, usize, usize) -> usize;
     let orig: Orig = unsafe { std::mem::transmute(ORIG_PAGE_HOST_ENTER.load(Ordering::Acquire)) };
     let ret = unsafe { orig(host, a1, a2, a3) };
@@ -965,7 +1083,10 @@ unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usiz
     }
     let page = unsafe { *((host as usize + 0x188) as *const u32) };
     if page == PAUSE_LANDING_PAGE_KEY && HOST_LOGS.fetch_add(1, Ordering::AcqRel) < 40 {
-        tracing::info!(host = format_args!("{:#x}", host as usize), "pause_menu: landing page host +0x48");
+        tracing::info!(
+            host = format_args!("{:#x}", host as usize),
+            "pause_menu: landing page host +0x48"
+        );
     }
     if page != PAUSE_LANDING_PAGE_KEY {
         return ret;
@@ -989,10 +1110,20 @@ unsafe extern "system" fn hook_page_enter(host: *mut c_void, a1: usize, a2: usiz
 }
 
 /// `page host exit slot`: the landing page leaves.
-unsafe extern "system" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
-    if !host.is_null() && unsafe { *((host as usize + 0x188) as *const u32) } == PAUSE_LANDING_PAGE_KEY {
+unsafe extern "system" fn hook_page_exit(
+    host: *mut c_void,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> usize {
+    if !host.is_null()
+        && unsafe { *((host as usize + 0x188) as *const u32) } == PAUSE_LANDING_PAGE_KEY
+    {
         if HOST_LOGS.fetch_add(1, Ordering::AcqRel) < 40 {
-            tracing::info!(host = format_args!("{:#x}", host as usize), "pause_menu: landing page host +0x50");
+            tracing::info!(
+                host = format_args!("{:#x}", host as usize),
+                "pause_menu: landing page host +0x50"
+            );
         }
         let base = IMAGE_BASE.load(Ordering::Acquire);
         if base != 0 && INJECT_DONE.load(Ordering::Acquire) {
@@ -1040,19 +1171,26 @@ fn focus_flags(base: usize, set: &[AtomicUsize; MAX_BEHS]) -> (bool, bool, usize
     (focused, hovered, n)
 }
 
-
 /// `launch node execute slot`. Every sidebar button shares one launch node (run of 12-06
 /// 13:56), so which button it is comes from the buttons' own focus flags at this moment: one of
 /// our entries focused (and stock Settings not) opens our screen and returns 1, as the title
 /// does for an app that is already open (`0x4032105`). The first launches are traced in the log.
-unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2: usize, a3: usize) -> usize {
+unsafe extern "system" fn hook_launch_node_exec(
+    node: *mut c_void,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> usize {
     let base = IMAGE_BASE.load(Ordering::Acquire);
     if !node.is_null() && base != 0 {
         let app = unsafe { *((node as usize + 0x20) as *const u32) };
         if app == APP_HASH_SETTINGS_MENU {
             let landing = PAUSE_LANDING_ACTIVE.load(Ordering::Acquire);
             let (mods, stock) = if landing {
-                (focus_flags(base, &ENTRY_BEHS[0]), focus_flags(base, &SETTINGS_BEHS))
+                (
+                    focus_flags(base, &ENTRY_BEHS[0]),
+                    focus_flags(base, &SETTINGS_BEHS),
+                )
             } else {
                 ((false, false, 0), (false, false, 0))
             };
@@ -1101,33 +1239,79 @@ pub fn install(base: usize) {
         return;
     }
     // SAFETY: the executable is mapped at `base`; reading its code bytes.
-    let actual = unsafe { std::slice::from_raw_parts((base + RVA_TEXT_LOOKUP) as *const u8, PROLOGUE_TEXT_LOOKUP.len()) };
+    let actual = unsafe {
+        std::slice::from_raw_parts(
+            (base + RVA_TEXT_LOOKUP) as *const u8,
+            PROLOGUE_TEXT_LOOKUP.len(),
+        )
+    };
     if actual != PROLOGUE_TEXT_LOOKUP {
-        tracing::warn!("pause entries: text lookup entry bytes differ (unsupported executable); nothing installed");
+        tracing::warn!(
+            "pause entries: text lookup entry bytes differ (unsupported executable); nothing installed"
+        );
         return;
     }
     let slots: [(&str, u32, usize, usize, &AtomicUsize); 3] = [
-        ("page enter", SLOT_PAGE_HOST_ENTER, EXP_PAGE_HOST_ENTER, hook_page_enter as *const () as usize, &ORIG_PAGE_HOST_ENTER),
-        ("page exit", SLOT_PAGE_HOST_EXIT, EXP_PAGE_HOST_EXIT, hook_page_exit as *const () as usize, &ORIG_PAGE_HOST_EXIT),
-        ("app launch", SLOT_LAUNCH_NODE_EXEC, EXP_LAUNCH_NODE_EXEC, hook_launch_node_exec as *const () as usize, &ORIG_LAUNCH_NODE_EXEC),
+        (
+            "page enter",
+            SLOT_PAGE_HOST_ENTER,
+            EXP_PAGE_HOST_ENTER,
+            hook_page_enter as *const () as usize,
+            &ORIG_PAGE_HOST_ENTER,
+        ),
+        (
+            "page exit",
+            SLOT_PAGE_HOST_EXIT,
+            EXP_PAGE_HOST_EXIT,
+            hook_page_exit as *const () as usize,
+            &ORIG_PAGE_HOST_EXIT,
+        ),
+        (
+            "app launch",
+            SLOT_LAUNCH_NODE_EXEC,
+            EXP_LAUNCH_NODE_EXEC,
+            hook_launch_node_exec as *const () as usize,
+            &ORIG_LAUNCH_NODE_EXEC,
+        ),
     ];
     for (name, slot, expected, _, _) in slots {
         // SAFETY: the slot lies inside the mapped executable.
         let v = unsafe { crate::host::read_slot(base + slot as usize) };
         if v != base + expected {
-            tracing::warn!("pause entries: {name} slot holds {v:#x}, not the expected function; nothing installed");
+            tracing::warn!(
+                "pause entries: {name} slot holds {v:#x}, not the expected function; nothing installed"
+            );
             return;
         }
     }
     use crate::native_screen as ns;
     let screen_detours: [(&str, usize, &[u8], usize, &AtomicUsize); 3] = [
-        ("settings tabs", ns::RVA_FILL_TABS, ns::PROLOGUE_FILL_TABS, ns::hook_fill_tabs as *const () as usize, &ns::ORIG_FILL_TABS),
-        ("settings rows", ns::RVA_FILL_ROWS, ns::PROLOGUE_FILL_ROWS, ns::hook_fill_rows as *const () as usize, &ns::ORIG_FILL_ROWS),
-        ("settings update", ns::RVA_SCREEN_UPDATE, ns::PROLOGUE_SCREEN_UPDATE, ns::hook_screen_update as *const () as usize, &ns::ORIG_SCREEN_UPDATE),
+        (
+            "settings tabs",
+            ns::RVA_FILL_TABS,
+            ns::PROLOGUE_FILL_TABS,
+            ns::hook_fill_tabs as *const () as usize,
+            &ns::ORIG_FILL_TABS,
+        ),
+        (
+            "settings rows",
+            ns::RVA_FILL_ROWS,
+            ns::PROLOGUE_FILL_ROWS,
+            ns::hook_fill_rows as *const () as usize,
+            &ns::ORIG_FILL_ROWS,
+        ),
+        (
+            "settings update",
+            ns::RVA_SCREEN_UPDATE,
+            ns::PROLOGUE_SCREEN_UPDATE,
+            ns::hook_screen_update as *const () as usize,
+            &ns::ORIG_SCREEN_UPDATE,
+        ),
     ];
     for (name, rva, expected, _, _) in screen_detours {
         // SAFETY: the executable is mapped at `base`; reading its code bytes.
-        let actual = unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) };
+        let actual =
+            unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) };
         if actual != expected {
             tracing::warn!("pause entries: {name} entry bytes differ; nothing installed");
             return;
@@ -1136,7 +1320,9 @@ pub fn install(base: usize) {
     // SAFETY: the slot lies inside the mapped executable.
     let exit_slot = unsafe { crate::host::read_slot(base + ns::SLOT_SETTINGS_APP_EXIT as usize) };
     if exit_slot != base + ns::EXP_SETTINGS_APP_EXIT {
-        tracing::warn!("pause entries: settings-app exit slot holds {exit_slot:#x}; nothing installed");
+        tracing::warn!(
+            "pause entries: settings-app exit slot holds {exit_slot:#x}; nothing installed"
+        );
         return;
     }
     IMAGE_BASE.store(base, Ordering::Release);
@@ -1149,11 +1335,21 @@ pub fn install(base: usize) {
     }
     ns::ORIG_SETTINGS_APP_EXIT.store(base + ns::EXP_SETTINGS_APP_EXIT, Ordering::Release);
     // SAFETY: verified slot above; no executable threads run yet.
-    if let Err(e) = unsafe { crate::host::write_slot(base + ns::SLOT_SETTINGS_APP_EXIT as usize, ns::hook_settings_app_exit as *const () as usize) } {
+    if let Err(e) = unsafe {
+        crate::host::write_slot(
+            base + ns::SLOT_SETTINGS_APP_EXIT as usize,
+            ns::hook_settings_app_exit as *const () as usize,
+        )
+    } {
         tracing::warn!("pause entries: failed to hook the settings-app exit: {e}");
         return;
     }
-    if let Err(e) = crate::host::detour(base + RVA_TEXT_LOOKUP, PROLOGUE_TEXT_LOOKUP, hook_text_lookup as *const () as usize, &ORIG_TEXT_LOOKUP) {
+    if let Err(e) = crate::host::detour(
+        base + RVA_TEXT_LOOKUP,
+        PROLOGUE_TEXT_LOOKUP,
+        hook_text_lookup as *const () as usize,
+        &ORIG_TEXT_LOOKUP,
+    ) {
         tracing::warn!("pause entries: failed to hook the text lookup: {e}");
         return;
     }
@@ -1172,5 +1368,8 @@ pub fn install(base: usize) {
         swapped.push((slot, base + expected));
         placed += 1;
     }
-    tracing::info!(mod_tabs = switches::tabs().len(), "pause entries: {placed}/8 hooks placed");
+    tracing::info!(
+        mod_tabs = switches::tabs().len(),
+        "pause entries: {placed}/8 hooks placed"
+    );
 }
