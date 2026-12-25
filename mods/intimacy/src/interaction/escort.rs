@@ -124,6 +124,30 @@ fn client_must_stay_on_foot(phase: SolicitPhase, now_ms: u64, hold_until_ms: u64
     )
 }
 
+/// True once the client has stepped out for a street encounter and must stay on foot until we
+/// explicitly board him for the drive to the secluded spot. Covers the period right after
+/// `TASK_LEAVE_VEHICLE` in `ClientWalkingToPlayer`, where the taxi script still re-attaches a
+/// native `TASK_ENTER_VEHICLE` and otherwise drags him back into the car.
+fn client_on_foot_guard_active(
+    phase: SolicitPhase,
+    in_original_vehicle: bool,
+    now_ms: u64,
+    hold_until_ms: u64,
+) -> bool {
+    client_must_stay_on_foot(phase, now_ms, hold_until_ms)
+        || (phase == SolicitPhase::ClientWalkingToPlayer && !in_original_vehicle)
+}
+
+/// In `FollowToCar`, only a boarding command issued by us (`client_boarding_seat.is_some()`) may
+/// put the client into the car; a leftover native `TASK_ENTER_VEHICLE` must be aborted instead.
+fn native_entry_premature_in_follow_to_car(
+    in_original_vehicle: bool,
+    native_entering: bool,
+    our_boarding_pending: bool,
+) -> bool {
+    !in_original_vehicle && native_entering && !our_boarding_pending
+}
+
 fn client_entry_needs_abort(
     must_stay_on_foot: bool,
     in_original_vehicle: bool,
@@ -7027,10 +7051,17 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 "intimacy[escort]: configured client ped={c_ped:#x} with Taxi neutral rel=0x{rb:08x}->0x{ra:08x} block_events={blk}"
             );
         }
-        let must_stay_on_foot =
-            client_must_stay_on_foot(st.solicit, now_ms, st.client_on_foot_hold_until_ms);
+        let client_vehicle = ped_current_vehicle(c_ped);
+        // Once the client has stepped out in ClientWalkingToPlayer, the game's taxi script keeps
+        // re-attaching a native TASK_ENTER_VEHICLE to him; without suppression here he oscillates
+        // between Lucia and the car and finally boards on his own before the deal closes.
+        let must_stay_on_foot = client_on_foot_guard_active(
+            st.solicit,
+            client_vehicle == Some(c_veh),
+            now_ms,
+            st.client_on_foot_hold_until_ms,
+        );
         if must_stay_on_foot {
-            let client_vehicle = ped_current_vehicle(c_ped);
             let entering_vehicle = matches!(
                 unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) },
                 0 | 1
@@ -7048,17 +7079,30 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 native_entering,
             ) {
                 if st.last_reentry_cancel_ms == 0
-                    || now_ms.saturating_sub(st.last_reentry_cancel_ms) >= 900
+                    || now_ms.saturating_sub(st.last_reentry_cancel_ms) >= 180
                 {
                     st.last_reentry_cancel_ms = now_ms;
-                    let (blocked, cleared) = unsafe {
+                    let (blocked, cleared, hard_cleared) = unsafe {
                         (
                             set_ped_blocking_non_temp_events_locked(c_ped, true),
                             clear_ped_tasks_primary_locked(c_ped, true, true, true, true),
+                            clear_ped_tasks_real_locked(c_ped),
                         )
                     };
+                    // Reassert the on-foot interaction task immediately; otherwise the game's
+                    // script re-attaches TASK_ENTER_VEHICLE on the very next tick and pulls the
+                    // client several metres toward the car between two abort ticks.
+                    if matches!(
+                        st.solicit,
+                        SolicitPhase::ClientWaiting | SolicitPhase::Negotiating
+                    ) && let Some(player) = local_player_ped()
+                    {
+                        unsafe {
+                            let _ = task_turn_ped_to_face_entity_locked(c_ped, player, 300_000);
+                        }
+                    }
                     tracing::info!(
-                        "intimacy[escort]: aborting unwanted vehicle entry ped={c_ped:#x} script={entering_vehicle} native={native_entering} blocked={blocked} clear_requested={cleared}"
+                        "intimacy[escort]: aborting unwanted vehicle entry ped={c_ped:#x} script={entering_vehicle} native={native_entering} blocked={blocked} clear_requested={cleared} hard_cleared={hard_cleared}"
                     );
                 }
             } else if client_vehicle == Some(c_veh)
@@ -7292,10 +7336,35 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             SolicitPhase::FollowToCar => {
                 // Poll real the Xbox title `GET_SCRIPT_TASK_STATUS(..., 0x30)` (`0x044F_5070`) for both peds.
-                let client_enter_st =
+                let mut client_enter_st =
                     unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) };
-                let client_entering = matches!(client_enter_st, 0 | 1)
-                    || is_ped_task_active_in_primary_tree(c_ped, TASK_TYPE_ENTER_VEHICLE);
+                let mut native_entering =
+                    is_ped_task_active_in_primary_tree(c_ped, TASK_TYPE_ENTER_VEHICLE);
+                // The taxi script's native TASK_ENTER_VEHICLE can survive the negotiation hold and
+                // immediately drag the client back into his car the moment we stop aborting it.
+                // Only our own `client boarding` command is allowed to put him in the vehicle.
+                if native_entry_premature_in_follow_to_car(
+                    ped_current_vehicle(c_ped) == Some(c_veh),
+                    native_entering,
+                    st.client_boarding_seat.is_some(),
+                ) && (st.last_reentry_cancel_ms == 0
+                    || now_ms.saturating_sub(st.last_reentry_cancel_ms) >= 180)
+                {
+                    st.last_reentry_cancel_ms = now_ms;
+                    unsafe {
+                        let _ = set_ped_blocking_non_temp_events_locked(c_ped, true);
+                        let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
+                        let _ = clear_ped_tasks_real_locked(c_ped);
+                    }
+                    client_enter_st =
+                        unsafe { get_script_task_status_locked(c_ped, TASK_ID_ENTER_VEHICLE) };
+                    native_entering =
+                        is_ped_task_active_in_primary_tree(c_ped, TASK_TYPE_ENTER_VEHICLE);
+                    tracing::info!(
+                        "intimacy[escort]: aborting premature native vehicle entry in FollowToCar ped={c_ped:#x} status_0x30={client_enter_st} native={native_entering}"
+                    );
+                }
+                let client_entering = matches!(client_enter_st, 0 | 1) || native_entering;
                 st.client_enter_task_active = client_entering;
 
                 let player_opt = local_player_ped();
@@ -8388,6 +8457,56 @@ mod tests {
         assert!(!client_entry_needs_abort(true, false, false, false));
         assert!(!client_entry_needs_abort(false, false, false, true));
         assert!(!client_entry_needs_abort(true, true, false, true));
+    }
+
+    #[test]
+    fn on_foot_guard_starts_as_soon_as_client_steps_out() {
+        assert!(client_on_foot_guard_active(
+            SolicitPhase::ClientWalkingToPlayer,
+            false,
+            1_000,
+            0
+        ));
+        assert!(!client_on_foot_guard_active(
+            SolicitPhase::ClientWalkingToPlayer,
+            true,
+            1_000,
+            0
+        ));
+        assert!(!client_on_foot_guard_active(
+            SolicitPhase::ClientApproaching,
+            true,
+            1_000,
+            0
+        ));
+        assert!(client_on_foot_guard_active(
+            SolicitPhase::ClientWaiting,
+            false,
+            1_000,
+            0
+        ));
+        assert!(!client_on_foot_guard_active(
+            SolicitPhase::FollowToCar,
+            false,
+            1_000,
+            0
+        ));
+    }
+
+    #[test]
+    fn follow_to_car_rejects_native_reentry_before_our_boarding_command() {
+        assert!(native_entry_premature_in_follow_to_car(
+            false, true, false
+        ));
+        assert!(!native_entry_premature_in_follow_to_car(
+            false, true, true
+        ));
+        assert!(!native_entry_premature_in_follow_to_car(
+            false, false, false
+        ));
+        assert!(!native_entry_premature_in_follow_to_car(
+            true, true, false
+        ));
     }
 
     #[test]

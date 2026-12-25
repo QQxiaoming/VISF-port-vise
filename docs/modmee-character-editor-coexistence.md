@@ -518,3 +518,14 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - `undress.rs`：`refresh_restore_snapshot_from_look()` 拒绝采纳服装件数少于当前 snapshot 的收缩 look，只采纳同等或更完整的 Modmee 换装。
   - **387 + 12 + 10** 单测通过，release 0 警告。
 - 验证要点：重启后脱衣三选项循环回到 Clothed 时应恢复 Modmee 的 3 件定制服装（Strapless Mini Dress / Ankle Strap Stilettos / Bikini Bottoms & Leggings 2），`visf.log` 不再出现 `replayed Modmee look token ... 0 still missing` 后紧跟 `2 managed piece(s)` 的收缩恢复，`vise.log` 无 `plugin tick faulted`。
+
+## 25. 压制街舞客户下车后残留的原生进车任务（2026-12-25 21:55）
+
+- 日志证据（§24 部署 `42C35911...` 后，`visf.log` 13:47:49–13:48:52 UTC）：客户 `0x26268b0c0` 13:47:53 `TASK_LEAVE_VEHICLE ok=true` 成功下车，但 13:47:59–13:48:08 期间 `escort-diag` 持续 `native_enter=true`，我方每 ~0.9s 发一次 `aborting unwanted vehicle entry`，客户与玩家距离仍反复在 `1.39m → 7.81m → 1.62m → 0.49m → 8.79m` 间振荡；13:48:09 进入 `FollowToCar` 后停止 abort，客户随即由残留的原生 `TASK_ENTER_VEHICLE` 带回原车（`current_veh=Some(0x262d79140)`，且无我方 `client boarding` 日志）。
+- 根因：游戏 taxi 脚本在客户下车后仍持续重挂原生 `TASK_ENTER_VEHICLE`；`client_must_stay_on_foot()` 只覆盖 `ClientWaiting | Negotiating`，`ClientWalkingToPlayer` 下车后处于压制真空；900ms 的 abort 节流又被脚本在两次清理之间重新拉车，且 `FollowToCar` 把 `native_enter` 直接当作客户已开始上车，跳过了我方引导的 `walk slowly to vehicle approach` → `client boarding` 流程。
+- 修复（`mods/intimacy/src/interaction/escort.rs`）：
+  - 新增 `client_on_foot_guard_active()`：`ClientWalkingToPlayer` 一旦下车（`ped_current_vehicle != Some(c_veh)`）即纳入进车压制，直到我方在 `FollowToCar` 明确下达 boarding 命令。
+  - abort 节流从 900ms 降到 180ms，并追加 `clear_ped_tasks_real_locked()`；在 `ClientWaiting | Negotiating` 清理后立即重发 `TASK_TURN_PED_TO_FACE_ENTITY` 占据主任务树，阻止脚本在同一帧重挂进车任务。
+  - 新增 `native_entry_premature_in_follow_to_car()`：`FollowToCar` 中若客户尚未进入原车、没有我方 `client_boarding_seat`、却出现原生进车任务，则先 abort 再走我方接近车辆与登车流程。
+  - 新增 2 个回归单测，**389 + 12 + 10** 单测通过，release 0 警告。
+- 验证要点：重启后街舞客户下车应稳定走到 Lucia 面前（`client_dist < 2.8m` 后不再被拉回 7–9m），谈妥后 `visf.log` 出现 `client walking slowly to vehicle approach` 与 `client boarding`，而非无 boarding 日志直接 `current_veh=Some`。
