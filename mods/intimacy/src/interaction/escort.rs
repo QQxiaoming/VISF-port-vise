@@ -3857,6 +3857,9 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
     }
     if recovery != DanceOutfitRecovery::None {
         st.solo_outfit = SoloOutfitStage::Clothed;
+        if let Some(player) = local_player_ped() {
+            crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::SoloCycle);
+        }
     }
 }
 
@@ -3979,6 +3982,14 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     if add_cooldown && veh != 0 {
         st.declined_vehs.retain(|&(_, until)| now_ms < until);
         st.declined_vehs.push((veh, now_ms.saturating_add(60_000)));
+    }
+    // Final exit point of the street client clothing flow: restore the entry baseline (if this
+    // was the outermost active scope) and hand ownership back to Modmee.
+    if ped != 0 {
+        crate::outfit_scope::exit(ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    }
+    if let Some(player) = local_player_ped() {
+        crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
     }
     let walk_up = st.walk_up_handle.take();
     if let Some(handle) = walk_up {
@@ -4694,6 +4705,12 @@ pub fn tick_frame(
         }
     };
     if let Some((c_ped, c_veh, naked, target)) = launch_req {
+        // Entry point of the street client clothing flow: take ownership of both actors' outfits
+        // before the scene strips anyone, so Modmee cannot rewrite them mid-encounter.
+        if let Some(player) = local_player_ped() {
+            crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+        }
+        crate::outfit_scope::enter(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
         if crate::start_escort_scene(c_ped, c_veh, naked, target) {
             if let Ok(mut st) = STATE.lock() {
                 st.solicit = SolicitPhase::InScene;
@@ -6038,6 +6055,11 @@ fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
         SoloOutfitStage::TopOff => SoloOutfitStage::FullNude,
         SoloOutfitStage::FullNude => SoloOutfitStage::Clothed,
     };
+    // First strip is the entry point of the three-state cycle: capture the current Modmee outfit
+    // before any REQ_ADD happens; intermediate TopOff <-> FullNude switches keep that baseline.
+    if previous == SoloOutfitStage::Clothed && st.solo_outfit != SoloOutfitStage::Clothed {
+        crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::SoloCycle);
+    }
     match st.solo_outfit {
         SoloOutfitStage::Clothed => {
             undress::clear_strip_target(player);
@@ -6048,6 +6070,7 @@ fn cycle_solo_outfit(st: &mut EscortState, player: usize) {
                 undress::request_restore_all();
                 undress::request_toast("OUTFIT", "Outfit restored", 2.0);
             }
+            crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::SoloCycle);
         }
         SoloOutfitStage::TopOff => {
             undress::request_strip(player, StripLevel::Top, true);
@@ -11477,6 +11500,14 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
         st.declined_vehs.retain(|&(_, until)| now_ms < until);
         st.declined_vehs.push((veh, now_ms.saturating_add(60_000)));
     }
+    // Final exit point of the street client clothing flow: restore the entry baseline (if this
+    // was the outermost active scope) and hand ownership back to Modmee.
+    if ped != 0 {
+        crate::outfit_scope::exit(ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    }
+    if let Some(player) = local_player_ped() {
+        crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    }
     let walk_up = st.walk_up_handle.take();
     if let Some(handle) = walk_up {
         if st.solicit == SolicitPhase::Negotiating {
@@ -11911,6 +11942,12 @@ pub fn tick_frame(
         }
     };
     if let Some((c_ped, c_veh, naked, target)) = launch_req {
+        // Entry point of the street client clothing flow: take ownership of both actors' outfits
+        // before the scene strips anyone, so Modmee cannot rewrite them mid-encounter.
+        if let Some(player) = local_player_ped() {
+            crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+        }
+        crate::outfit_scope::enter(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
         if crate::start_escort_scene(c_ped, c_veh, naked, target) {
             if let Ok(mut st) = STATE.lock() {
                 st.solicit = SolicitPhase::InScene;

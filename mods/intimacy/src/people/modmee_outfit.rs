@@ -156,6 +156,25 @@ fn store_look(look: ModmeeLook, preserve_existing: bool) {
     }
 }
 
+/// Last successful Modmee look token for `ped` (unchanged while `ped` is inside a VISF flow).
+pub(crate) fn current_look(ped: usize) -> Option<ModmeeLook> {
+    let now_ms = crate::now_ms();
+    LOOKS.lock().ok()?.iter().find(|l| {
+        l.ped == ped
+            && now_ms.saturating_sub(l.captured_ms) <= LOOK_MAX_AGE_MS
+            && replay_token_valid(l)
+    }).copied()
+}
+
+/// Re-arms the exact Modmee look recorded at flow entry so the restore poll replays it once
+/// atomically when the flow exits.
+pub(crate) fn arm_look_replay(look: ModmeeLook) {
+    if !modmee_loaded() || !replay_token_valid(&look) {
+        return;
+    }
+    store_look(look, false);
+}
+
 /// Last successful Modmee look token for `ped`, replayed at most once per restore cycle.
 /// A fresh foreign `APPLY_OUTFIT` or `clear_ped_state` re-arms the replay.
 pub(crate) fn take_look_replay(ped: usize, now_ms: u64) -> Option<ModmeeLook> {

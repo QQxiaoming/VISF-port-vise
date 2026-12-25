@@ -1485,9 +1485,15 @@ pub fn cycle_flirt_companion_outfit() -> bool {
     let is_female = true;
     st.adopted_flirt_outfit_stage =
         next_flirt_companion_outfit_stage(st.adopted_flirt_outfit_stage);
+    // First strip is the entry point of the companion's three-state cycle: capture her current
+    // Modmee outfit before any REQ_ADD happens; intermediate states keep that baseline.
+    if st.adopted_flirt_outfit_stage == 1 {
+        crate::outfit_scope::enter(ped, crate::outfit_scope::OutfitScopeKind::CompanionCycle);
+    }
     match st.adopted_flirt_outfit_stage {
         0 => {
             crate::undress::request_restore_ped(ped);
+            crate::outfit_scope::exit(ped, crate::outfit_scope::OutfitScopeKind::CompanionCycle);
             crate::undress::request_toast("OUTFIT", "Outfit restored", 2.0);
         }
         1 => {
@@ -2449,6 +2455,10 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
                 && companion_outfit_enabled(st.active_spec.is_male())
             {
                 crate::undress::request_restore_ped(ped);
+                crate::outfit_scope::exit(
+                    ped,
+                    crate::outfit_scope::OutfitScopeKind::CompanionCycle,
+                );
             }
             crate::undress::clear_ped_nude_profile(ped);
         }

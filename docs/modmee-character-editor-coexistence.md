@@ -529,3 +529,22 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - 新增 `native_entry_premature_in_follow_to_car()`：`FollowToCar` 中若客户尚未进入原车、没有我方 `client_boarding_seat`、却出现原生进车任务，则先 abort 再走我方接近车辆与登车流程。
   - 新增 2 个回归单测，**389 + 12 + 10** 单测通过，release 0 警告。
 - 验证要点：重启后街舞客户下车应稳定走到 Lucia 面前（`client_dist < 2.8m` 后不再被拉回 7–9m），谈妥后 `visf.log` 出现 `client walking slowly to vehicle approach` 与 `client boarding`，而非无 boarding 日志直接 `current_veh=Some`。
+
+## 26. 显式流程级服装事务边界（2026-12-26 00:55）
+
+- 需求边界：Modmee 可在 VISF 流程外自由修改角色衣物；每个 VISF 流程的**最初进入点（第一次脱衣）**记录当前衣物与 Modmee Look 作为不可变基线，进入后直到**最后退出点**前完全由 VISF 独占服装所有权（三态切换、街头切换、工作切换的中间态不再受 Modmee 改动），退出时原子恢复进入基线并交还 Modmee。
+- 新增 `mods/intimacy/src/people/outfit_scope.rs`：
+  - `OutfitScopeKind::{SoloCycle, CompanionCycle, StreetEscort, ClubShift}`；`enter()`/`exit()` 幂等，按 `(ped, kind)` 维护活跃 scope 栈，允许嵌套（例如上班期间的 SoloCycle、VIP 场景期间的 ClubShift）。
+  - 仅最外层 scope 进入时捕获 `worn_pieces(ped)` + `modmee_outfit::current_look(ped)` 作为基线并加 `OUTFIT_LOCKED_PEDS`；中间 state 切换与嵌套 scope 不覆盖基线。
+  - 仅最后一个 scope 退出时执行 `arm_look_replay(baseline.look)` + `request_restore_outfit_snapshot(ped, &baseline.pieces)`，由既有 restore poll 原子重放 Modmee Look 并确认完整基线。
+- 仲裁改动（`undress.rs`）：
+  - `hook_apply_outfit` 的共存放行改为 `modmee_loaded() && !outfit_scope::is_scoped(ped)`，拒绝条件改为 `(locked || scoped) && !ours`，确保即使 `OUTFIT_LOCKED_PEDS` 被常规恢复流程清空，只要 scope 未退出仍不让 Modmee 改写衣物。
+  - `enforce_keep_stripped` 的 Modmee Look 重放增加 `!outfit_scope::is_scoped(ped)`，避免流程内重放把已剥离的衣物穿回。
+  - `modmee_outfit.rs` 新增 `current_look()` 与 `arm_look_replay()`。
+- 流程锚点：
+  - 三态切换（Lucia）：`escort.rs::cycle_solo_outfit()` Clothed→TopOff 进入、FullNude→Clothed 退出；`stop_dance_inner()` 恢复原衣时退出。
+  - 三态切换（女性同伴）：`bootycall.rs::cycle_flirt_companion_outfit()` stage 0→1 进入、→0 退出；`cleanup_all_locked()` 遣散时退出。
+  - 街头客户流程：`escort.rs::tick_frame()` 场景 launch 前对 Lucia/client 进入；`release_client_inner()` 最终退出。
+  - 俱乐部工作流程：`strip_club.rs` 上班（`ON_SHIFT_FLAG` / `reapply_shift_outfit` / 舞台装重申）进入；`clock_out_inner()` 下班退出。
+- 新增 2 个 scope 转换纯函数单测，**391 + 12 + 10** 单测通过，release 0 警告。
+- 验证要点：`visf.log` 的 `intimacy[outfit-scope]: entered` / `exited` 在各流程首末点成对出现；流程内 `modmee.log` 不再出现 `dress gate: wheel ... changes` 改写我方已剥离衣物；退出时出现 `replayed Modmee look token` 与完整基线恢复。

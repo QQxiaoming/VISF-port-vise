@@ -68,6 +68,8 @@ mod person_capture;
 mod strangers_photo;
 #[path = "people/modmee_outfit.rs"]
 mod modmee_outfit;
+#[path = "people/outfit_scope.rs"]
+mod outfit_scope;
 #[path = "people/undress.rs"]
 mod undress;
 

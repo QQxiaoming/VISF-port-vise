@@ -1683,6 +1683,7 @@ pub fn reapply_shift_outfit(player: usize) {
     }
     match st.shift_outfit {
         ShiftOutfit::StageLingerie => {
+            crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::ClubShift);
             undress::request_strip(player, StripLevel::StageLingerie, true);
             st.pending_reapply_shift_outfit_at_ms = 0;
         }
@@ -2557,6 +2558,11 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
         );
         // Restore original street outfit cleanly on clock-out.
         undress::request_restore_all();
+        // Final exit point of the club shift clothing flow: restore the entry baseline captured
+        // before the shift and hand ownership back to Modmee.
+        if let Some(player) = player {
+            crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::ClubShift);
+        }
     }
     st.phase = ClubPhase::OffShift;
     st.shift_outfit = ShiftOutfit::KeepCurrent;
@@ -2897,6 +2903,9 @@ pub fn tick_frame(
                             }
                         }
                         ON_SHIFT_FLAG.store(true, Ordering::Release);
+                        // Entry point of the club shift clothing flow: capture Lucia's current
+                        // Modmee outfit before any stage/strip changes take place.
+                        crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::ClubShift);
                         bbc_mods::set_club_stage_unlock(true);
                         clear_player_jump_climb_ped_flags(player);
                         if outfit == ShiftOutfit::StageLingerie {
@@ -3295,6 +3304,7 @@ pub fn tick_frame(
                     | ClubPhase::OnNine1NineStage
             ) && st.shift_outfit == ShiftOutfit::StageLingerie
             {
+                crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::ClubShift);
                 undress::request_strip(player, StripLevel::StageLingerie, true);
             }
         }

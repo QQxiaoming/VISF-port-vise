@@ -327,7 +327,7 @@ fn with_allowed_outfit_apply<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-fn add_outfit_locked_ped(ped: usize) {
+pub(crate) fn add_outfit_locked_ped(ped: usize) {
     if ped == 0 {
         return;
     }
@@ -345,6 +345,11 @@ fn clear_outfit_locked_ped(ped: usize) {
         return;
     }
     for slot in &OUTFIT_LOCKED_PEDS { let _ = slot.compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire); }
+}
+
+/// Releases the ownership lock when an outfit scope exits without a baseline to restore.
+pub(crate) fn clear_scope_lock(ped: usize) {
+    clear_outfit_locked_ped(ped);
 }
 
 fn clear_all_outfit_locked_peds() {
@@ -2966,7 +2971,11 @@ fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
         // Preferred coexistence restore: replay the exact Modmee Look12 token recorded before we
         // stripped this ped (one atomic APPLY_OUTFIT, including custom layered garments that
         // REQ_ADD cannot create). If it restores the whole snapshot we are done with zero flicker.
-        if allow_modmee_look_replay && modmee_loaded() && try_replay_modmee_look(ped, &snapshot, now_ms) {
+        if allow_modmee_look_replay
+            && !crate::outfit_scope::is_scoped(ped)
+            && modmee_loaded()
+            && try_replay_modmee_look(ped, &snapshot, now_ms)
+        {
             continue;
         }
         let coexist = modmee_loaded();
@@ -4216,8 +4225,12 @@ pub extern "win64" fn hook_apply_outfit(
     // front-chains its dress gate lazily after our hooks are installed, so COEXIST_ACTIVE stays
     // false and blocking its APPLY_OUTFIT made the game's original outfit flash through and
     // prevented Modmee's look from being restored at clock-out.
-    let coexist_apply = outfit_apply_coexist_allow(locked, ours, modmee_loaded());
-    if locked && !ours && !coexist_apply {
+    // Inside a VISF clothing flow we own the ped's outfit: veto foreign dress-gate applies so
+    // Modmee cannot rewrite the outfit between intermediate states. Outside any flow, Modmee is
+    // free to change the appearance and we only observe its look for the next flow's baseline.
+    let scoped = crate::outfit_scope::is_scoped(ped);
+    let coexist_apply = outfit_apply_coexist_allow(locked, ours, modmee_loaded() && !scoped);
+    if (locked || scoped) && !ours && !coexist_apply {
         let n = BLOCKED_OUTFIT_APPLIES.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
             let (id, filed, kind) = if is_valid_ptr(appearance) {
@@ -4259,7 +4272,7 @@ pub extern "win64" fn hook_apply_outfit(
         // Record Modmee's exact Look12 token and both outfit descriptors so a later restore
         // can replay it atomically without reading stale/garbage/`-1` stack slots.
         crate::modmee_outfit::note_foreign_apply(
-            ped, appearance, mode, a4, a5, a6, a7, a8, crate::now_ms(), locked,
+            ped, appearance, mode, a4, a5, a6, a7, a8, crate::now_ms(), locked || scoped,
         );
     }
     if coexist_apply && result != 0 {
