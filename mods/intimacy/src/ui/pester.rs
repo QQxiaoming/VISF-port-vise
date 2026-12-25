@@ -1971,11 +1971,6 @@ pub fn active_match_prompt_label() -> Option<String> {
     Some(bbc_mods::i18n::translate_owned(&format!("Message {} on WhatUp!", p.display_name)))
 }
 
-pub fn is_strangers_deck_open() -> bool {
-    crate::strangers::enabled() && !is_lucia_mode() && STRANGERS_MODE.load(Ordering::Acquire)
-        && VIEW_STATE.load(Ordering::Acquire) == PesterView::Swiping as u8
-        && is_cellphone_active()
-}
 
 /// Native Like/Accept on a stranger's card: the first press asks, the second one removes her.
 pub fn on_remove_pressed(now_ms: u64) {
@@ -2847,7 +2842,7 @@ pub fn tick() {
 
     if is_open()
         && CARD_NOTIFY_FRAMES
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
                 (frames != 0).then_some(frames - 1)
             })
             .is_ok()
@@ -2873,7 +2868,7 @@ pub fn tick() {
     }
     if is_open()
         && MATCH_NOTIFY_FRAMES
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |frames| {
                 (frames != 0).then_some(frames - 1)
             })
             .is_ok()

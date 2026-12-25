@@ -325,19 +325,6 @@ pub const ENTRY_COMPUTE_SPEECH_TIMER_ID: &[u8] = &[
     0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x8B, 0x49, 0x60,
 ];
 
-/// Rockstar's native UI modal pause-request token API (verified at `0x1428BB4CA` & `0x14289D532`):
-/// - `fwTimer::AddPauseRequest(u8 kind=1) -> PauseToken*` (`0x1422269B0`): sets `[0x147446278] |= 1`
-///   so ALL 473 engine pause checks (physics, audio, `CAnimScene`, `CConversation`, `scrThread`,
-///   `GET_GAME_TIMER`) pause cleanly while Channel 7 `ModalDialogFeed` UI remains 100% interactive.
-/// - `fwTimer::RemovePauseRequest(PauseToken** token_ptr)` (`0x1459A31D0`): releases the token and
-///   zeroes `*token_ptr`.
-pub const RVA_TIMER_ADD_PAUSE_REQ: usize = 0x0222_69B0;
-pub const ENTRY_TIMER_ADD_PAUSE_REQ: &[u8] =
-    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xCB];
-pub const RVA_TIMER_REMOVE_PAUSE_REQ: usize = 0x059A_31D0;
-pub const ENTRY_TIMER_REMOVE_PAUSE_REQ: &[u8] =
-    &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3D];
-
 /// `audNorthAudioEngine` timer group flags & clocks (`0x14AA31A68 + g*0x20`, verified in
 /// `audSoundManager::UpdateTimers` `0x14043CD60` & `audNorthAudioEngine::UnPause` `0x140A78620`).
 pub const RVA_AUDIO_TIMER_GRP0_SCALE: usize = 0x0AA3_1A78;
@@ -764,33 +751,6 @@ pub const ENTRY_CLEAR_PED_TASKS_IMM_REAL: &[u8] = &[
 pub const RVA_STOP_ANIM_TASK: usize = 0x044E_C5A0;
 pub const ENTRY_STOP_ANIM_TASK: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x60,
-];
-
-/// Feed manager guard and pointer shared by the remaining native Modal Dialog path.
-pub const RVA_FEED_GUARD: usize = 0x074F_6B00;
-pub const RVA_FEED_OBJ_PTR: usize = 0x078A_EF28;
-
-/// the Xbox title native Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) verified against 1.0.2.1:
-/// - `ModalItemCtor(item_0xf8)` (`0x14237F610`): initializes the 0xF8-byte `ModalDialogItem` & 8 button slots.
-/// - `PostModalDialog(feed_mgr, item_0xf8) -> u32 handle` (`0x14225CCB0`): posts Channel 7 modal dialog.
-/// - `DismissFeedItem(feed_mgr, channel=7, handle)` (`0x14225D290`): dismisses the modal cleanly by handle.
-/// - `UIEventBus::Dispatch(bus, uiEvent*)` (`0x14224CD60`): delivers `UI_EVENT_CHANNEL_FEED` (`channel == 0`)
-///   button presses (`FeedAccept`, `FeedOption`, `FeedBack`, `FeedOptionAlt`) from keyboard/mouse & controller.
-pub const RVA_MODAL_ITEM_CTOR: usize = 0x0237_F610;
-pub const ENTRY_MODAL_ITEM_CTOR: &[u8] = &[
-    0x56, 0x48, 0x83, 0xEC, 0x20, 0xBA, 0x07, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE,
-];
-pub const RVA_FEED_POST_MODAL: usize = 0x0225_CCB0;
-pub const ENTRY_FEED_POST_MODAL: &[u8] = &[
-    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0xB9, 0xF8, 0x00, 0x00, 0x00,
-];
-pub const RVA_FEED_DISMISS: usize = 0x0225_D290;
-pub const ENTRY_FEED_DISMISS: &[u8] = &[
-    0x48, 0x83, 0xEC, 0x38, 0x48, 0x8D, 0x44, 0x24, 0x20, 0x48, 0x81, 0xC1, 0x18, 0x14, 0x00, 0x00,
-];
-pub const RVA_UI_EVENT_BUS_DISPATCH: usize = 0x0224_CD60;
-pub const ENTRY_UI_EVENT_BUS_DISPATCH: &[u8] = &[
-    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCB,
 ];
 
 // --- Verified Milestone 3: 2-Stage Ped Model Streaming, World-Space Ped Spawning, AI Tasks, Blips & GPS ---
@@ -1794,16 +1754,6 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             ENTRY_GET_AUDIO_ENGINE,
         ),
         (
-            "fwTimer::AddPauseRequest",
-            RVA_TIMER_ADD_PAUSE_REQ,
-            ENTRY_TIMER_ADD_PAUSE_REQ,
-        ),
-        (
-            "fwTimer::RemovePauseRequest",
-            RVA_TIMER_REMOVE_PAUSE_REQ,
-            ENTRY_TIMER_REMOVE_PAUSE_REQ,
-        ),
-        (
             "CAnimSceneManager::Update",
             RVA_ANIM_SCENE_MGR_UPDATE,
             ENTRY_ANIM_SCENE_MGR_UPDATE,
@@ -2033,14 +1983,6 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
             ENTRY_CLEAR_PED_TASKS_IMM_REAL,
         ),
         ("StopAnimTask", RVA_STOP_ANIM_TASK, ENTRY_STOP_ANIM_TASK),
-        ("ModalItemCtor", RVA_MODAL_ITEM_CTOR, ENTRY_MODAL_ITEM_CTOR),
-        ("FeedPostModal", RVA_FEED_POST_MODAL, ENTRY_FEED_POST_MODAL),
-        ("FeedDismiss", RVA_FEED_DISMISS, ENTRY_FEED_DISMISS),
-        (
-            "UIEventBus::Dispatch",
-            RVA_UI_EVENT_BUS_DISPATCH,
-            ENTRY_UI_EVENT_BUS_DISPATCH,
-        ),
         (
             "SpeechInitParams::ctor",
             RVA_SPEECH_INIT_PARAMS_CTOR,
@@ -4252,6 +4194,19 @@ pub unsafe fn set_object_visible_locked(obj: usize, visible: bool) {
     unsafe { f(obj, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
 }
 
+/// Hides or restores a live `CPed*` via the same verified `CEntity::SetIsVisibleForModule`
+/// (`0x140B19CC0`, module bit 15) used for objects. Caller holds `RVA_NATIVES_LOCK`.
+pub unsafe fn set_ped_visible_locked(ped: usize, visible: bool) {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return;
+    }
+    const INTIMACY_VIS_MODULE_BIT: u32 = 15;
+    let f: unsafe extern "system" fn(usize, u32, u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_SET_ENTITY_VISIBLE_MODULE) };
+    unsafe { f(ped, INTIMACY_VIS_MODULE_BIT, u8::from(visible), 1) };
+}
+
 /// Teleports `ped`'s physics & world transform cleanly to `(pos, yaw_rad)` (`SET_ENTITY_COORDS` `0x141B74350`).
 /// Passes `arg4 = 1` (`keepTasks`: skips `0x141C97B40` / `CLEAR_PED_TASKS`, preventing task-tree teardown
 /// races & preserving Mandy's Pipework `CAnimScene` task) and `arg5 = 1` (`keepAttached`: skips `0x1453ECC10`).
@@ -4472,107 +4427,6 @@ pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
     let deact: extern "win64" fn(usize, i32) =
         unsafe { std::mem::transmute(b + RVA_CAM_DEACTIVATE) };
     deact(dir, cam_id);
-}
-
-/// Posts a 100% native in-game Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) using
-/// `ModalItemCtor` (`0x14237F610`) and `PostModalDialog` (`0x14225CCB0`).
-/// Returns the live feed handle (> 0) on success, or 0 if the feed manager is not initialized yet.
-/// Every label hash is served natively through `bbc_mods::pause_entries::set_label` (or stock GXT2 hashes).
-pub unsafe fn post_modal_dialog_locked(
-    title_hash: u32,
-    body_hash: u32,
-    accept_hash: u32,
-    option_hash: u32,
-    back_hash: u32,
-) -> u32 {
-    let b = base();
-    if b == 0 {
-        return 0;
-    }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
-        return 0;
-    };
-    if ((guard.wrapping_add(1)) & !1) == 0 {
-        return 0;
-    }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
-        return 0;
-    };
-    if !is_valid_ptr(feed_obj) {
-        return 0;
-    }
-
-    #[repr(C, align(16))]
-    struct ModalDialogItem {
-        raw: [u8; 0xF8],
-    }
-    let mut item = ModalDialogItem { raw: [0u8; 0xF8] };
-    unsafe {
-        let ctor: unsafe extern "system" fn(*mut ModalDialogItem) -> *mut ModalDialogItem =
-            std::mem::transmute(b + RVA_MODAL_ITEM_CTOR);
-        ctor(&mut item);
-
-        let p = item.raw.as_mut_ptr();
-        // Verified from `ShowModalCaller2` (`0x142894329..0x142894568`) and `BuildModalStruct` (`0x1427E6830`):
-        // +0x34 = 0xF77A5ECE (modal dialog style), +0x4C = -1.0f (stay open until dismissed)
-        std::ptr::write_unaligned(p.add(0x34) as *mut u32, 0xF77A_5ECEu32);
-        std::ptr::write_unaligned(p.add(0x4C) as *mut f32, -1.0f32);
-        std::ptr::write_unaligned(p.add(0x58) as *mut u32, title_hash);
-        std::ptr::write_unaligned(p.add(0x68) as *mut u32, body_hash);
-
-        // Native button slots (`{ vtable, u32 text_hash, u8 visible, u8 enabled, pad }`):
-        // +0x78 AcceptButton (`+0x80` hash, `+0x84` visible|enabled)
-        // +0x98 BackButton   (`+0xA0` hash, `+0xA4` visible|enabled)
-        // +0xB8 OptionButton (`+0xC0` hash, `+0xC4` visible|enabled)
-        if accept_hash != 0 {
-            std::ptr::write_unaligned(p.add(0x80) as *mut u32, accept_hash);
-            std::ptr::write_unaligned(p.add(0x84) as *mut u16, 0x0101u16);
-        }
-        if back_hash != 0 {
-            std::ptr::write_unaligned(p.add(0xA0) as *mut u32, back_hash);
-            std::ptr::write_unaligned(p.add(0xA4) as *mut u16, 0x0101u16);
-        }
-        if option_hash != 0 {
-            std::ptr::write_unaligned(p.add(0xC0) as *mut u32, option_hash);
-            std::ptr::write_unaligned(p.add(0xC4) as *mut u16, 0x0101u16);
-        }
-
-        let post: unsafe extern "system" fn(usize, *const ModalDialogItem) -> u32 =
-            std::mem::transmute(b + RVA_FEED_POST_MODAL);
-        post(feed_obj, &item)
-    }
-}
-
-/// Dismisses a live the Xbox title native Modal Dialog (Channel 7) cleanly by handle (`0x14225D290`).
-pub unsafe fn dismiss_modal_dialog_locked(handle: u32) {
-    unsafe { dismiss_feed_item_locked(7, handle) }
-}
-
-unsafe fn dismiss_feed_item_locked(channel: u32, handle: u32) {
-    if handle == 0 {
-        return;
-    }
-    let b = base();
-    if b == 0 {
-        return;
-    }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else {
-        return;
-    };
-    if ((guard.wrapping_add(1)) & !1) == 0 {
-        return;
-    }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else {
-        return;
-    };
-    if !is_valid_ptr(feed_obj) {
-        return;
-    }
-    unsafe {
-        let dismiss: unsafe extern "system" fn(usize, u32, u32) =
-            std::mem::transmute(b + RVA_FEED_DISMISS);
-        dismiss(feed_obj, channel, handle);
-    }
 }
 
 /// Returns `CProgressionMgr*` via `GetMissionProgressionMgr()` (`0x140203E00`) once the game world
@@ -4923,6 +4777,23 @@ pub fn has_look_loaded(model_idx: u32, look12: &[u8; 12]) -> bool {
     let f: unsafe extern "win64" fn(u32, *const u8, u8) -> u8 =
         unsafe { std::mem::transmute(b + RVA_HAS_LOOK_LOADED) };
     unsafe { f(model_idx, look12.as_ptr(), 0) != 0 }
+}
+
+/// Submits one look load using the proven asynchronous flag (`1`) from the streaming-safe
+/// main-thread tick (`undress::hook_every_frame_stream` `0x140C4CE10`). Returns the resolved
+/// 12-byte look descriptor. `0x22` (ped-factory persistent mode) can wait on the streaming worker
+/// from a game-frame callback and deadlock title-main, so it is never used here.
+pub fn load_look_on_stream_thread(model_idx: u32, look12: [u8; 12]) -> [u8; 12] {
+    let b = base();
+    if b == 0 || (model_idx & NO_MODEL) == NO_MODEL {
+        return look12;
+    }
+    let mut look16 = [0u8; 16];
+    look16[..12].copy_from_slice(&look12);
+    unsafe { submit_load_look_request(b, model_idx, &mut look16, 1) };
+    let mut resolved = [0u8; 12];
+    resolved.copy_from_slice(&look16[..12]);
+    resolved
 }
 
 /// Requests streaming of a single 12-byte look descriptor onto `model_idx` via `RVA_LOAD_LOOK` (`0x145BAFA20`).
@@ -6092,6 +5963,18 @@ const RVA_TIMER_PAUSE_COUNTS: usize = 0x0744_62F0;
 /// Rockstar's full control-disable reason bitmask (`0x46 | 1`, verified at `0x1408788CB` & `0x142233121`).
 const CTRL_DISABLE_ALL_REASON: u32 = 0x47;
 
+/// The only inputs allowed through while a VISE choice group owns the picture. The first four
+/// hashes are exactly VISE's `gameui_group_control_actions` (`game_ui_runtime.hpp:1149`), i.e.
+/// choice slots 1..4; the last two keep Pause Menu available.
+const CHOICE_CONTEXT_ALLOWLIST: &[&str] = &[
+    "INPUT_CONTEXT_A",
+    "INPUT_CONTEXT_X",
+    "INPUT_CONTEXT_Y",
+    "INPUT_CONTEXT_B",
+    "INPUT_FRONTEND_PAUSE",
+    "INPUT_FRONTEND_PAUSE_ALTERNATE",
+];
+
 /// True when the game's `fwTimer` has any active pause request (Pause Menu, Map, Mod Settings, etc.).
 /// Verified directly in `fwTimer::Update` (`0x1422264FB` / `0x142226571`).
 pub fn is_game_paused() -> bool {
@@ -6115,9 +5998,17 @@ pub enum ControlLockMode {
     /// VISE target prompt owns the context control for this frame; prevent the same action from
     /// also reaching the title's vehicle/pickup/context gameplay paths.
     TargetedPerson,
+    /// A native VISE `group_show` choice dialog is open. Its A/X/Y/B prompts are drawn by the
+    /// game, but VISF reads the matching keyboard keycaps itself. Freeze ALL gameplay inputs on
+    /// `g_Control` (the input-side equivalent of the old modal's `fwTimer` pause token), then
+    /// hand back only `INPUT_CONTEXT_A/X/Y/B` (the group prompts) and Pause Menu. We cannot use
+    /// the native pause token here: it stops `scrThread`, and VISE's `script_tick_detour` /
+    /// `register_tick` lives on that thread, so `group_show`/`group_close` would never run.
+    ChoiceDialog,
 }
 
 static LOGGED_SCENE_LOCK: AtomicBool = AtomicBool::new(false);
+static LOGGED_CHOICE_LOCK: AtomicBool = AtomicBool::new(false);
 static NATIVE_AIM_INPUT_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 
 pub fn begin_control_frame() {
@@ -6168,6 +6059,24 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
             }
         }
 
+        // In Game Camera the game itself turns the camera with the right stick, so give its two
+        // look controls back whenever the stick is driving it (the game switches them off itself
+        // when its camera is not to turn). Ported from froudump/VISF-VISE-Port.
+        if crate::stick_look::game_looks() {
+            let mut given = 0usize;
+            for name in ["INPUT_LOOK_LR", "INPUT_LOOK_UD"] {
+                let mut out = [0u8; 4];
+                unsafe { hash_to_input(map, &mut out, crate::math::joaat32(name)) };
+                let id = u16::from_le_bytes([out[0], out[1]]);
+                if id != 0 && out[2] != 0 {
+                    let [lo, hi] = id.to_le_bytes();
+                    unsafe { enable_input(map, &[lo, hi, out[2], 0]) };
+                    given += 1;
+                }
+            }
+            crate::stick_look::note_given(given);
+        }
+
         if !LOGGED_SCENE_LOCK.swap(true, Ordering::Relaxed) {
             tracing::info!(
                 "intimacy: CControlInputMap::DisableAll locked all {num_inputs} inputs on g_Control (re-enabled {pause_enabled} Pause Menu inputs)"
@@ -6176,30 +6085,67 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         return;
     }
 
+    if mode == ControlLockMode::ChoiceDialog {
+        // Freeze gameplay input the way the old full-screen modal did by pausing the picture,
+        // but at the control layer so VISE's script tick (and therefore `group_show` /
+        // `group_close`) keeps running. The four context actions are handed back so the game's
+        // prompt manager can still draw and update the native A/X/Y/B keycaps.
+        NATIVE_AIM_INPUT_SUPPRESSED.store(true, Ordering::Release);
+        let num_inputs = unsafe { rd::<u32>(map + 0x44) }.unwrap_or(0);
+        let disable_all: unsafe extern "win64" fn(usize, *const u32) =
+            unsafe { std::mem::transmute(b + RVA_CTRL_DISABLE_ALL) };
+        let enable_input: unsafe extern "win64" fn(usize, *const [u8; 4]) =
+            unsafe { std::mem::transmute(b + RVA_CTRL_ENABLE_INPUT) };
+        unsafe { disable_all(map, &CTRL_DISABLE_ALL_REASON) };
+
+        let mut enabled = 0usize;
+        for &name in CHOICE_CONTEXT_ALLOWLIST {
+            let mut out = [0u8; 4];
+            unsafe { hash_to_input(map, &mut out, crate::math::joaat32(name)) };
+            let id = u16::from_le_bytes([out[0], out[1]]);
+            if id != 0 && out[2] != 0 {
+                out[3] = 0;
+                unsafe { enable_input(map, &out) };
+                enabled += 1;
+            }
+        }
+        if !LOGGED_CHOICE_LOCK.swap(true, Ordering::Relaxed) {
+            tracing::info!(
+                "intimacy: choice dialog froze all {num_inputs} g_Control inputs (re-enabled {enabled} context/pause inputs for the VISE group)"
+            );
+        }
+        return;
+    }
+
     let (pad_mask, kb_mods) = match mode {
         ControlLockMode::CribModifiers { pad_mask, kb_mods } => (pad_mask, kb_mods),
+        ControlLockMode::FullScene | ControlLockMode::ChoiceDialog => return,
         ControlLockMode::TargetedPerson => {
-            // INPUT_CONTEXT_Y is the action that powers the VISE prompt itself. Keep it readable
-            // and suppress only the downstream gameplay actions that may share the same gesture.
-            let targets = ["INPUT_ENTER", "INPUT_PICKUP"];
-            let mut resolved = [(0u16, 0u8); 3];
+            // The VISE target prompt owns INPUT_CONTEXT_Y; suppress only the two downstream
+            // gameplay actions that share its gesture, leaving the prompt itself enabled.
+            const TARGETED_TARGETS: &[&str] = &["INPUT_ENTER", "INPUT_PICKUP"];
+            let mut resolved = [(0u16, 0u8); 24];
             let mut resolved_len = 0usize;
-            for target_name in targets {
+            for &target_name in TARGETED_TARGETS {
                 let mut out = [0u8; 4];
                 unsafe { hash_to_input(map, &mut out, crate::math::joaat32(target_name)) };
                 let id = u16::from_le_bytes([out[0], out[1]]);
                 let flag = out[2];
-                if id != 0 && flag != 0 && !resolved[..resolved_len].contains(&(id, flag)) {
+                if id != 0
+                    && flag != 0
+                    && resolved_len < resolved.len()
+                    && !resolved[..resolved_len].contains(&(id, flag))
+                {
                     resolved[resolved_len] = (id, flag);
                     resolved_len += 1;
                 }
             }
+            // Resolve everything BEFORE locking `map + 0x08` (`hash_to_input` takes the mutex).
             if resolved_len != 0 {
                 unsafe { disable_resolved_inputs_for_frame(b, map, &resolved[..resolved_len]) };
             }
             return;
         }
-        ControlLockMode::FullScene => return,
     };
     if pad_mask == 0 && kb_mods.is_empty() {
         return;
@@ -6257,7 +6203,13 @@ pub unsafe fn lock_gameplay_controls_for_frame(mode: ControlLockMode) {
         }
     }
     let kb_slice = kb_mods.as_slice();
+    // When a vanilla context prompt owns the shared key (e.g. hold F to enter a vehicle), never
+    // suppress its two downstream controls: the native long-press must stay usable.
+    let vanilla_prompt_owns_key = crate::prompt::native_context_prompt_occupied();
     for &(vk, target_name) in KB_MOD_SUPPRESSIONS {
+        if vanilla_prompt_owns_key && matches!(target_name, "INPUT_ENTER" | "INPUT_PICKUP") {
+            continue;
+        }
         if kb_slice.contains(&vk) {
             if target_name == "INPUT_AIM" {
                 NATIVE_AIM_INPUT_SUPPRESSED.store(true, Ordering::Release);
@@ -7699,5 +7651,19 @@ mod tests {
             );
             assert_eq!(detect_external_detour_kind(t_noacc), None);
         }
+    }
+
+    #[test]
+    fn choice_allowlist_hashes_match_vise_group_control_actions() {
+        let hashes: Vec<u32> = CHOICE_CONTEXT_ALLOWLIST[..4]
+            .iter()
+            .map(|name| crate::math::joaat32(name))
+            .collect();
+        // core/include/vise/game_ui_runtime.hpp::gameui_group_control_actions
+        assert_eq!(
+            hashes,
+            vec![0x5181_713D, 0xE3BF_959B, 0xD51B_784F, 0x3B24_C470]
+        );
+        assert_eq!(CHOICE_CONTEXT_ALLOWLIST.len(), 6);
     }
 }

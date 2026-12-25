@@ -417,13 +417,28 @@ fn scene_safe_slot_text<'a>(
     }
 }
 
+/// Slot 1 is the `Send <Name> Home` prompt; the target lock that shows it also raises the
+/// followup lock, so that one slot must survive the followup block while the lock is held.
+#[inline]
+fn followup_lock_hides_slot(
+    slot_uses_native_context: bool,
+    followup_locked: bool,
+    send_home_lock_held: bool,
+) -> bool {
+    followup_locked && (slot_uses_native_context || !send_home_lock_held)
+}
+
 fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     if slot.ptr == 0 {
         return;
     }
     let text = scene_safe_slot_text(
         crate::is_scene_active(),
-        crate::followup_lock_blocked(),
+        followup_lock_hides_slot(
+            slot.native_context,
+            crate::followup_lock_blocked(),
+            crate::bootycall::send_home_target_lock_held(),
+        ),
         NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire),
         slot.native_context,
         text,
@@ -472,11 +487,15 @@ pub(crate) fn native_context_prompt_occupied() -> bool {
     NATIVE_CONTEXT_PROMPT_OCCUPIED.load(Ordering::Acquire)
 }
 
-pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_native_target: bool) {
-    if !has_native_target {
-        set_native_context_prompt_occupied(false);
-        return;
-    }
+/// Refreshes the "a vanilla context prompt (typically a hold-to-activate one) owns the same
+/// physical key as our `INPUT_CONTEXT_Y` entry" signal.
+///
+/// Deliberately NOT gated on the player's native interaction *ped* target: vanilla hold prompts
+/// for entering vehicles / picking things up have no ped target, yet they still collide with the
+/// StreetFlirt entry (both render on `F` in VODKA's default `bindings.ini`). Reading the
+/// `CPromptSystem` active prompt text directly is the reliable evidence — when it is non-empty
+/// and does not belong to any VISF-owned prompt, the vanilla prompt owns the key this frame.
+pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize) {
     let Some(sys) = get_prompt_system(base) else {
         set_native_context_prompt_occupied(false);
         return;
@@ -512,17 +531,19 @@ pub(crate) unsafe fn refresh_native_context_prompt_occupied(base: usize, has_nat
         len += 1;
     }
     let active_text = String::from_utf8_lossy(&bytes[..len]);
+    // Our own VISE-registered prompts (targeted entry, managed crib prompts, phone prompt) reach
+    // the same native prompt manager, so they must never be mistaken for a vanilla conflict.
     let owned = PROMPTS.try_lock().ok().is_some_and(|mgr| {
         mgr.slots.iter().any(|slot| {
             slot.visible
                 && !slot.last_text.is_empty()
                 && bbc_mods::i18n::translate_owned(&slot.last_text) == active_text
         })
-    });
+    }) || crate::vise_bridge::vise_prompt_label_matches(&active_text);
     let occupied = !active_text.is_empty() && !owned;
     if occupied != NATIVE_CONTEXT_PROMPT_OCCUPIED.swap(occupied, Ordering::AcqRel) {
         tracing::info!(
-            "intimacy[flirt-input]: native active prompt changed occupied={} owned={} text={:?} count={} enabled={}",
+            "intimacy[flirt-input]: native active prompt changed occupied={} owned={} text={:?} count={} enabled={} (yielding INPUT_CONTEXT_Y to the vanilla prompt)",
             occupied,
             owned,
             active_text,
@@ -1195,5 +1216,17 @@ mod tests {
         assert_eq!(control_slot_mask(0, true), 1);
         assert_eq!(control_slot_mask(1, true), 2);
         assert_eq!(control_slot_mask(2, true), 0);
+    }
+
+    #[test]
+    fn send_home_slot_survives_the_followup_block_while_target_locked() {
+        // The aim/target-lock input raises FOLLOWUP_LOCK_BLOCKED, but slot 1 ("Send <Name> Home")
+        // only ever appears while that input is held: it must stay visible in exactly that case.
+        assert!(!followup_lock_hides_slot(false, true, true));
+        assert!(followup_lock_hides_slot(false, true, false));
+        // Slot 0 (native context / Spend Time) keeps the original suppression.
+        assert!(followup_lock_hides_slot(true, true, true));
+        assert!(!followup_lock_hides_slot(true, false, true));
+        assert!(!followup_lock_hides_slot(false, false, false));
     }
 }

@@ -202,7 +202,26 @@ VISE 的[动画预设](../../VISE/plugins/vise-menu/src/anim_player.hpp#L428)也
 
 2026-12-24 用户对 11 段整体实测后反馈「第十个握杆位置有偏移、第一个的第一段动作位置过低与地面穿模」。`visf.log` 的 `intimacy[pole]`（dispatch 的 `clip_init` / `origin` / `extract`）与 `intimacy[pole-align]`（骨架与脚的离地高度）给出了定量依据：
 
-- **第 10 段 `Delights Big Stage Pole Routine`（6 步）**：`clip_init=(-2.342, 1.818, 1.026)`，`|xy|=2.96m`，原逻辑把这类「房间尺度」偏移判为不能对齐，回落到 `Delights Pole Spin` 的通用握杆 `(-0.09 / 0.35)`，实测 `lhand_d≈(-0.33, 0.15)`、`rhand_d≈(0.39, -0.40)`，双手离杆约 0.4m。实际上该字典的 `clip_init` 就是作者场景里的杆心（其 Z 是站立中心高度），因此新增 `scene_pole_from_clip_init` 分支：`P_local = (m.x, m.y, m.z - 0.965)`，用 `AF_EXTRACT_INITIAL_OFFSET` 把作者杆心映射到世界杆位，`scene_yaw = eff_yaw`，人物帧 0 正好落在杆上的站立高度。6 步统一指向新锚点 `POLE_MOVES[18] "Delights Big Stage Pole Anchor"`。
+- **第 10 段 `Delights Big Stage Pole Routine`（6 步）**：`clip_init=(-2.342, 1.818, 1.026)`，`|xy|=2.96m`，原逻辑把这类「房间尺度」偏移判为不能对齐，回落到 `Delights Pole Spin` 的通用握杆 `(-0.09 / 0.35)`，实测双手离杆约 0.4m。首次修法是把它当作作者杆心映射到世界杆位（`scene_pole_from_clip_init`），6 步统一指向 `POLE_MOVES[18] "Delights Big Stage Pole Anchor"`；**08:30 复测证明该假设错误**，最终方案见下方「二次复测」。
 - **第 1 段 `JOH Pole Pose Flow` 前两步**（`a_high_base_ped_00` / `a_high_trans_a_low_ped_00`）：倒挂高位姿，实测骨盆在舞台面下约 1.36m、脚仅离地 0.70m，明显穿地；同段 `a_low_*` 落地步则正常。新增 `origin_z_offset` 对所有定位路径叠加场景原点抬升，前两步指向 `POLE_MOVES[19] "Pole Pose A (High, Raised)"`（`+1.30m`），第 3 步起仍是 `POLE_MOVES[5]` 的 `0.0`，不影响落地步。
 
 这两条锚点位于 `POLE_MOVES` 末尾、不参与 `pole_bank_len()`（段数仍为 11），只在日志 `anchor='...'` 中出现。dispatch 日志新增 `authored_pole` / `z_off` 字段，便于下一轮实测直接读出每步实际使用的校准值；若仍有偏移，只需调 `origin_z_offset` 或把该步指回别的锚点。
+
+#### 二次复测：逐 clip 握杆手对齐（2026-12-24 08:30）
+
+用户复测反馈「第 10 个钢管舞还是存在手没有握杆」。日志 `00:24~00:29Z` 两轮（杆位 A `(-469.003,1240.586)` yaw 143.1°、杆位 B `(-684.569,1218.828)` yaw -41.7°）共 12 组 `intimacy[pole-align]`：
+
+- 旧分支把 `clip_init` 当杆心后，`origin = pole_pos - R(eff_yaw)·clip_init`，`extract=true` 使**人物**落在杆心（`ent_d` 仅 0.00~0.23m），手却绕着杆：`|rhand_d|` = 0.321 / 0.346 / 0.349 / 0.357 / 0.473 / 0.474m，更差。`clip_init` 其实是该 clip 的 frame-0 人物原点，字典里有 polea / poleb / poled1 三根杆、各自独立录制。
+- 把 `rhand_d` 用 `R(eff_yaw)^-1` 逆旋转回局部坐标，得到握杆手相对 `clip_init` 的偏移 `g`（右手 z≈地面 +1.50m，符合举手握杆；左手在腰高）。两轮不同 yaw 反推的 `g` 一致到 0.02m 以内，说明模型成立：`hand_d = R(scene_yaw)·(hand_local - m)`。
+- 最终方案：`NativeDanceMove` 新增 `clip_pole_grips` 表存 6 个 clip 的 `g`；`pole_grip_scene_local()` 按 live clip 名查表，令 `P_local = m + g`（作者杆心 = 握杆手位置），交给**已验证的** `scene_pole_local` 分支。于是 `rel = -g` 被旋转到开放侧，人物站在杆旁 `|g|` 处，握杆手严格落在世界杆心。删除了错误的 `scene_pole_from_clip_init` 分支，无表匹配时安全回落到 grip 锚点。
+
+| clip | `g = (x, y)` |
+| --- | --- |
+| `polea_flourish_1_ped_00` | `(0.3181, 0.0730)` |
+| `polea_to_poleb_ped_00` | `(0.3291, 0.1081)` |
+| `poleb_flourish_1_ped_00` | `(-0.2905, 0.1946)` |
+| `poleb_to_poled1_ped_00` | `(-0.3173, 0.1646)` |
+| `poled1_flourish_1_ped_00` | `(0.3546, -0.3137)` |
+| `poled1_to_polea_ped_00` | `(0.3550, -0.3143)` |
+
+日志新增 `scene_pole=Some((px,py,pz))` 字段；下轮实测若某步仍偏，只需改该 clip 在 `clip_pole_grips` 里的两个数。另注：`poled1_*` 两步 `toe_above≈-0.02m` 属 clip 自身低位姿势，本轮未动垂直参数。

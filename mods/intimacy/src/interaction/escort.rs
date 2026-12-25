@@ -28,7 +28,7 @@
 //!    - Stopping before negotiation releases that binding and returns the client to his original
 //!      vehicle/state. After negotiation, cancelling switches to the hostile/calm client reaction
 //!      flow before returning him to the recorded vehicle.
-//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the game's native `FeedsRoot.ModalDialogFeed`
+//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the VISE choice alert page
 //!      choice dialog (`$200` Keep Outfit / `$350` Naked / Wave Off).
 //!    - Lucia boards the front passenger seat (`TASK_ENTER_VEHICLE` seat `0`), client drives to a quiet
 //!      secluded spot & parks (or pulls over early anytime via `[X/G] Tell Client to Park Here`, or Lucia
@@ -61,8 +61,9 @@ use crate::rva::{
     find_vehicle_front_occupants, for_each_live_building, for_each_live_object, for_each_live_ped,
     for_each_live_vehicle, gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
     get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
-    has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
-    is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
+    has_look_loaded, is_cellphone_active, is_first_person_view_active, is_lucia_ped,
+    is_ped_dead_or_dying, is_ped_in_group_of_locked, is_ped_live, is_ped_male_human,
+    is_ped_task_active,
     is_ped_task_active_in_primary_tree,
     is_script_task_active_locked, is_vehicle_live, local_player_ped, ped_current_vehicle,
     ped_gender_debug, play_text_alert_sound, probe_world_ray, refresh_native_hud_cash_locked,
@@ -262,13 +263,17 @@ struct NativeDanceMove {
     /// Measured vertical Z offset applied on top of `floor_z + PED_STANDING_HALF_HEIGHT` on frame 0
     /// so each clip lands flush on the stage deck without mid-air spawning.
     base_z_offset: f32,
-    /// When true, `compute_native_pole_origin` treats this clip's `clip_init_mover` as the
-    /// authored-scene pole centre: `P_local = (m.x, m.y, m.z - PED_STANDING_HALF_HEIGHT)`.
-    /// It then maps that pole dead-center onto the real world pole with
-    /// `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`. Needed for the Delights big-stage dictionary, whose
-    /// scene origin sits ~2.96m away from its pole(s) — a generic grip leaves the hands ~0.4m
-    /// off the metal cylinder.
+    /// Marks a multi-pole vignette anchor (Delights big stage) whose clips are authored around
+    /// different poles, so no single `scene_pole_local` can serve them all. For these anchors the
+    /// dispatch path looks up `clip_pole_grips` by the live clip name and derives a per-clip
+    /// `scene_pole_local` from the clip's own `clip_init_mover`.
     scene_pole_from_clip_init: bool,
+    /// Per-clip `(grip_hand_local_x, grip_hand_local_y)`: the gripping hand's offset from the
+    /// clip's authored initial origin `m` in local scene space. Used only for
+    /// `scene_pole_from_clip_init` anchors: `P_local = m + grip_local` puts the gripping hand
+    /// dead-center on the world pole via the verified `scene_pole_local` branch. Measured from
+    /// `intimacy[pole-align]` `rhand_d` (right hand at ~floor+1.50m) over two live sessions.
+    clip_pole_grips: &'static [(&'static str, f32, f32)],
     /// Extra vertical offset applied to the scene origin (extract path AND grip-anchor path).
     /// Authored "high" hangs (`a_high_base_ped_00`) otherwise start with the pelvis ~1.36m
     /// below the stage deck, i.e. clipping straight through the floor.
@@ -314,6 +319,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Lucia Pole Practice",
@@ -330,6 +336,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Spin CW (Low)",
@@ -344,6 +351,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Pose B (Low)",
@@ -358,6 +366,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Spin CCW (Low)",
@@ -372,6 +381,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Pose A (Low)",
@@ -386,6 +396,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Spin 180 (Low)",
@@ -400,6 +411,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Delights Pole Spin",
@@ -414,6 +426,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Spin CW (High)",
@@ -428,6 +441,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Pose C (Low)",
@@ -442,6 +456,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Spin CW (Low D)",
@@ -456,6 +471,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Twerk (Front)",
@@ -470,6 +486,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Pole Pose A (High)",
@@ -484,6 +501,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     // --- Captured Jack of Hearts pole-dancer pose clips (live 1.0.2.1 club capture) ----------
     // Recovered dictionary names: `0x3dd61ed6` = `...joh@pole_dancer@pose_c_and_d`,
@@ -506,6 +524,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Captured Pole Dance 2",
@@ -520,6 +539,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Jack of Hearts Stripper Dance 1",
@@ -534,6 +554,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Jack of Hearts Stripper Dance 2",
@@ -548,6 +569,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Jack of Hearts Stripper Dance 3",
@@ -562,6 +584,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     // --- Calibration anchors (never dispatched as standalone dances) ----------------------
     // `scripted@businesses@strip_club@delights@big_stage` is authored in a multi-pole stage
@@ -582,6 +605,19 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: true,
         origin_z_offset: 0.0,
+        // Three poles (polea / poleb / poled1), each with its own authored scene origin. Values
+        // are the gripping (right) hand's offset from `clip_init` in local scene space, recovered
+        // by inverse-rotating live `rhand_d` over two yaw-different sessions (agreement <0.02m).
+        // `pole_grip_scene_local` turns them into a per-clip `scene_pole_local` so the hand lands
+        // dead-center on the world pole instead of orbiting it by 0.32..0.47m.
+        clip_pole_grips: &[
+            ("polea_flourish_1_ped_00", 0.3181, 0.0730),
+            ("polea_to_poleb_ped_00", 0.3291, 0.1081),
+            ("poleb_flourish_1_ped_00", -0.2905, 0.1946),
+            ("poleb_to_poled1_ped_00", -0.3173, 0.1646),
+            ("poled1_flourish_1_ped_00", 0.3546, -0.3137),
+            ("poled1_to_polea_ped_00", 0.3550, -0.3143),
+        ],
     },
     // `a_high_base_ped_00` / `a_high_trans_a_low_ped_00` start as an inverted pole hang: at the
     // deck-relative scene origin the pelvis reads ~1.36m BELOW the stage deck while the feet sit
@@ -600,6 +636,7 @@ const POLE_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 1.30,
+        clip_pole_grips: &[],
     },
 ];
 
@@ -618,6 +655,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Hands-on-Ground Twerk",
@@ -632,6 +670,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Street Twerk (Style A)",
@@ -646,6 +685,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
     NativeDanceMove {
         label: "Street Twerk (Style B)",
@@ -660,6 +700,7 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
         base_z_offset: 0.0,
         scene_pole_from_clip_init: false,
         origin_z_offset: 0.0,
+        clip_pole_grips: &[],
     },
 ];
 
@@ -1652,7 +1693,7 @@ enum SolicitPhase {
     ClientWalkingToPlayer,
     /// Client is standing right in front of Lucia (or beside his car) waiting to negotiate.
     ClientWaiting,
-    /// native in-game choice modal is open for rate/service selection.
+    /// VISE choice alert page is open for rate/service selection.
     Negotiating,
     /// Lucia cancelled an accepted deal; the client reacts before returning to his car.
     ClientReactingToCancel,
@@ -1754,9 +1795,10 @@ fn dance_move_label(dance_mode: DanceMode, move_idx: usize) -> &'static str {
     }
 }
 
-/// Show the selected dance's name whenever the player switches styles with
+/// Show only the selected dance's name whenever the player switches styles with
 /// `~INPUT_CONTEXT_Y~`. The opening toast keeps its full control hints / soliciting text;
-/// this replacing toast only fires on an actual switch, so routine-internal step advances
+/// this replacing toast deliberately carries no button hints so a switch is just a clean
+/// name readout. It only fires on an actual switch, so routine-internal step advances
 /// (which happen every few seconds) never spam the notification feed.
 fn announce_dance_selection(dance_mode: DanceMode, move_idx: usize) {
     let count = dance_move_count(dance_mode);
@@ -1770,13 +1812,10 @@ fn announce_dance_selection(dance_mode: DanceMode, move_idx: usize) {
         DanceMode::Nine1NineStage => "STAGE ROUTINE",
         DanceMode::None => return,
     };
-    // `push_toast` translates title/body; translate the dynamic name and the shared hint
-    // separately so the assembled body is already localized instead of matching no key.
+    // `push_toast` translates title/body; translate the dynamic name first so the assembled
+    // body is already localized instead of matching no key.
     let name = bbc_mods::i18n::translate_owned(dance_move_label(dance_mode, idx));
-    let hint = bbc_mods::i18n::translate_owned(
-        "~INPUT_CONTEXT_Y~ Next  |  ~INPUT_CONTEXT_X~ Strip  |  ~INPUT_CONTEXT_B~ Stop",
-    );
-    let body = format!("{name}  ({}/{count})  |  {hint}", idx + 1);
+    let body = format!("{name}  ({}/{count})", idx + 1);
     undress::request_toast(title, &body, 3.0);
     tracing::info!(
         "intimacy[dance]: switched to '{}' ({}/{})",
@@ -2068,6 +2107,12 @@ struct EscortState {
     pending_cash_verify: Option<PendingEscortCashVerify>,
     pending_dismiss_client: Option<(usize, usize, u64, bool, u64)>,
     declined_vehs: Vec<(usize, u64)>,
+    // Opt-in ambient NPC walk-ups (mirrors upstream VISF v0.1.29-wip).
+    ambient: crate::ambient::Schedule,
+    ambient_declined_peds: crate::flirt::CooldownList,
+    pending_walk_up: Option<crate::ambient::Candidate>,
+    walk_up_handle: Option<u32>,
+    walk_up_launch_ready: bool,
 
     // Native HUD & blips
     blip_handle: i32,
@@ -2174,6 +2219,11 @@ impl EscortState {
             pending_cash_verify: None,
             pending_dismiss_client: None,
             declined_vehs: Vec::new(),
+            ambient: crate::ambient::Schedule::new(),
+            ambient_declined_peds: crate::flirt::CooldownList::new(),
+            pending_walk_up: None,
+            walk_up_handle: None,
+            walk_up_launch_ready: false,
             blip_handle: 0,
             blip_wants_route: false,
             desired_blip_pos: None,
@@ -2198,6 +2248,10 @@ static HAS_TID0_WORK: AtomicBool = AtomicBool::new(false);
 static DANCE_OR_SOLICIT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NEAR_POLE_FAST: AtomicBool = AtomicBool::new(false);
 static POLE_CAM_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Orbit deltas spooled by the frame thread. Kept separate from `STATE` so the script-thread
+/// pump (which owns `STATE` for its whole tick) can never make `adjust_pole_cam_orbit`
+/// lose a frame of right-stick / mouse input.
+static POLE_CAM_ORBIT_INPUT: Mutex<(f32, f32, f32)> = Mutex::new((0.0, 0.0, 0.0));
 
 /// Lock-free check for whether `escort` has queued main-thread (`tid == 0`) ped task/transform work.
 pub fn has_tid0_work() -> bool {
@@ -2235,22 +2289,39 @@ pub fn is_pole_cam_active() -> bool {
 }
 
 /// Accumulates smooth orbit/zoom deltas (Controller Right Stick + LT/RT, Mouse X/Y + Wheel)
-/// for the active native `camScriptDirector` third-person pole camera.
+/// for the active native `camScriptDirector` third-person pole camera. The frame thread
+/// spools into a tiny dedicated mutex instead of `STATE.try_lock()`: the script-thread pump
+/// owns `STATE` for its entire tick, so `try_lock()` used to silently drop input frames.
 pub fn adjust_pole_cam_orbit(dyaw: f32, dpitch: f32, ddist: f32) {
     if !POLE_CAM_ACTIVE.load(Ordering::Acquire) {
         return;
     }
-    if let Ok(mut st) = STATE.try_lock() {
-        if dyaw.is_finite() {
-            st.pole_cam_delta_yaw += dyaw;
-        }
-        if dpitch.is_finite() {
-            st.pole_cam_delta_pitch += dpitch;
-        }
-        if ddist.is_finite() {
-            st.pole_cam_delta_dist += ddist;
-        }
+    let mut spool = POLE_CAM_ORBIT_INPUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    accumulate_pole_cam_orbit(&mut spool, dyaw, dpitch, ddist);
+}
+
+fn accumulate_pole_cam_orbit(spool: &mut (f32, f32, f32), dyaw: f32, dpitch: f32, ddist: f32) {
+    if dyaw.is_finite() {
+        spool.0 += dyaw;
     }
+    if dpitch.is_finite() {
+        spool.1 += dpitch;
+    }
+    if ddist.is_finite() {
+        spool.2 += ddist;
+    }
+}
+
+/// Drains everything the frame thread spooled since the previous script-thread tick.
+fn take_pole_cam_orbit_input() -> (f32, f32, f32) {
+    let mut spool = POLE_CAM_ORBIT_INPUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let out = *spool;
+    *spool = (0.0, 0.0, 0.0);
+    out
 }
 
 /// Pure geometric solver for the native `camScriptDirector` third-person pole orbit camera.
@@ -2425,16 +2496,35 @@ pub(crate) fn select_open_pole_yaw(
 ///   `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`.
 ///   Clips authored relative to the deck (`m.z >= 0.45`) anchor at `floor_z`; clips authored
 ///   relative to standing ped center (`m.z < 0.45`) anchor at `floor_z + PED_STANDING_HALF_HEIGHT`.
-/// - If `mv.scene_pole_from_clip_init` is set (Delights big-stage dictionary), maps the clip's
-///   authored pole centre (`clip_init`, room-scale `|xy| > 0.85`) dead-center onto the world pole
-///   with `extract = true` instead of falling back to a generic grip that leaves the hands off
-///   the cylinder.
+/// - If `mv.scene_pole_local` is set (multi-pole vignette clips, including the Delights big-stage
+///   anchor resolved per clip by `pole_grip_scene_local`), maps that authored pole centre
+///   dead-center onto the world pole and rotates the scene so the ped stands on the open side.
 /// - If the clip has zero horizontal mover (`|xy| <= 0.02`, e.g. `ambient@scenarios@prop@stripperpole`
 ///   base clips) OR a room-scale cutscene offset (`|xy| > 0.85`, where the authored scene origin is
 ///   away from the pole), anchors directly at `compute_pole_move_anchor` with `scene_yaw_rad = eff_yaw`
 ///   and `use_extract = false` so Lucia never teleports into a nearby wall or furniture.
 /// `mv.origin_z_offset` is added to the scene origin on every path, so an authored inverted hang
 /// can be lifted above the stage deck without touching the grounded clips of the same routine.
+
+/// Derives a per-clip authored scene pole centre for multi-pole vignette anchors
+/// (`scene_pole_from_clip_init`). `clip_init_mover` is the clip's own frame-0 origin `m`; the
+/// table entry is the measured gripping-hand offset `g = hand_local - m`, so `P_local = m + g`
+/// is exactly where the authored pole stands in that clip's scene space. Feeding `P_local` into
+/// the verified `scene_pole_local` branch lands that hand dead-center on the world pole.
+#[inline]
+fn pole_grip_scene_local(
+    mv: NativeDanceMove,
+    clip_name: &str,
+    clip_init_mover: Option<Vec3>,
+) -> Option<[f32; 3]> {
+    if !mv.scene_pole_from_clip_init {
+        return None;
+    }
+    let m = clip_init_mover?;
+    let grip = mv.clip_pole_grips.iter().find(|e| e.0 == clip_name)?;
+    Some([m.x + grip.1, m.y + grip.2, m.z - PED_STANDING_HALF_HEIGHT])
+}
+
 fn compute_native_pole_origin(
     pole_pos: Vec3,
     floor_z: f32,
@@ -2472,29 +2562,9 @@ fn compute_native_pole_origin(
                 true,
             );
         }
-        if mv.scene_pole_from_clip_init {
-            // Delights big-stage clips are authored in a multi-pole stage scene whose origin is
-            // ~3m away from the pole: `clip_init` IS the authored pole centre (its Z is the
-            // standing ped centre above the authored deck). Using a generic grip here left the
-            // hands ~0.4m off the cylinder. Treat `P_local = (m.x, m.y, m.z - 0.965)` as the
-            // authored pole base and map it dead-center onto the world pole with extract=true;
-            // `rel = clip_init - P_local` has no horizontal component, so `scene_yaw = eff_yaw`
-            // and frame-0 Lucia lands exactly on the pole at standing height.
-            let pz = m.z - PED_STANDING_HALF_HEIGHT;
-            let scene_yaw_rad = normalize_yaw_rad(eff_yaw);
-            let (sy, cy) = scene_yaw_rad.sin_cos();
-            let rx = cy * m.x - sy * m.y;
-            let ry = sy * m.x + cy * m.y;
-            return (
-                Vec3::new(
-                    pole_pos.x - rx + nudge_pos.x,
-                    pole_pos.y - ry + nudge_pos.y,
-                    floor_z - pz + mv.origin_z_offset + nudge_pos.z,
-                ),
-                scene_yaw_rad,
-                true,
-            );
-        }
+        // `scene_pole_from_clip_init` anchors are resolved into `mv.scene_pole_local` by
+        // `pole_grip_scene_local` at dispatch time. If the live clip has no table entry, the
+        // room-scale mover (`|xy| > 0.85`) falls through to the calibrated grip anchor below.
         let xy = m.x.hypot(m.y);
         if xy > 0.02 && xy <= 0.85 {
             let origin_z = if m.z >= 0.45 {
@@ -3658,6 +3728,9 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
     POLE_CAM_ACTIVE.store(false, Ordering::Release);
     let prev_mode = st.dance_mode;
     if prev_mode != DanceMode::None {
+        // A shift-swap dance just finished (stopped, aborted, or player entered a car): ask
+        // strip_club to put the swapped-out colleague back on stage on the next script pump.
+        crate::strip_club::notify_shift_swap_dance_ended();
         st.dance_mode = DanceMode::None;
         st.anim_req = None;
         st.seq_step = 0;
@@ -3768,6 +3841,8 @@ fn begin_cancelled_deal_inner(st: &mut EscortState, now_ms: u64) {
         "DEAL CANCELLED",
         if st.cancel_attacks {
             "The client is losing his temper..."
+        } else if st.walk_up_handle.is_some() {
+            "The client is annoyed and is leaving."
         } else {
             "The client is annoyed and is heading back to his car."
         },
@@ -3811,6 +3886,8 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.spot_secondary_target = None;
     st.last_spot_group_check_ms = 0;
     st.pending_launch_scene = None;
+    st.pending_walk_up = None;
+    st.walk_up_launch_ready = false;
     st.both_seated_since_ms = 0;
     st.player_out_of_car_since_ms = 0;
     st.spawn_target_veh = 0;
@@ -3828,11 +3905,158 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
         st.declined_vehs.retain(|&(_, until)| now_ms < until);
         st.declined_vehs.push((veh, now_ms.saturating_add(60_000)));
     }
-    if ped != 0 {
+    let walk_up = st.walk_up_handle.take();
+    if let Some(handle) = walk_up {
+        if st.solicit == SolicitPhase::Negotiating {
+            crate::native_ui::cancel_offer_modal(true);
+        }
+        if add_cooldown {
+            st.ambient_declined_peds
+                .record_for(handle, now_ms, crate::ambient::AMBIENT_COOLDOWN_MS);
+            st.ambient.defer(now_ms, 45_000);
+        }
+        // Walk-ups never touched a vehicle, group or mission task ownership.
+        // Never dismiss or retask a recycled handle or a mission-owned pedestrian.
+        tracing::info!(
+            "intimacy/ambient: released walk-up handle={handle:#x} phase={:?}",
+            st.solicit
+        );
+    } else if ped != 0 {
         let clear_combat = client_dismiss_needs_combat_cleanup(st.solicit);
         st.pending_dismiss_client = Some((ped, veh, now_ms, clear_combat, 0));
     }
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
+}
+
+fn accepted_client_phase(walk_up: bool) -> SolicitPhase {
+    if walk_up {
+        SolicitPhase::AtSecludedSpot
+    } else {
+        SolicitPhase::FollowToCar
+    }
+}
+
+fn walk_up_lost(st: &EscortState) -> bool {
+    st.walk_up_handle.is_some_and(|handle| {
+        !is_ped_live(st.client_ped)
+            || entity_handle(st.client_ped) != Some(handle)
+            || is_ped_dead_or_dying(st.client_ped)
+    })
+}
+
+fn cancel_walk_up(st: &mut EscortState, now: u64) {
+    release_client_inner(st, false, now);
+    st.solicit = SolicitPhase::Idle;
+    set_desired_objective(st, None);
+    set_desired_prompts(st, None, None, None);
+    sync_active_atomic(st);
+}
+
+/// Script-thread only: confirms the provisional `pending_walk_up` candidate generation/ownership
+/// and drives the short walk/turn commands of an accepted walk-up.
+unsafe fn validate_walk_up_locked(st: &mut EscortState, now: u64) {
+    use crate::rva::ActiveProtagonist::Lucia;
+    if let Some(handle) = st.walk_up_handle {
+        // After handoff the scene owns its own cleanup and payout.
+        if !matches!(st.solicit, SolicitPhase::InScene | SolicitPhase::PayoutAndDismiss) {
+            if !enabled() || !unsafe { crate::ambient::eligible_locked(Lucia, st.client_ped, handle) }
+            {
+                cancel_walk_up(st, now);
+            } else if st.pending_launch_scene.is_some() {
+                st.walk_up_launch_ready = true;
+            }
+        }
+        return;
+    }
+
+    let Some(candidate) = st.pending_walk_up.take() else {
+        return;
+    };
+    if !enabled()
+        || st.solicit != SolicitPhase::Idle
+        || st.dance_mode != DanceMode::None
+        || crate::native_ui::is_modal_open()
+        || crate::is_scene_active()
+        || crate::strip_club::owns_escort_prompts()
+        || crate::flirt::is_in_progress()
+    {
+        return;
+    }
+    let ped = candidate.ped;
+    if !unsafe { crate::ambient::eligible_locked(Lucia, ped, candidate.handle) } {
+        st.ambient.skip(candidate.handle, now);
+        tracing::info!(
+            "intimacy/ambient: skipped ineligible walk-up handle={:#x}",
+            candidate.handle
+        );
+        return;
+    }
+    st.ambient.started(now, Lucia);
+    st.walk_up_handle = Some(candidate.handle);
+    st.client_ped = ped;
+    st.client_veh = 0;
+    st.solicit = SolicitPhase::ClientWalkingToPlayer;
+    st.client_entered_phase_ms = now;
+    st.last_drive_cmd_ms = 0;
+    undress::set_protected_escort_entities(ped, 0);
+    st.desired_blip_pos = Some((candidate.pos, "Client", false));
+    set_desired_objective(
+        st,
+        Some("A ~COLOR_MISSION_SIDE~man~s~ is walking over to make you an offer."),
+    );
+    undress::request_toast(
+        "AMBIENT OFFER",
+        "A guy noticed you and is walking over to talk.",
+        3.5,
+    );
+    tracing::info!(
+        "intimacy/ambient: started walk-up handle={:#x}",
+        candidate.handle
+    );
+}
+
+/// Walk-ups never enter the taxi configuration, vehicle, player-group or driver dismissal paths.
+/// Only renew a short walk/turn while still eligible.
+unsafe fn pump_walk_up_locked(st: &mut EscortState, now: u64) {
+    use crate::ambient::COMMAND_MS;
+    if !matches!(
+        st.solicit,
+        SolicitPhase::ClientWalkingToPlayer
+            | SolicitPhase::ClientWaiting
+            | SolicitPhase::Negotiating
+            | SolicitPhase::AtSecludedSpot
+    ) || (st.last_drive_cmd_ms != 0 && now.saturating_sub(st.last_drive_cmd_ms) < 1_200)
+    {
+        return;
+    }
+    let ped = st.client_ped;
+    let Some(player) = local_player_ped() else {
+        return cancel_walk_up(st, now);
+    };
+    let (Some(p), Some(c)) = (entity_world_pos(player), entity_world_pos(ped)) else {
+        return cancel_walk_up(st, now);
+    };
+    let dist = p.dist_2d(c);
+    st.last_drive_cmd_ms = now;
+    if !dist.is_finite() || dist > 65.0 {
+        return cancel_walk_up(st, now);
+    }
+    if matches!(st.solicit, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating)
+        || dist <= 3.5
+    {
+        if dist <= 5.0 {
+            unsafe {
+                let _ = task_turn_ped_to_face_entity_locked(ped, player, COMMAND_MS);
+            }
+        }
+        return;
+    }
+    let Some((pos, yaw)) = crate::ambient::walk_target(p, c, crate::rva::probe_clear_floor) else {
+        return cancel_walk_up(st, now);
+    };
+    if !unsafe { task_follow_nav_mesh_to_coord_locked(ped, pos, 1.25, COMMAND_MS, 1.5, yaw) } {
+        cancel_walk_up(st, now);
+    }
 }
 
 fn should_release_cancelled_client_back_in_car(
@@ -3990,7 +4214,36 @@ pub fn is_active_dance_or_solicit() -> bool {
         .is_ok_and(|st| st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle)
 }
 
-pub fn request_start_nine1nine_stage_twerk(player: usize) -> bool {
+/// Index of a labelled style inside the *non-pole* stage rotation
+/// (`DanceMode::Nine1NineStage`), so a venue can open on its own authored style:
+/// NINE1NINE -> 5/10 `Delights Private Dance`, Delights cage -> 10/10
+/// `Delights Cage Dancers Set`. Covers the whole stage bank (twerk moves,
+/// hash-only stage clips, and grouped club routines), never pole routines.
+pub fn stage_dance_style_index(label: &str) -> Option<usize> {
+    if let Some(i) = TWERK_MOVES.iter().position(|mv| mv.label == label) {
+        return Some(i);
+    }
+    let standalone = TWERK_MOVES.len();
+    if let Some(i) = NINE1NINE_STAGE_MOVES
+        .iter()
+        .position(|mv| mv.label == label)
+    {
+        return Some(standalone + i);
+    }
+    let sequence_base = standalone + NINE1NINE_STAGE_MOVES.len();
+    CLUB_DANCE_SEQUENCES
+        .iter()
+        .position(|seq| seq.label == label)
+        .map(|i| sequence_base + i)
+}
+
+/// Starts the non-pole stage-dance rotation after a fade-to-black teleport onto a club stage
+/// (NINE1NINE platform or Delights cage stage). Pole routines are never used here.
+pub fn request_start_club_stage_dance(
+    player: usize,
+    toast_title: &'static str,
+    start_idx: usize,
+) -> bool {
     if player == 0 || !crate::strip_club::is_on_shift() {
         return false;
     }
@@ -4001,20 +4254,38 @@ pub fn request_start_nine1nine_stage_twerk(player: usize) -> bool {
         return false;
     }
 
+    let count = dance_move_count(DanceMode::Nine1NineStage);
     st.dance_mode = DanceMode::Nine1NineStage;
-    st.move_idx = 0;
+    st.move_idx = start_idx % count;
     st.seq_step = 0;
     queue_move_anim(&mut st, crate::now_ms());
     set_desired_objective(&mut st, None);
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
     undress::request_toast(
-        "NINE1NINE STAGE",
+        toast_title,
         "Dancing! ~INPUT_CONTEXT_Y~ Cycle 10 Styles, ~INPUT_CONTEXT_X~ Strip, ~INPUT_CONTEXT_B~ Stop",
         3.0,
     );
-    tracing::info!("intimacy[dance]: started NINE1NINE stage twerk for ped={player:#x}");
+    tracing::info!(
+        "intimacy[dance]: started '{}' stage dance with '{}' ({}/{}) for ped={player:#x}",
+        toast_title,
+        dance_move_label(st.dance_mode, st.move_idx),
+        st.move_idx + 1,
+        count
+    );
     true
+}
+
+/// Immediately rescans the real stripper pole nearest `player_pos` and caches it as `nearby_pole`.
+/// Used by a club shift-swap so Lucia can take over a colleague's pole on the same script-thread
+/// pump without waiting for the 250 ms idle scan.
+pub fn rescan_nearby_pole(player_pos: Vec3) -> bool {
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    st.nearby_pole = scan_nearby_stripper_pole(player_pos, &mut st.snapped_stage_poles);
+    st.nearby_pole.is_some()
 }
 
 /// Starts dancing on the currently detected nearby stripper pole (called by `strip_club.rs` when
@@ -4092,6 +4363,7 @@ pub fn request_stop_pole_dance(restore_outfit: bool) {
 pub fn request_abort(reason: &str) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
+    st.pending_walk_up = None;
     let had_pole = st.nearby_pole.take().is_some();
     NEAR_POLE_FAST.store(false, Ordering::Release);
     let had_prompts =
@@ -4166,6 +4438,10 @@ pub fn tick_frame(
     if !ENABLED.load(Ordering::Relaxed) || scene_active {
         // Hide prompts while a VISF scene is playing or mod disabled.
         if let Ok(mut st) = STATE.lock() {
+            st.pending_walk_up = None;
+            if scene_active && st.walk_up_handle.is_some() && st.solicit != SolicitPhase::InScene {
+                cancel_walk_up(&mut st, now);
+            }
             if !ENABLED.load(Ordering::Relaxed)
                 && (st.dance_mode != DanceMode::None
                     || st.solicit != SolicitPhase::Idle
@@ -4196,6 +4472,18 @@ pub fn tick_frame(
     let companion_active = crate::bootycall::active_companion_ped().is_some();
     let paying_client_active = companion_active && crate::bootycall::is_paying_client_active_fast();
 
+    if let Ok(mut st) = STATE.lock()
+        && st.walk_up_handle.is_some()
+        && !matches!(st.solicit, SolicitPhase::InScene | SolicitPhase::PayoutAndDismiss)
+        && (walk_up_lost(&st)
+            || !crate::ambient::allowed()
+            || in_veh.is_some()
+            || companion_active
+            || is_cellphone_active())
+    {
+        cancel_walk_up(&mut st, now);
+    }
+
     // Handle native Street Escort negotiation modal result first (even while modal is closing).
     if let Some(choice) = crate::native_ui::take_street_escort_choice() {
         if let Ok(mut st) = STATE.lock() {
@@ -4215,7 +4503,7 @@ pub fn tick_frame(
                         st.cancel_attack_started = false;
                         // Stop twerking cleanly (keep outfit if they already stripped; restore on scene exit).
                         stop_dance_inner(&mut st, false);
-                        st.solicit = SolicitPhase::FollowToCar;
+                        st.solicit = accepted_client_phase(st.walk_up_handle.is_some());
                         st.client_entered_phase_ms = now;
                         st.last_drive_cmd_ms = 0;
                         st.client_enter_task_active = false;
@@ -4224,32 +4512,63 @@ pub fn tick_frame(
                         st.both_seated_since_ms = 0;
                         st.player_out_of_car_since_ms = 0;
                         st.pending_player_board_car = false;
-                        set_desired_objective(
-                            &mut st,
-                            Some(
-                                "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press ~INPUT_CONTEXT_Y~ to get in.",
-                            ),
-                        );
-                        undress::request_toast(
-                            "STREET CLIENT",
-                            &bbc_mods::i18n::translate(
-                                "Deal agreed (${rate}, {outfit}). Follow him back to his car!",
-                            )
-                            .replace("{rate}", &rate.to_string())
-                            .replace(
-                                "{outfit}",
-                                bbc_mods::i18n::translate(if naked {
-                                    "Naked"
-                                } else {
-                                    "Keep Outfit"
-                                }),
-                            ),
-                            4.0,
-                        );
+                        if st.solicit == SolicitPhase::FollowToCar {
+                            set_desired_objective(
+                                &mut st,
+                                Some(
+                                    "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press ~INPUT_CONTEXT_Y~ to get in.",
+                                ),
+                            );
+                            undress::request_toast(
+                                "STREET CLIENT",
+                                &bbc_mods::i18n::translate(
+                                    "Deal agreed (${rate}, {outfit}). Follow him back to his car!",
+                                )
+                                .replace("{rate}", &rate.to_string())
+                                .replace(
+                                    "{outfit}",
+                                    bbc_mods::i18n::translate(if naked {
+                                        "Naked"
+                                    } else {
+                                        "Keep Outfit"
+                                    }),
+                                ),
+                                4.0,
+                            );
+                        } else {
+                            st.spot_walked_out = true;
+                            st.spot_primary_target = None;
+                            st.spot_secondary_target = None;
+                            st.last_spot_group_check_ms = 0;
+                            st.client_exited_car_cmd_sent = false;
+                            set_desired_objective(
+                                &mut st,
+                                Some(
+                                    "Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot and press ~INPUT_CONTEXT_Y~.",
+                                ),
+                            );
+                            undress::request_toast(
+                                "STREET CLIENT",
+                                &bbc_mods::i18n::translate(
+                                    "Deal agreed (${rate}, {outfit}). He's following you - find a quiet spot!",
+                                )
+                                .replace("{rate}", &rate.to_string())
+                                .replace(
+                                    "{outfit}",
+                                    bbc_mods::i18n::translate(if naked {
+                                        "Naked"
+                                    } else {
+                                        "Keep Outfit"
+                                    }),
+                                ),
+                                4.0,
+                            );
+                        }
                         tracing::info!(
-                            "intimacy[escort]: deal accepted (rate=${rate}, naked={naked}, client={:#x}, veh={:#x}) -> FollowToCar",
+                            "intimacy[escort]: deal accepted (rate=${rate}, naked={naked}, client={:#x}, veh={:#x}) -> {:?}",
                             st.client_ped,
-                            st.client_veh
+                            st.client_veh,
+                            st.solicit
                         );
                         HAS_SCRIPT_WORK.store(true, Ordering::Release);
                     }
@@ -4284,6 +4603,14 @@ pub fn tick_frame(
     // Check if an escort scene launch was requested (car seat, truck bed, hood/trunk/side, wall, or public).
     let launch_req: Option<(usize, usize, bool, Option<FurnitureTarget>)> = {
         if let Ok(mut st) = STATE.lock() {
+            if st.walk_up_handle.is_some() && st.pending_launch_scene.is_some() {
+                if !st.walk_up_launch_ready || walk_up_lost(&st) || !crate::ambient::allowed() {
+                    return;
+                }
+                st.walk_up_launch_ready = false;
+                undress::register_ped_male_nude_profile(st.client_ped, MaleNudeProfile::tan_latino());
+                undress::request_preload_male_files(st.client_ped);
+            }
             st.pending_launch_scene
                 .take()
                 .map(|target| (st.client_ped, st.client_veh, st.agreed_naked, target))
@@ -4442,6 +4769,39 @@ pub fn tick_frame(
     {
         cycle_solo_outfit(&mut st, player);
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
+
+    // Opt-in ambient street walk-ups: provisional candidate only; no actor protection,
+    // prompts or tasks until `validate_walk_up_locked` confirms generation and ownership.
+    if st.dance_mode == DanceMode::None
+        && st.solicit == SolicitPhase::Idle
+        && in_veh.is_none()
+        && !companion_active
+        && !club_owns_prompts
+        && !p_primary
+        && !p_secondary
+        && !p_cancel
+        && !crate::strip_club::is_on_shift()
+        && !crate::flirt::is_in_progress()
+        && crate::ambient::enabled()
+        && !is_cellphone_active()
+        && game_foreground
+    {
+        let EscortState {
+            ambient,
+            ambient_declined_peds,
+            ..
+        } = &mut *st;
+        if let Some(candidate) = ambient.poll(
+            now,
+            crate::rva::ActiveProtagonist::Lucia,
+            player,
+            ppos,
+            ambient_declined_peds,
+        ) {
+            st.pending_walk_up = Some(candidate);
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
     }
 
     // 3) Handle the pole entry action on the slot selected by the VISE prompt arbitration.
@@ -4918,7 +5278,36 @@ pub fn tick_frame(
             }
         }
         SolicitPhase::ClientWalkingToPlayer => {
-            if !is_ped_live(st.client_ped)
+            if st.walk_up_handle.is_some() {
+                if let Some(cpos) = entity_world_pos(st.client_ped) {
+                    let d_ped = ppos.dist_2d(cpos);
+                    let elapsed = now.saturating_sub(st.client_entered_phase_ms);
+                    st.desired_blip_pos = Some((cpos, "Client", false));
+                    if d_ped <= 3.5 && client_ready_for_negotiation(player, st.client_ped) {
+                        st.solicit = SolicitPhase::ClientWaiting;
+                        st.client_entered_phase_ms = now;
+                        st.client_on_foot_hold_until_ms =
+                            now.saturating_add(CLIENT_NEGOTIATION_HOLD_MS);
+                        st.last_drive_cmd_ms = 0;
+                        set_desired_objective(
+                            &mut st,
+                            Some("Talk to the ~COLOR_MISSION_SIDE~client~s~ to negotiate."),
+                        );
+                        undress::request_toast(
+                            "CLIENT READY",
+                            "Press ~INPUT_CONTEXT_Y~ to negotiate, or ~INPUT_CONTEXT_X~ to wave him off.",
+                            4.0,
+                        );
+                        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    } else if elapsed >= 45_000 || d_ped > 65.0 {
+                        cancel_walk_up(&mut st, now);
+                    } else {
+                        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    }
+                } else {
+                    cancel_walk_up(&mut st, now);
+                }
+            } else if !is_ped_live(st.client_ped)
                 || is_ped_dead_or_dying(st.client_ped)
                 || !is_vehicle_live(st.client_veh)
             {
@@ -5009,11 +5398,16 @@ pub fn tick_frame(
             }
         }
         SolicitPhase::ClientWaiting => {
+            let veh_lost = st.client_veh != 0 && !is_vehicle_live(st.client_veh);
             if !is_ped_live(st.client_ped)
                 || is_ped_dead_or_dying(st.client_ped)
-                || !is_vehicle_live(st.client_veh)
+                || veh_lost
             {
-                release_client_inner(&mut st, false, now);
+                if st.walk_up_handle.is_some() {
+                    cancel_walk_up(&mut st, now);
+                } else {
+                    release_client_inner(&mut st, false, now);
+                }
                 st.solicit = SolicitPhase::Idle;
                 set_desired_objective(&mut st, None);
             } else if let Some(cpos) = entity_world_pos(st.client_ped) {
@@ -5034,7 +5428,7 @@ pub fn tick_frame(
                     crate::native_ui::open_street_escort_modal(
                         RATE_KEEP_OUTFIT_USD,
                         RATE_NAKED_USD,
-                        false,
+                        st.client_veh == 0,
                     );
                 } else if ready && p_secondary {
                     tracing::info!("intimacy[escort]: player waved off waiting client");
@@ -5481,6 +5875,7 @@ pub fn tick_frame(
 
                         if p_primary && d_client <= 6.5 {
                             // Launch matched Hood/Trunk/TruckBed/Side/Wall/Furniture target, or open public street scene (`None`).
+                            st.walk_up_launch_ready = false;
                             st.pending_launch_scene = Some(st.spot_primary_target);
                         } else if p_cancel {
                             begin_cancelled_deal_inner(&mut st, now);
@@ -5780,9 +6175,12 @@ fn compute_desired_prompts(
 /// `TASK_VEHICLE_*`, `CInventory::AddItemAutoResolve`, `CBlipManager`, `uiObjectivesDataProvider`,
 /// and `CUiPrompt` updates). Caller MUST hold `RVA_NATIVES_LOCK`.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
+    let (orbit_dyaw, orbit_dpitch, orbit_ddist) = take_pole_cam_orbit_input();
     let Ok(mut st) = STATE.lock() else {
         return;
     };
+
+    unsafe { validate_walk_up_locked(&mut st, now_ms) };
 
     // 1) Sync native `CUiPrompt` slots [6..9] (only if `strip_club` does not currently own them)
     if st.prompts_dirty && !crate::strip_club::owns_escort_prompts() {
@@ -6104,6 +6502,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.pole_cam_initialized = true;
         }
 
+        // Feed the frame-thread orbit spool into this tick's camera pose. Done here (after
+        // the one-shot init block) so no input frame is lost to `STATE` lock contention.
+        st.pole_cam_delta_yaw += orbit_dyaw;
+        st.pole_cam_delta_pitch += orbit_dpitch;
+        st.pole_cam_delta_dist += orbit_ddist;
         st.pole_cam_yaw += st.pole_cam_delta_yaw;
         st.pole_cam_pitch = (st.pole_cam_pitch + st.pole_cam_delta_pitch).clamp(-0.42, 0.68);
         st.pole_cam_dist = (st.pole_cam_dist + st.pole_cam_delta_dist).clamp(1.20, 2.35);
@@ -6489,7 +6892,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 9) Active Street Client AI Commands (`ClientApproaching`, `ClientWaiting`, `FollowToCar`, `DrivingToSpot`, `Parking`)
     let c_ped = st.client_ped;
     let c_veh = st.client_veh;
-    if c_ped != 0 && c_veh != 0 && is_ped_live(c_ped) && is_vehicle_live(c_veh) {
+    if st.walk_up_handle.is_some() {
+        unsafe { pump_walk_up_locked(&mut st, now_ms) };
+    } else if c_ped != 0 && c_veh != 0 && is_ped_live(c_ped) && is_vehicle_live(c_veh) {
         if now_ms.saturating_sub(st.last_client_diag_ms) >= 1_000 {
             st.last_client_diag_ms = now_ms;
             let current_veh = ped_current_vehicle(c_ped);
@@ -7239,12 +7644,17 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         ..
                     } = dance_mode
                     {
-                        let mv = req
+                        let mut mv = req
                             .pole_move
                             .unwrap_or_else(|| pole_anchor_for_move(move_idx));
                         let ey = stand_yaw + nudge_yaw;
                         let eff_yaw = ey.sin().atan2(ey.cos());
                         let clip_init_mover = unsafe { clip_initial_mover_pos_locked(clip_ptr) };
+                        if let Some(p_local) =
+                            pole_grip_scene_local(mv, req.clip_name, clip_init_mover)
+                        {
+                            mv.scene_pole_local = Some(p_local);
+                        }
                         let (origin_pos, scene_yaw, use_extract) = compute_native_pole_origin(
                             pole_pos,
                             floor_z,
@@ -7279,7 +7689,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         .is_some();
                         if ok {
                             tracing::info!(
-                                "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg anchor='{}' authored_pole={} z_off={:.2}",
+                                "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg anchor='{}' authored_pole={} scene_pole={:?} z_off={:.2}",
                                 req.label,
                                 req.dict_name,
                                 req.clip_name,
@@ -7294,6 +7704,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                                 scene_yaw.to_degrees(),
                                 mv.label,
                                 mv.scene_pole_from_clip_init,
+                                mv.scene_pole_local.map(|p| (p[0], p[1], p[2])),
                                 mv.origin_z_offset
                             );
                         }
@@ -7390,6 +7801,20 @@ mod tests {
     }
 
     #[test]
+    fn street_dance_stop_toast_is_localized() {
+        // Shown when Lucia stops twerking via [B] while a client is still walking over.
+        const STOP_TOAST: &str = "Dance stopped. The client is returning to his car.";
+        assert_eq!(
+            bbc_mods::i18n::translate_for("zh-CN", STOP_TOAST),
+            "舞蹈已停止，顾客正返回他的车。"
+        );
+        assert_ne!(
+            bbc_mods::i18n::translate_for("zh-CN", "STREET CLIENT"),
+            "STREET CLIENT"
+        );
+    }
+
+    #[test]
     fn bundled_dance_moves_have_chinese_labels() {
         // The trailing two `POLE_MOVES` are internal scene-origin calibration anchors, never
         // surfaced as a selectable dance, so they need no localized display label.
@@ -7404,6 +7829,45 @@ mod tests {
         {
             assert_ne!(bbc_mods::i18n::translate_for("zh-CN", label), label);
         }
+    }
+
+    #[test]
+    fn cage_stage_opens_on_the_cage_dancers_stage_routine() {
+        let idx = stage_dance_style_index("Delights Cage Dancers Set")
+            .expect("the cage dancers set must be in the stage bank");
+        assert_eq!(
+            dance_move_label(DanceMode::Nine1NineStage, idx),
+            "Delights Cage Dancers Set"
+        );
+        assert_eq!(
+            dance_sequence_for_mode(DanceMode::Nine1NineStage, idx)
+                .expect("cage set is a continuous routine")
+                .label,
+            "Delights Cage Dancers Set"
+        );
+        assert!(idx < dance_move_count(DanceMode::Nine1NineStage));
+        // No pole routine may be reachable as a stage-dance style.
+        assert!(stage_dance_style_index("JOH Pole Pose Flow").is_none());
+        assert!(stage_dance_style_index("Delights Big Stage Pole Routine").is_none());
+    }
+
+    #[test]
+    fn nine1nine_stage_opens_on_the_fifth_style() {
+        let idx = stage_dance_style_index("Delights Private Dance")
+            .expect("the 5th stage style must be reachable by label");
+        assert_eq!(idx, 4);
+        assert_eq!(
+            dance_move_label(DanceMode::Nine1NineStage, idx),
+            "Delights Private Dance"
+        );
+        assert_eq!(dance_move_count(DanceMode::Nine1NineStage), 10);
+        // Cycling from the opening style advances to 6/10, not back to 1/10.
+        assert_eq!(
+            dance_move_label(DanceMode::Nine1NineStage, (idx + 1) % 10),
+            "NINE1NINE Stripper Dance 2"
+        );
+        // The street-twerk bank is shared and must stay untouched.
+        assert_eq!(dance_move_label(DanceMode::StreetTwerk, 0), "Standing Twerk");
     }
 
     #[test]
@@ -7440,12 +7904,7 @@ mod tests {
                 assert_ne!(bbc_mods::i18n::translate_for("zh-CN", label), label);
             }
         }
-        for key in [
-            "POLE ROUTINE",
-            "DANCE STYLE",
-            "STAGE ROUTINE",
-            "~INPUT_CONTEXT_Y~ Next  |  ~INPUT_CONTEXT_X~ Strip  |  ~INPUT_CONTEXT_B~ Stop",
-        ] {
+        for key in ["POLE ROUTINE", "DANCE STYLE", "STAGE ROUTINE"] {
             assert_ne!(
                 bbc_mods::i18n::translate_for("zh-CN", key),
                 key,
@@ -8110,22 +8569,47 @@ mod tests {
         let big = POLE_MOVES[18];
         let raised = POLE_MOVES[19];
         assert!(big.scene_pole_from_clip_init);
+        assert_eq!(big.clip_pole_grips.len(), 6);
         assert!((raised.origin_z_offset - 1.30).abs() < 1e-4);
         assert_eq!(big.origin_z_offset, 0.0);
 
-        // Live `clip_init` of `polea_flourish_1_ped_00` / `polea_to_poleb_ped_00`: the authored
-        // scene origin sits 2.96m from its pole, so a generic grip left the hands ~0.4m off.
+        // Every big-stage step resolves its own authored pole centre from the live clip mover.
+        // The old "clip_init IS the pole" mapping put the ped ON the pole axis and left the
+        // gripping hand orbiting it by 0.32..0.47m (live `rhand_d` telemetry, two sessions).
+        let big_routine = POLE_ROUTINES
+            .iter()
+            .find(|s| s.label == "Delights Big Stage Pole Routine")
+            .unwrap();
+        assert_eq!(big_routine.steps.len(), 6);
+        assert!(big_routine.steps.iter().all(|s| s.pole_move == Some(big)));
+        assert!(big_routine.steps.iter().all(|s| big
+            .clip_pole_grips
+            .iter()
+            .any(|(c, _, _)| *c == s.clip_name)));
+        assert!(pole_grip_scene_local(big, "unknown_clip", Some(Vec3::ZERO)).is_none());
+        assert!(pole_grip_scene_local(POLE_MOVES[5], "polea_flourish_1_ped_00", Some(Vec3::ZERO)).is_none());
+
         let m_big = Vec3::new(-2.3419213, 1.8183811, 1.0256);
+        let g = big.clip_pole_grips[0];
+        let p_local = pole_grip_scene_local(big, "polea_flourish_1_ped_00", Some(m_big)).unwrap();
+        assert!((p_local[0] - (m_big.x + g.1)).abs() < 1e-4);
+        assert!((p_local[1] - (m_big.y + g.2)).abs() < 1e-4);
+        let mut mv = big;
+        mv.scene_pole_local = Some(p_local);
         for deg in [-90.0f32, -3.4, 0.0, 47.0, 180.0] {
             let eff_yaw = deg.to_radians();
             let (orig, scene_yaw, extract) =
-                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_big), big);
+                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_big), mv);
             assert!(extract);
-            assert!((scene_yaw - eff_yaw).abs() < 1e-4);
             let (s, c) = scene_yaw.sin_cos();
-            // Authored pole centre `(m.x, m.y)` maps dead-center onto the world pole.
-            assert!((orig.x + c * m_big.x - s * m_big.y - pole.x).abs() < 1e-3);
-            assert!((orig.y + s * m_big.x + c * m_big.y - pole.y).abs() < 1e-3);
+            // Authored pole centre `P_local = m + grip_local` maps dead-center onto the world pole,
+            // i.e. the gripping hand itself lands on the cylinder axis.
+            assert!((orig.x + c * p_local[0] - s * p_local[1] - pole.x).abs() < 1e-3);
+            assert!((orig.y + s * p_local[0] + c * p_local[1] - pole.y).abs() < 1e-3);
+            // The ped stands beside the pole at exactly one arm's length on the open side.
+            let ent_x = orig.x + c * m_big.x - s * m_big.y;
+            let ent_y = orig.y + s * m_big.x + c * m_big.y;
+            assert!(((ent_x - pole.x).hypot(ent_y - pole.y) - g.1.hypot(g.2)).abs() < 1e-3);
             // Frame-0 ped stays at exact standing height above the deck (no vertical drift).
             assert!((orig.z + m_big.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-3);
         }
@@ -8147,12 +8631,6 @@ mod tests {
         assert_eq!(flow.steps[0].pole_move, Some(raised));
         assert_eq!(flow.steps[1].pole_move, Some(raised));
         assert_eq!(flow.steps[2].pole_move, Some(POLE_MOVES[5]));
-        let big_routine = POLE_ROUTINES
-            .iter()
-            .find(|s| s.label == "Delights Big Stage Pole Routine")
-            .unwrap();
-        assert_eq!(big_routine.steps.len(), 6);
-        assert!(big_routine.steps.iter().all(|s| s.pole_move == Some(big)));
     }
 
     #[test]
@@ -8293,6 +8771,16 @@ mod tests {
             .unwrap();
         assert!((pose_c.grip_right - 0.21).abs() < 1e-4);
         assert!((pose_c.grip_fwd - (-0.10)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pole_cam_orbit_spool_accumulates_every_frame_and_rejects_non_finite() {
+        let mut spool = (0.0f32, 0.0f32, 0.0f32);
+        accumulate_pole_cam_orbit(&mut spool, 0.10, -0.05, 0.02);
+        accumulate_pole_cam_orbit(&mut spool, f32::NAN, 0.03, f32::INFINITY);
+        assert!((spool.0 - 0.10).abs() < 1e-6);
+        assert!((spool.1 - (-0.02)).abs() < 1e-6);
+        assert!((spool.2 - 0.02).abs() < 1e-6);
     }
 
     #[test]
@@ -8462,6 +8950,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn walk_up_release_clears_handoff_without_queuing_driver_cleanup() {
+        for phase in [
+            SolicitPhase::ClientWalkingToPlayer,
+            SolicitPhase::ClientWaiting,
+            SolicitPhase::AtSecludedSpot,
+            SolicitPhase::InScene,
+            SolicitPhase::PayoutAndDismiss,
+        ] {
+            for declined in [true, false] {
+                let mut st = EscortState::new();
+                st.solicit = phase;
+                st.client_ped = 123;
+                st.walk_up_handle = Some(42);
+                st.walk_up_launch_ready = true;
+                st.pending_launch_scene = Some(None);
+                release_client_inner(&mut st, declined, 1000);
+                assert_eq!(st.client_ped, 0);
+                assert_eq!(st.walk_up_handle, None);
+                assert!(st.pending_dismiss_client.is_none());
+                assert!(!st.walk_up_launch_ready && st.pending_launch_scene.is_none());
+                assert_eq!(
+                    st.ambient_declined_peds
+                        .is_cooled_down(42, 1001),
+                    declined
+                );
+            }
+        }
+        let mut driver = EscortState::new();
+        driver.client_ped = 123;
+        driver.client_veh = 456;
+        release_client_inner(&mut driver, true, 1000);
+        assert_eq!(driver.pending_dismiss_client.map(|(p, v, ..)| (p, v)), Some((123, 456)));
+    }
+
+    #[test]
+    fn ambient_deals_skip_the_car_and_driver_deals_keep_it() {
+        assert_eq!(accepted_client_phase(true), SolicitPhase::AtSecludedSpot);
+        assert_eq!(accepted_client_phase(false), SolicitPhase::FollowToCar);
+    }
+
 }
 
 // -------------------------------------------------------------------------------------
@@ -8495,7 +9024,7 @@ mod upstream_visf_escort {
 //!      objective bar + `CBlipManager` blip + `MAP::SET_BLIP_ROUTE` GPS).
 //!    - Attracts a real passing male NPC driver (`CVehiclePool` + `CSeatManager::GetPedInSeat` + `is_ped_male_human` + empty passenger seat),
 //!      tasks him to pull up (`TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE` `0x044D_A330` + `TASK_VEHICLE_PARK` `0x044D_8670`).
-//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the game's native `FeedsRoot.ModalDialogFeed`
+//!    - Native `CUiPrompt` `[Y/E] Negotiate with Client` opens the VISE choice alert page
 //!      choice dialog (`$200` Keep Outfit / `$350` Naked / Wave Off).
 //!    - Lucia boards the front passenger seat (`TASK_ENTER_VEHICLE` seat `0`), client drives to a quiet
 //!      secluded spot & parks (or pulls over early anytime via `[X/G] Tell Client to Park Here`, or Lucia
@@ -8964,7 +9493,7 @@ enum SolicitPhase {
     ClientWalkingToPlayer,
     /// Client is standing right in front of Lucia (or beside his car) waiting to negotiate.
     ClientWaiting,
-    /// native in-game choice modal is open for rate/service selection.
+    /// VISE choice alert page is open for rate/service selection.
     Negotiating,
     /// Deal accepted: client walks back into his driver seat; Lucia follows him & hops in passenger!
     FollowToCar,

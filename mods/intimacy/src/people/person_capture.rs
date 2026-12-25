@@ -36,6 +36,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     target_ms: 0,
     pending: None,
 });
+/// Debug-only opt-in: no prompt, no log writes, no clip-pointer background map by default.
+static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 static WORK: AtomicBool = AtomicBool::new(false);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static OBSERVATION_TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -635,6 +637,9 @@ fn motion_director_for(ped: usize) -> Option<(MotionDirectorSample, bool)> {
 }
 
 pub(crate) fn record_clip_ptr(clip_ptr: usize, dict_hash: u32, clip_hash: u32) {
+    if !enabled() {
+        return;
+    }
     if let Ok(mut ptr_map) = CLIP_PTR_MAP.try_lock() {
         ptr_map.record(clip_ptr, dict_hash, clip_hash);
     }
@@ -662,7 +667,20 @@ fn task_observations_for(target: InteractionTarget) -> Option<TaskObservations> 
     (observations.ped == target.ped && observations.handle == target.handle).then_some(*observations)
 }
 
+pub(super) fn enabled() -> bool {
+    DEBUG_ENABLED.load(Ordering::Acquire)
+}
+
+pub(super) fn set_enabled(on: bool) {
+    DEBUG_ENABLED.store(on, Ordering::Release);
+    if !on {
+        set_observation_target(None);
+    }
+    tracing::info!("intimacy[capture]: debug person capture enabled={on}");
+}
+
 pub(crate) fn tick_frame(enabled: bool, now: u64) {
+    let enabled = enabled && self::enabled();
     let (target, cancelled) = {
         let Ok(mut state) = STATE.lock() else {
             tracing::error!("intimacy[capture]: state mutex poisoned");
@@ -702,7 +720,7 @@ pub(crate) fn tick_frame(enabled: bool, now: u64) {
 }
 
 pub(crate) fn on_prompt_pressed(now: u64) {
-    if !vise_bridge::take_managed_prompt(ManagedPrompt::CapturePerson) {
+    if !enabled() || !vise_bridge::take_managed_prompt(ManagedPrompt::CapturePerson) {
         return;
     }
     let Ok(mut state) = STATE.lock() else {
@@ -1267,6 +1285,15 @@ unsafe fn capture_locked(target: InteractionTarget) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_capture_is_off_by_default() {
+        assert!(!enabled());
+        set_enabled(true);
+        assert!(enabled());
+        set_enabled(false);
+        assert!(!enabled());
+    }
 
     #[test]
     fn target_switch_or_handle_reuse_cannot_capture_wrong_person() {

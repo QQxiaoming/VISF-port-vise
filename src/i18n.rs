@@ -509,6 +509,75 @@ mod tests {
     }
 
     #[test]
+    fn settings_and_club_payout_toast_text_is_translated() {
+        for source in [
+            "CONTROLLER KEYBINDS",
+            "KEYBOARD & MOUSE KEYBINDS",
+            "PC Port Settings",
+            "Ambient NPC Propositions",
+            "Debug: Capture Person Resources",
+            "Off by default. Debug tool: while aiming at a person as Lucia, show the 'Capture Person Resources' prompt (INPUT_CONTEXT_B) and append model and animation data to <VISF data dir>/captured-persons.log.",
+            "Free Scene Movement",
+            "Jason & Lucia Prompts",
+            "Apartment Furniture Prompts",
+            "Breast Jiggle Strength",
+            "Booty Jiggle Strength",
+            "Auto Size & Clip Alignment",
+            "Vocal Intensity",
+            "Soft (moans only)",
+            "Normal (screams build up)",
+            "Wild (frequent screams)",
+            "Controller Rumble",
+            "DualSense HD Haptics",
+            "DualSense Adaptive Triggers",
+            "Take Paying Clients (Earn Cash)",
+            "Hire Male Escorts (Pay Cash)",
+            "Standard (L1/LB Actions / R1/RB Move)",
+            "Swapped (R1/RB Actions / L1/LB Move)",
+            "DANCE TIP",
+            "POLE TIP",
+            "PRIVATE DANCE PAYOUT",
+            "POLE SHOW PAYOUT",
+            "AMBIENT OFFER",
+            "SHE'S INTERESTED",
+            "He walks up to you with an offer. Set your rate.",
+            "Play It Smooth — Offer Her a Drink",
+            "Be Bold — Invite Her Back to Yours",
+            "A guy noticed you and is walking over to talk.",
+            "Deal agreed (${rate}, {outfit}). He's following you - find a quiet spot!",
+            "Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot and press ~INPUT_CONTEXT_Y~.",
+            "Session (Keep Outfit) - $200",
+            "Session (Naked) - $350",
+            "The client is annoyed and is leaving.",
+            "Quiet Spot",
+            "Park Here",
+            "Next Dance Style",
+            "Finish Show",
+            "STAGE MODE",
+            "How do you want to work the stage tonight?",
+            "With Colleagues",
+            "My Stage (Clear Stage)",
+            "Swap Shift with Her",
+            "SWAP SHIFT",
+            "Take over her spot on stage?",
+            "Swap Shift",
+            "Dance on Pole for Client",
+            "Restore Outfit",
+            "Send Home",
+            "{name} was added to your phone.",
+            "Could not read contacts. Your original file was left alone.",
+            "Your list is full. Remove a contact and restart to free space.",
+        ] {
+            assert_ne!(
+                translate_for("zh-CN", source),
+                source,
+                "missing zh-CN translation: {source}"
+            );
+            assert_eq!(translate_for("en", source), source);
+        }
+    }
+
+    #[test]
     fn native_objective_blip_and_dance_text_is_translated() {
         for (source, expected) in [
             ("Client", "客户"),

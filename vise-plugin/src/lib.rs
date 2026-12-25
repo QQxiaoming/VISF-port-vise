@@ -2,7 +2,7 @@ use std::ffi::CString;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -15,6 +15,17 @@ compile_error!("the VISE plugin target requires Windows x86-64");
 const VISE_ABI_MAJOR: u16 = 1;
 const VISE_ABI_MINOR: u16 = 10;
 const VISE_OK: i32 = 0;
+/// `joaat("HUD_PauseMenu")`: the title's own pause-menu AnimPostFX stack (world blur + darken),
+/// the same effect `scripts/lib/ui_kit_game.luau::G.blur` plays for VISE pause screens.
+const PAUSE_LOOK_STACK_HASH: u64 = 0xF408_9660;
+/// `GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH`, `_STOP_ANIMPOSTFX_STACKHASH` and
+/// `_IS_ANIMPOSTFX_STACKHASH_PLAYING` (docs/re-deep/interiors-props-timecycles-1.0.2.1.json).
+const NATIVE_PLAY_ANIMPOSTFX_STACKHASH: u64 = 0x4750_A74C_6472_A2B3;
+const NATIVE_STOP_ANIMPOSTFX_STACKHASH: u64 = 0x0A91_EC79_125A_3413;
+const NATIVE_IS_ANIMPOSTFX_STACKHASH_PLAYING: u64 = 0x651F_95D8_1107_C58A;
+static BLUR_OWNED: AtomicBool = AtomicBool::new(false);
+static BLUR_LAST_STATE: AtomicU8 = AtomicU8::new(0xFF);
+static BLUR_LAST_DESIRED: AtomicU8 = AtomicU8::new(0);
 const VISE_ERR_INVALID_ARG: i32 = 1;
 const VISE_ERR_ABI_MISMATCH: i32 = 2;
 const VISE_ERR_NOT_SUPPORTED: i32 = 3;
@@ -273,6 +284,85 @@ fn unregister_vise_tick() -> Result<(), Status> {
     }
 }
 
+/// Only ever stop the pause look if this plugin started it: VISE's own `UI.pause` plays the
+/// exact same stack, and stopping someone else's effect would break their pause screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlurAction {
+    None,
+    Play,
+    Stop,
+}
+
+fn choice_blur_action(desired: bool, playing: bool, owned: bool) -> BlurAction {
+    if desired {
+        // If the title or another VISE plugin already has the look on, leave it alone.
+        if playing { BlurAction::None } else { BlurAction::Play }
+    } else if playing && owned {
+        BlurAction::Stop
+    } else {
+        BlurAction::None
+    }
+}
+
+fn native_call(host: &HostState, hash: u64, stack_hash: u64) -> Option<NativeCtx> {
+    let mut call = NativeCtx {
+        size: std::mem::size_of::<NativeCtx>() as u32,
+        arg_count: 1,
+        return_count: 0,
+        flags: 0,
+        args: [0; 32],
+        returns: [0; 4],
+    };
+    call.args[0] = stack_hash;
+    let status = unsafe { (host.invoke_native)(host.ctx as *mut c_void, hash, &mut call) };
+    (status == VISE_OK).then_some(call)
+}
+
+/// Drives the game's native `HUD_PauseMenu` AnimPostFX (world blur + darken) from the VISE
+/// script tick. `invoke_native` must run on the script thread; these three natives take a global
+/// native mutex and need no script-thread lookups (see ui_kit_game.luau::G.blur).
+fn sync_choice_blur(host: &HostState, tick: usize) {
+    let desired = intimacy::choice_blur_desired();
+    // React on the exact frame the exclusivity window changes; in the steady state only poll
+    // every few frames so the world isn't hit with a native query on every frame.
+    let encoded = if desired { 2u8 } else { 1u8 };
+    let changed = BLUR_LAST_DESIRED.swap(encoded, Ordering::AcqRel) != encoded;
+    if !changed && tick % 6 != 0 {
+        return;
+    }
+    let playing = native_call(host, NATIVE_IS_ANIMPOSTFX_STACKHASH_PLAYING, PAUSE_LOOK_STACK_HASH)
+        .is_some_and(|call| call.return_count > 0 && call.returns[0] != 0);
+    let owned = BLUR_OWNED.load(Ordering::Acquire);
+    let action = choice_blur_action(desired, playing, owned);
+    match action {
+        BlurAction::None => {}
+        BlurAction::Play => {
+            if native_call(host, NATIVE_PLAY_ANIMPOSTFX_STACKHASH, PAUSE_LOOK_STACK_HASH).is_some() {
+                BLUR_OWNED.store(true, Ordering::Release);
+            }
+        }
+        BlurAction::Stop => {
+            if native_call(host, NATIVE_STOP_ANIMPOSTFX_STACKHASH, PAUSE_LOOK_STACK_HASH).is_some() {
+                BLUR_OWNED.store(false, Ordering::Release);
+            }
+        }
+    }
+    let owned_now = BLUR_OWNED.load(Ordering::Acquire);
+    let state = (desired as u8) | ((playing as u8) << 1) | ((owned_now as u8) << 2);
+    if BLUR_LAST_STATE.swap(state, Ordering::AcqRel) != state {
+        tracing::info!(
+            "VISF: choice pause look desired={desired} playing={playing} owned={owned_now} action={action:?}"
+        );
+    }
+}
+
+fn stop_owned_choice_blur(host: &HostState) {
+    if !BLUR_OWNED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let _ = native_call(host, NATIVE_STOP_ANIMPOSTFX_STACKHASH, PAUSE_LOOK_STACK_HASH);
+}
+
 fn unregister_vise_hooks() -> Result<(), Vec<Status>> {
     let Some(host) = HOST.get() else {
         return Ok(());
@@ -302,6 +392,9 @@ fn unregister_vise_hooks() -> Result<(), Vec<Status>> {
 
 fn abort_plugin_init(message: &str) -> Status {
     SETTINGS_READY.store(false, Ordering::Release);
+    if let Some(host) = HOST.get() {
+        stop_owned_choice_blur(host);
+    }
     if let Err(status) = unregister_vise_tick() {
         let detail = format!("VISF could not unregister its VISE tick (status {status})");
         tracing::error!("{detail}");
@@ -785,8 +878,12 @@ unsafe extern "C" fn on_vise_tick(_user: *mut c_void, _dt_seconds: f64) {
         });
     }
     intimacy::pump_vise_game_ui();
+    let tick = MENU_RETRY_TICKS.fetch_add(1, Ordering::Relaxed);
+    if let Some(host) = HOST.get() {
+        sync_choice_blur(host, tick);
+    }
     process_menu_changes();
-    if MENU_RETRY_TICKS.fetch_add(1, Ordering::Relaxed) % 120 == 0 {
+    if tick % 120 == 0 {
         try_attach_menu();
     }
 }
@@ -997,6 +1094,9 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const HostApi, info: *mut Plugi
 pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
     SETTINGS_READY.store(false, Ordering::Release);
     intimacy::shutdown();
+    if let Some(host) = HOST.get() {
+        stop_owned_choice_blur(host);
+    }
     if let Err(status) = unregister_vise_tick() {
         let message = format!("VISF could not unregister its VISE tick (status {status})");
         tracing::error!("{message}");
@@ -1027,7 +1127,7 @@ pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_default_settings, plugin_dir_for_path};
+    use super::{BlurAction, choice_blur_action, ensure_default_settings, plugin_dir_for_path};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -1055,5 +1155,27 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert!(ensure_default_settings(&dir).is_err());
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn choice_blur_only_owns_its_own_pause_look() {
+        assert_eq!(choice_blur_action(false, false, false), BlurAction::None);
+        // Dialog opens: start the world blur.
+        assert_eq!(choice_blur_action(true, false, false), BlurAction::Play);
+        assert_eq!(choice_blur_action(true, true, true), BlurAction::None);
+        // VISE's own pause menu (or the title) already has the look: never take or stop it.
+        assert_eq!(choice_blur_action(true, true, false), BlurAction::None);
+        assert_eq!(choice_blur_action(false, true, false), BlurAction::None);
+        // Only release a look this plugin started.
+        assert_eq!(choice_blur_action(false, true, true), BlurAction::Stop);
+        assert_eq!(choice_blur_action(false, false, true), BlurAction::None);
+    }
+
+    #[test]
+    fn pause_look_native_hashes_match_the_title_build() {
+        assert_eq!(super::PAUSE_LOOK_STACK_HASH, 0xF408_9660);
+        assert_eq!(super::NATIVE_PLAY_ANIMPOSTFX_STACKHASH, 0x4750_A74C_6472_A2B3);
+        assert_eq!(super::NATIVE_STOP_ANIMPOSTFX_STACKHASH, 0x0A91_EC79_125A_3413);
+        assert_eq!(super::NATIVE_IS_ANIMPOSTFX_STACKHASH_PLAYING, 0x651F_95D8_1107_C58A);
     }
 }

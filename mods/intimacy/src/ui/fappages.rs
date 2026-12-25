@@ -163,7 +163,6 @@ pub const PORTRAIT_TEXTURE_NAME_HASHES: [u32; AD_COUNT] = [
 pub struct FappagesAd {
     pub display_name: &'static str,
     pub display_name_cstr: &'static CStr,
-    pub club_name: &'static str,
     pub rate_usd: u32,
     pub model_key: u64,
     pub outfit_id: Option<u32>,
@@ -210,7 +209,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Pricilla Pace",
         display_name_cstr: c"Pricilla Pace",
-        club_name: "Jack of Hearts",
         rate_usd: 300,
         model_key: 0x60C2_ED33_168C_A0AB, // cs_pricilla_pace
         outfit_id: Some(0x8E5C_B42E),      // bikini bra + g-string + thigh-high boots + fishnet
@@ -231,7 +229,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "MonaLi$a",
         display_name_cstr: c"MonaLi$a",
-        club_name: "Jack of Hearts",
         rate_usd: 250,
         model_key: 0x79E5_A547_7516_F1E9, // cs_monalisa
         outfit_id: Some(0xCEF1_74EC),      // pasties + bustier + g-string + stockings + heels
@@ -252,7 +249,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Vicki",
         display_name_cstr: c"Vicki",
-        club_name: "Delights Cabaret",
         rate_usd: 200,
         model_key: 0x6307_3D1E_E4A0_783A, // cs_vicki
         outfit_id: Some(0x369F_D089),      // bikini + g-string + combat boots
@@ -273,7 +269,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Lexy Campbell",
         display_name_cstr: c"Lexy Campbell",
-        club_name: "Jack of Hearts",
         rate_usd: 250,
         model_key: 0xEF81_C48F_4BD4_0ADD, // cs_lexy_campbell
         outfit_id: Some(0x7D45_8995),      // bikini + g-string + thigh-high boots
@@ -294,7 +289,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Zaria",
         display_name_cstr: c"Zaria",
-        club_name: "Jack of Hearts",
         rate_usd: 225,
         model_key: 0x8382_622E_1338_4057, // cs_zaria_luckett
         outfit_id: Some(0xE3E9_9158),      // bikini + g-string + heels
@@ -315,7 +309,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Vanessa",
         display_name_cstr: c"Vanessa",
-        club_name: "Jack of Hearts",
         rate_usd: 225,
         model_key: 0xA1CB_1F3B_6345_36DA, // cs_vanessa
         outfit_id: Some(0x1042_9C6D),      // minidress + g-string + heels
@@ -336,7 +329,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Jada Watts",
         display_name_cstr: c"Jada Watts",
-        club_name: "Jack of Hearts",
         rate_usd: 200,
         model_key: 0xFFC7_A298_FA5E_0088, // cs_jada_watts
         outfit_id: Some(0x1E93_D4A4),      // triangle bra + swim bottom + heels
@@ -357,7 +349,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Malena",
         display_name_cstr: c"Malena",
-        club_name: "Jack of Hearts",
         rate_usd: 275,
         model_key: 0x4280_DAAF_AEE2_7BD2, // JOH main stage pool (@6f87010)
         outfit_id: Some(0xF1A6_EE80),      // look#83 hc_stripper_joh_head_fr1_asi_005_m
@@ -378,7 +369,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Nicole",
         display_name_cstr: c"Nicole",
-        club_name: "Delights Cabaret",
         rate_usd: 180,
         model_key: 0x56B0_67BC_55B5_3E42, // Delights main stage pool (@70ec010)
         outfit_id: Some(0x893F_BE0E),      // look#20 hc_stripper_delights_head_fr1_cau_000
@@ -399,7 +389,6 @@ pub const FAPPAGES_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Serena",
         display_name_cstr: c"Serena",
-        club_name: "NINE1NINE",
         rate_usd: 350,
         model_key: 0xE40E_6405_A4E8_DE3C, // NINE1NINE Latina stage pool (@731e010)
         outfit_id: Some(0x9F7C_D4AD),      // hc_stripper_nine1nine_head_fr1_lat_007
@@ -439,7 +428,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Mario",
         display_name_cstr: c"Mario",
-        club_name: "NINE1NINE",
         rate_usd: 250,
         model_key: 0x3197_48DE_90CE_237C, // cs_mario_the_dancer (@38af010)
         outfit_id: None,
@@ -460,7 +448,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Lance",
         display_name_cstr: c"Lance",
-        club_name: "NINE1NINE",
         rate_usd: 225,
         model_key: 0x97EB_860B_08D7_BFB4, // cs_lance_the_dancer (@37b7010)
         outfit_id: None,
@@ -481,7 +468,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Lucky",
         display_name_cstr: c"Lucky",
-        club_name: "Delights Cabaret",
         rate_usd: 200,
         model_key: 0x67BD_B9CC_6A2F_38BD, // cs_lucky_the_dancer (@3857010)
         outfit_id: None,
@@ -502,7 +488,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Andre",
         display_name_cstr: c"Andre",
-        club_name: "Shore Club",
         rate_usd: 300,
         model_key: 0x7412_52EF_7531_1613, // cs_hotel_playboy (@364b010)
         outfit_id: None,
@@ -523,7 +508,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "John",
         display_name_cstr: c"John",
-        club_name: "Delights Cabaret",
         rate_usd: 150,
         model_key: 0x2A48_446C_69F9_D5FA, // cs_naked_john (@3947010)
         outfit_id: None,
@@ -544,7 +528,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Giorgio",
         display_name_cstr: c"Giorgio",
-        club_name: "Shore Club",
         rate_usd: 275,
         model_key: 0xFC9A_0835_7559_795F, // cs_giorgio_gallo (@35ce010)
         outfit_id: None,
@@ -565,7 +548,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Omar",
         display_name_cstr: c"Omar",
-        club_name: "NINE1NINE",
         rate_usd: 240,
         model_key: 0x8137_9303_F4EC_ADD1, // cs_omar_dawoud (@39b3010)
         outfit_id: None,
@@ -586,7 +568,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Juicy",
         display_name_cstr: c"Juicy",
-        club_name: "The Jack of Hearts",
         rate_usd: 175,
         model_key: 0x866A_F8FD_D10E_B866, // cs_sweat_juicy (@3bb7010)
         outfit_id: None,
@@ -607,7 +588,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "TipDollaz",
         display_name_cstr: c"TipDollaz",
-        club_name: "The Jack of Hearts",
         rate_usd: 325,
         model_key: 0xBB81_32D8_0F85_861B, // cs_dj_tipdollaz (@3461010)
         outfit_id: None,
@@ -628,7 +608,6 @@ pub const FAPPAGES_MALE_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Rocco",
         display_name_cstr: c"Rocco",
-        club_name: "Delights Cabaret",
         rate_usd: 180,
         model_key: 0x96D9_2D9F_2D39_D637, // cs_delights_bouncer (@3417010)
         outfit_id: None,
@@ -670,7 +649,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "My Listing",
         display_name_cstr: c"My Listing",
-        club_name: "Crosstown Apartment",
         rate_usd: 0,
         model_key: 0,
         outfit_id: None,
@@ -691,7 +669,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Mateo",
         display_name_cstr: c"Mateo",
-        club_name: "Private Pole Show",
         rate_usd: 250,
         model_key: 0x7138_15A9_15DB_4A0A,
         outfit_id: Some(0x78E3_6BA3),
@@ -712,7 +689,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Devon",
         display_name_cstr: c"Devon",
-        club_name: "Private Lap Dance",
         rate_usd: 300,
         model_key: 0x4554_DD75_44D4_916D,
         outfit_id: Some(0x1F9D_7095),
@@ -733,7 +709,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Andre",
         display_name_cstr: c"Andre",
-        club_name: "Full VIP Incall",
         rate_usd: 450,
         model_key: 0x7412_52EF_7531_1613,
         outfit_id: None,
@@ -754,7 +729,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Luke",
         display_name_cstr: c"Luke",
-        club_name: "Private Pole Show",
         rate_usd: 275,
         model_key: 0x6711_F5AB_D530_E273,
         outfit_id: Some(0xF5A1_57D8),
@@ -775,7 +749,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Giorgio",
         display_name_cstr: c"Giorgio",
-        club_name: "Full VIP Incall",
         rate_usd: 425,
         model_key: 0xFC9A_0835_7559_795F, // cs_giorgio_gallo
         outfit_id: None,
@@ -796,7 +769,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Omar",
         display_name_cstr: c"Omar",
-        club_name: "Private Lap Dance",
         rate_usd: 325,
         model_key: 0x8137_9303_F4EC_ADD1, // cs_omar_dawoud
         outfit_id: None,
@@ -817,7 +789,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "TipDollaz",
         display_name_cstr: c"TipDollaz",
-        club_name: "Private Pole Show",
         rate_usd: 300,
         model_key: 0xBB81_32D8_0F85_861B,
         outfit_id: None,
@@ -838,7 +809,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Rafa",
         display_name_cstr: c"Rafa",
-        club_name: "Full VIP Incall",
         rate_usd: 400,
         model_key: 0x4554_DD75_44D4_916D,
         outfit_id: Some(0xA2A7_F6AC),
@@ -859,7 +829,6 @@ pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
     FappagesAd {
         display_name: "Nico",
         display_name_cstr: c"Nico",
-        club_name: "Private Lap Dance",
         rate_usd: 275,
         model_key: 0x91D8_F38C_8213_4E06,
         outfit_id: Some(0xA3C1_5B42),

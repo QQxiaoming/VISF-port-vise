@@ -42,6 +42,8 @@ mod haptics;
 mod keybinds;
 #[path = "input/mouse.rs"]
 mod mouse;
+#[path = "input/stick_look.rs"]
+mod stick_look;
 
 #[path = "interaction/bootycall.rs"]
 mod bootycall;
@@ -121,7 +123,7 @@ use crate::rva::{
     ENTRY_QUEUE_DESTROY_ENTITY,
     ENTRY_SCR_FIBER_DRAIN, ENTRY_SCR_UPDATE_ALL, ENTRY_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS,
     ENTRY_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_UPDATE_BBOX, ENTRY_STOP_LIVE_SPEECH,
-    ENTRY_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_EVENT_BUS_DISPATCH,
+    ENTRY_UI_DATAMODEL_PATH_CANONICALIZE,
     ENTRY_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
     ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
     ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
@@ -135,7 +137,7 @@ use crate::rva::{
     RVA_NATIVE_GET_UNSCALED_TIMER, RVA_PED_SET_MATRIX, RVA_PROPAGATE_FRAME, RVA_QUEUE_DESTROY_ENTITY,
     RVA_SCR_FIBER_DRAIN, RVA_SCR_UPDATE_ALL,
     RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
-    RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE, RVA_UI_EVENT_BUS_DISPATCH,
+    RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE,
     RVA_UI_ITEM_CREATOR_COLL_CHANGED, RVA_UI_ITEM_CREATOR_FULL_REFRESH, RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
     RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
     RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
@@ -408,7 +410,7 @@ fn resolve_scene_roles(player: usize, partner: usize) -> SceneRoles {
     resolve_scene_roles_for(player, partner, rva::is_lucia_ped(player))
 }
 
-struct KeyLatch {
+pub(crate) struct KeyLatch {
     prev: [bool; 256],
     cur: [bool; 256],
     wheel: i32,
@@ -438,7 +440,7 @@ impl KeyLatch {
     }
 
     #[inline]
-    fn held(&self, vk: i32) -> bool {
+    pub(crate) fn held(&self, vk: i32) -> bool {
         if vk <= 0 || vk > 254 {
             return false;
         }
@@ -446,7 +448,7 @@ impl KeyLatch {
     }
 
     #[inline]
-    fn prev_held(&self, vk: i32) -> bool {
+    pub(crate) fn prev_held(&self, vk: i32) -> bool {
         if vk <= 0 || vk > 254 {
             return false;
         }
@@ -660,6 +662,23 @@ fn sample_scene_action_map(
         }
     }
     map
+}
+
+/// Keyboard orbit deltas for the native pole-dance script camera. Mirrors the scene free-orbit
+/// camera's I/J/K/L + O/U bindings (and speeds) so the very same keys keep working on the pole,
+/// including any custom remaps from `bindings.ini`.
+fn pole_cam_orbit_keys(keys: &KeyLatch, binds: &keybinds::Bindings, dt: f32) -> (f32, f32, f32) {
+    use keybinds::Action as A;
+    let mut dyaw = 0.0f32;
+    let mut dpitch = 0.0f32;
+    let mut ddist = 0.0f32;
+    if keys.action_held(binds, A::CamYawLeft) { dyaw -= 1.6 * dt; }
+    if keys.action_held(binds, A::CamYawRight) { dyaw += 1.6 * dt; }
+    if keys.action_held(binds, A::CamPitchUp) { dpitch += 1.2 * dt; }
+    if keys.action_held(binds, A::CamPitchDown) { dpitch -= 1.2 * dt; }
+    if keys.action_held(binds, A::CamZoomIn) { ddist -= 1.5 * dt; }
+    if keys.action_held(binds, A::CamZoomOut) { ddist += 1.5 * dt; }
+    (dyaw, dpitch, ddist)
 }
 
 /// Decides whether the game's native `CUiPrompt` trigger for a crib slot (`0` = Spend Time, `1` = Send Home)
@@ -897,7 +916,6 @@ fn start_scene(
                     hint.display()
                 );
                 native_ui::dismiss_kitchen_choice_modal();
-                mandy_sink::release_modal_pause_token();
                 undress::request_toast(
                     "VISF - MISSING PACKS",
                     "Animation packs not found! Extract mods\\intimacy\\packs\\ into your LARP folder or reinstall via BBC Mod Manager.",
@@ -1390,6 +1408,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
 
 fn stop_scene(reason: &str) {
     SCENE_ACTIVE.store(false, Ordering::Release);
+    stick_look::scene_over();
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
     if let Ok(mut imp) = PELVIS_IMPACT.lock() {
         imp.reset();
@@ -1438,7 +1457,6 @@ fn stop_scene(reason: &str) {
         undress::arm_post_resume_warp_watch(a1, 3500);
         mandy_sink::mark_completed_mission_scene(now);
     }
-    mandy_sink::release_modal_pause_token();
     mandy_sink::set_suppress_reject(false);
     mandy_sink::set_mission_paused(false);
     bootycall::on_scene_stopped(reason == "user exit");
@@ -1633,18 +1651,51 @@ fn tick_frame() {
         ACTIVE_INPUT_KBM.store(false, Ordering::Relaxed);
     }
 
+    // Choice prompt answers are captured here from VISF's own per-frame keyboard/gamepad latch,
+    // keeping the native A/X/Y/B <-> bindings.ini keycap correspondence on both device types and
+    // bypassing the prompt manager's just-pressed chain (which LARP/VODKA M&K hooks don't feed).
+    vise_bridge::sample_choice_input(&keys, &pad);
+
     let kb_move_held = foreground && active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
+    // The pole dance uses a native `DEFAULT_SCRIPTED_CAMERA`, which the game's own
+    // `INPUT_LOOK_LR/UD` (i.e. the right stick) cannot turn. Orbit input must therefore stay
+    // available whenever that script camera is rendering; a lingering VISE choice/modal state
+    // must not freeze the dance camera.
     let pole_cam_orbit = foreground
         && !active
         && !game_paused
-        && !native_ui::is_modal_open()
         && escort::is_pole_cam_active();
     let want_mouse = (foreground
         && active
         && !game_paused
         && ((camera::enabled() && camera::mode() != camera::CamMode::Game) || kb_move_held))
-        || pole_cam_orbit;
+        || (pole_cam_orbit && !native_ui::is_modal_open());
     mouse::set_capture(want_mouse);
+
+    static POLE_CAM_DIAG_AT_MS: AtomicU64 = AtomicU64::new(0);
+    if escort::is_pole_dancing().is_some()
+        && now.saturating_sub(POLE_CAM_DIAG_AT_MS.load(Ordering::Relaxed)) >= 2_000
+    {
+        POLE_CAM_DIAG_AT_MS.store(now, Ordering::Relaxed);
+        let (rx, ry) = pad.right_stick();
+        let (kdyaw, kdpitch, kddist) = pole_cam_orbit_keys(&keys, &binds, dt);
+        tracing::info!(
+            "intimacy[pole-cam-diag]: orbit={} scene={} paused={} modal={} cam_active={} pad={} stick=({:.2},{:.2}) key_orbit=({:.2},{:.2},{:.2}) move_mod_held={} capture={}",
+            pole_cam_orbit,
+            active,
+            game_paused,
+            native_ui::is_modal_open(),
+            escort::is_pole_cam_active(),
+            pad.connected(),
+            rx,
+            ry,
+            kdyaw,
+            kdpitch,
+            kddist,
+            pad.held(binds.move_mod_mask()),
+            want_mouse,
+        );
+    }
 
     static LAST_LOCK_INPUT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
     static NATIVE_AIM_HELD: AtomicBool = AtomicBool::new(false);
@@ -1664,6 +1715,7 @@ fn tick_frame() {
     let aim_prev = NATIVE_AIM_HELD.swap(aim_held, Ordering::AcqRel);
     let followup_blocked = !active && followup_lock_input_blocked(aim_held, aim_prev);
     FOLLOWUP_LOCK_BLOCKED.store(followup_blocked, Ordering::Release);
+    let twerk_aim_held = !active && !game_paused && aim_held;
     if aim_held
         && ((aim_held && !aim_prev)
             || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 1_000)
@@ -1680,8 +1732,11 @@ fn tick_frame() {
         let crib = bootycall::crib_prompts_visible();
         let visible_slots = prompt::diagnostic_visible_slots();
         let entry_arbitration = prompt::diagnostic_entry_arbitration();
+        let send_home_flags = bootycall::diagnostic_send_home_state();
+        let send_home_managed = vise_bridge::diagnostic_send_home_prompt();
         tracing::info!(
-            "intimacy[lock-diag]: character={character} native_raw={native_aim_held} native_suppressed={native_aim_input_suppressed} native_aim={aim_held} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            "intimacy[lock-diag]: character={character} native_raw={native_aim_held} native_suppressed={native_aim_input_suppressed} native_aim={aim_held} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} native_prompt={} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} send_home_flags={send_home_flags:?} send_home_managed={send_home_managed:?} kbm={} crib_pad_mods={:#x} crib_kb_mods={:?} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
+            prompt::native_context_prompt_occupied(),
             is_kbm_input_active(),
             binds.crib_used_pad_modifiers(),
             binds.crib_used_kb_modifiers().as_slice(),
@@ -1752,7 +1807,9 @@ fn tick_frame() {
         kb_any,
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
-    let (prompt_primary, prompt_secondary) = if crib_vis && !followup_blocked {
+    // The target lock raises followup_blocked, but the "Send <Name> Home" entry lives behind that
+    // same lock; keep polling while it is held so the dismiss prompt can actually be triggered.
+    let (prompt_primary, prompt_secondary) = if crib_vis && (!followup_blocked || twerk_aim_held) {
         prompt::poll_triggered(kb_active)
     } else {
         prompt::reset_trigger_latches();
@@ -1792,9 +1849,9 @@ fn tick_frame() {
         furn_primary,
         furn_secondary,
         dismiss_anytime,
+        twerk_aim_held,
     );
 
-    let twerk_aim_held = !active && !game_paused && aim_held;
     person_capture::tick_frame(
         foreground && twerk_aim_held && !native_ui::is_modal_open()
             && local_player_ped().is_some_and(rva::is_lucia_ped),
@@ -1820,6 +1877,40 @@ fn tick_frame() {
     );
 
     if !active {
+        // Native `camScriptDirector` third-person pole camera orbit (Mouse + Wheel, I/J/K/L + O/U,
+        // Right Stick + LT/RT). Runs ahead of the modal-input bailout so the dance camera keeps
+        // responding even while a VISE choice group is being torn down. The game's own look input
+        // cannot turn a script camera, so every device must be routed through
+        // `escort::adjust_pole_cam_orbit` explicitly.
+        if pole_cam_orbit {
+            let (mdx, mdy, mwheel) = mouse::take_deltas();
+            let (kdyaw, kdpitch, kddist) = pole_cam_orbit_keys(&keys, &binds, dt);
+            let mut dyaw = kdyaw;
+            let mut dpitch = kdpitch;
+            let mut ddist = kddist;
+            if mdx != 0 {
+                dyaw += (mdx as f32) * 0.0042;
+            }
+            if mdy != 0 {
+                dpitch += (mdy as f32) * 0.0034;
+            }
+            if mwheel != 0 {
+                ddist -= (mwheel as f32 / 120.0) * 0.14;
+            }
+            // Only the hold-to-move modifier (RB) reserves the sticks for positioning;
+            // other scene modifiers (LB etc.) must not disable camera look.
+            if pad.connected() && !pad.held(binds.move_mod_mask()) {
+                let (rx, ry) = pad.right_stick();
+                let (lt, rt) = pad.triggers();
+                dyaw += rx * 2.1 * dt;
+                dpitch += ry * 1.45 * dt;
+                ddist += (lt - rt) * 1.2 * dt;
+            }
+            if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
+                escort::adjust_pole_cam_orbit(dyaw, dpitch, ddist);
+            }
+        }
+
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
         if post_diag != 0 && now >= post_diag && POST_EXIT_DIAG_AT_MS.swap(0, Ordering::AcqRel) != 0 {
             let p0 = POST_EXIT_PEDS[0].swap(0, Ordering::AcqRel);
@@ -1843,7 +1934,7 @@ fn tick_frame() {
         // 0) Fire any scheduled post-sink cigar-box modal (`ig7_crash1_10 + 6.0 s`).
         mandy_sink::poll_pending_modal();
 
-        // 1) Process any selection made on the game's native Modal Choice Dialog (works on KB+M & Controller).
+        // 1) Process any selection made on the VISE choice alert page (works on KB+M & Controller).
         if let Some(choice) = native_ui::take_guest_choice() {
             use bootycall::{GuestAction, GuestStart};
             let selection = bootycall::take_guest_selection();
@@ -1918,7 +2009,7 @@ fn tick_frame() {
                     if from_mission {
                         mandy_sink::mark_declined(now);
                     }
-                    tracing::info!("intimacy: player declined native choice modal (from_mission={from_mission})");
+                    tracing::info!("intimacy: player declined VISE choice alert page (from_mission={from_mission})");
                 }
                 native_ui::KitchenChoice::Bikini | native_ui::KitchenChoice::Nude => {
                     let pending_furniture = if !from_mission {
@@ -2048,31 +2139,6 @@ fn tick_frame() {
                     if !escort::nudge_active_pole_dance(dxyz, dyaw, false) {
                         let _ = strip_club::nudge_active_lap_dance(dxyz, dyaw, false);
                     }
-                }
-            } else if pole_cam_orbit {
-                // Native `camScriptDirector` third-person pole camera orbit (Mouse + Wheel, Right Stick + LT/RT)
-                let (mdx, mdy, mwheel) = mouse::take_deltas();
-                let mut dyaw = 0.0f32;
-                let mut dpitch = 0.0f32;
-                let mut ddist = 0.0f32;
-                if mdx != 0 {
-                    dyaw += (mdx as f32) * 0.0042;
-                }
-                if mdy != 0 {
-                    dpitch += (mdy as f32) * 0.0034;
-                }
-                if mwheel != 0 {
-                    ddist -= (mwheel as f32 / 120.0) * 0.14;
-                }
-                if pad.connected() && !binds.any_action_mod_held(&pad) {
-                    let (rx, ry) = pad.right_stick();
-                    let (lt, rt) = pad.triggers();
-                    dyaw += rx * 2.1 * dt;
-                    dpitch += ry * 1.45 * dt;
-                    ddist += (lt - rt) * 1.2 * dt;
-                }
-                if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
-                    escort::adjust_pole_cam_orbit(dyaw, dpitch, ddist);
                 }
             }
         }
@@ -2272,7 +2338,8 @@ fn tick_frame() {
     }
 
     // Drain raw mouse deltas once so orbit camera & optional `kb_move_mod` never fight over them.
-    let (mdx, mdy, mwheel) = if want_mouse { mouse::take_deltas() } else { (0, 0, 0) };
+    // The pole script camera already drained the mouse once, ahead of the modal bailout.
+    let (mdx, mdy, mwheel) = if want_mouse && !pole_cam_orbit { mouse::take_deltas() } else { (0, 0, 0) };
     static LAST_MOUSE_CAPTURE_DIAG_MS: AtomicU64 = AtomicU64::new(0);
     static MOUSE_CAPTURE_DIAG_DX: AtomicI64 = AtomicI64::new(0);
     static MOUSE_CAPTURE_DIAG_DY: AtomicI64 = AtomicI64::new(0);
@@ -2280,6 +2347,7 @@ fn tick_frame() {
     static MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES: AtomicU64 = AtomicU64::new(0);
     static MOUSE_CAPTURE_DIAG_ACTIVE: AtomicBool = AtomicBool::new(false);
     let orbit_mouse_capture = want_mouse
+        && !pole_cam_orbit
         && !kb_move_held
         && camera::enabled()
         && camera::mode() == camera::CamMode::Orbit;
@@ -2340,7 +2408,9 @@ fn tick_frame() {
             ddist -= (mwheel as f32 / 120.0) * 0.18;
         }
     }
-    if !kb_move_held {
+    // On the pole these keys belong to the script camera (see `pole_cam_orbit_keys`); applying
+    // them here as well would silently drift ORBIT_YAW for the next scene.
+    if !kb_move_held && !pole_cam_orbit {
         if keys.action_held(&binds, keybinds::Action::CamYawLeft) { dyaw -= 1.6 * dt; }
         if keys.action_held(&binds, keybinds::Action::CamYawRight) { dyaw += 1.6 * dt; }
         if keys.action_held(&binds, keybinds::Action::CamPitchUp) { dpitch += 1.2 * dt; }
@@ -2348,16 +2418,12 @@ fn tick_frame() {
         if keys.action_held(&binds, keybinds::Action::CamZoomIn) { ddist -= 1.5 * dt; }
         if keys.action_held(&binds, keybinds::Action::CamZoomOut) { ddist += 1.5 * dt; }
     }
-    if pad.connected()
-        && !binds.any_action_mod_held(&pad)
-        && cam_mode != camera::CamMode::Game
-    {
-        let (rx, ry) = pad.right_stick();
-        let (lt, rt) = pad.triggers();
-        dyaw += rx * 2.0 * dt;
-        dpitch += ry * 1.4 * dt;
-        ddist += (lt - rt) * 1.6 * dt;
-    }
+    // In Game Camera the right stick turns the game's own camera; `stick_look` gives its two
+    // look controls back to the game via `rva::lock_gameplay_controls_for_frame`.
+    let (stick_yaw, stick_pitch, stick_zoom) = stick_look::step(&pad, &binds, is_kbm_input_active(), dt);
+    dyaw += stick_yaw;
+    dpitch += stick_pitch;
+    ddist += stick_zoom;
     if camera::enabled() {
         camera::adjust_view(cam_mode, dyaw, dpitch, ddist, mouse_yaw, mouse_pitch);
     }
@@ -2625,6 +2691,14 @@ fn register_switches() {
         help: "Off by default. In free roam, men can approach Lucia in clubs or on the street. Women can approach Jason in clubs.",
         get: ambient::enabled,
         set: ambient::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.person_capture_debug",
+        label: "Debug: Capture Person Resources",
+        help: "Off by default. Debug tool: while aiming at a person as Lucia, show the 'Capture Person Resources' prompt (INPUT_CONTEXT_B) and append model and animation data to <VISF data dir>/captured-persons.log.",
+        get: person_capture::enabled,
+        set: person_capture::set_enabled,
     });
     register(Switch {
         group: "Intimacy",
@@ -3186,6 +3260,12 @@ fn initialize_vise() -> Result<(), &'static str> {
     vise_bridge::initialize()
 }
 
+/// True while a native VISE choice dialog owns `INPUT_CONTEXT_A/X/Y/B`. The VISE plugin reads
+/// this on the script tick to drive the game's `HUD_PauseMenu` background blur.
+pub fn choice_blur_desired() -> bool {
+    vise_bridge::choice_blur_desired()
+}
+
 pub fn pump_model_outfits(invoke: impl FnMut(u64, &[u64]) -> Result<[u64; 4], i32>) {
     model_outfit::pump(invoke);
 }
@@ -3490,13 +3570,6 @@ pub fn install(base: usize) -> InstallReport {
             &undress::ORIG_UNLOCK,
         ),
         (
-            "UIEventBus::Dispatch (native modal choice)",
-            RVA_UI_EVENT_BUS_DISPATCH,
-            ENTRY_UI_EVENT_BUS_DISPATCH,
-            native_ui::hook_ui_event_dispatch as *const () as usize,
-            &native_ui::ORIG_UI_EVENT_DISPATCH,
-        ),
-        (
             "UIItemCreator::OnFullRefresh (native Contacts & WhatUp! Mandy injection)",
             RVA_UI_ITEM_CREATOR_FULL_REFRESH,
             ENTRY_UI_ITEM_CREATOR_FULL_REFRESH,
@@ -3612,13 +3685,23 @@ pub fn install(base: usize) -> InstallReport {
         }
     }
 
-    native_ui::register_labels();
     phone::register_labels();
     fappages::register_labels();
     pester::register_labels();
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
     mouse::start();
-    let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
+    // Vtable slots are a process-wide side effect: never install them when a required
+    // inline hook failed and init is about to abort (abort_plugin_init -> shutdown restores
+    // them anyway, but avoiding the write removes the window entirely).
+    let (pad_ok, ds_trig_ok) = if failures.is_empty() {
+        dualsense::install_pad_hooks(base)
+    } else {
+        tracing::warn!(
+            "intimacy: skipping DualSense vtable hooks after {} required hook failure(s)",
+            failures.len()
+        );
+        (false, false)
+    };
     strangers::initialize();
     register_switches();
     apply_haptics_setting();
@@ -3656,10 +3739,11 @@ pub fn shutdown() {
     prompt::set_phone_book_prompt(None);
     targeted_interaction::release_entry(targeted_interaction::TargetedOwner::StreetFlirt);
     targeted_interaction::release_entry(targeted_interaction::TargetedOwner::ClubPrivateDance);
-    vise_bridge::request_close_page();
+    vise_bridge::request_close_choice();
     vise_bridge::shutdown_listing_settings();
     undress::request_restore_all();
     mouse::shutdown();
+    dualsense::restore_pad_hooks();
     bbc_mods::switches::shutdown_saver();
 }
 
@@ -4065,5 +4149,35 @@ mod tests {
         assert!(med > low + 40 && med < 170, "expected balanced medium rumble, got {med}");
         assert_eq!(high, 220);
         assert_eq!(compute_rumble_intensity(3, 300.0), 255);
+    }
+
+    #[test]
+    fn pole_cam_orbit_keys_route_ijkl_and_zoom_to_the_script_camera() {
+        use super::{pole_cam_orbit_keys, KeyLatch};
+        use crate::keybinds::{Bindings, Preset};
+
+        let binds = Bindings::for_preset(Preset::Default);
+        let dt = 1.0 / 60.0;
+        let sample = |vks: &[i32]| {
+            pole_cam_orbit_keys(&KeyLatch::from_test_state(&[], vks, 0), &binds, dt)
+        };
+        let idle = sample(&[]);
+        assert_eq!(idle, (0.0, 0.0, 0.0));
+
+        // J / L = yaw left / right, I / K = pitch up / down, O / U = zoom in / out.
+        let j = sample(&[b'J' as i32]);
+        let l = sample(&[b'L' as i32]);
+        assert!(j.0 < 0.0 && l.0 > 0.0 && (j.0 + l.0).abs() < 1e-6);
+        assert!((j.0.abs() - 1.6 * dt).abs() < 1e-6);
+        let i = sample(&[b'I' as i32]);
+        let k = sample(&[b'K' as i32]);
+        assert!(i.1 > 0.0 && k.1 < 0.0 && (i.1 + k.1).abs() < 1e-6);
+        assert!((i.1 - 1.2 * dt).abs() < 1e-6);
+        let o = sample(&[b'O' as i32]);
+        let u = sample(&[b'U' as i32]);
+        assert!(o.2 < 0.0 && u.2 > 0.0 && (o.2 + u.2).abs() < 1e-6);
+        assert!((o.2.abs() - 1.5 * dt).abs() < 1e-6);
+        // Unrelated keys must not steer the camera.
+        assert_eq!(sample(&[b'W' as i32, b'A' as i32, b'S' as i32, b'D' as i32]), (0.0, 0.0, 0.0));
     }
 }

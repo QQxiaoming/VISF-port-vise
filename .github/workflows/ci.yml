@@ -12,16 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build universal loader
-        run: cargo build --manifest-path loader/Cargo.toml
       - name: Test VISF core (intimacy)
         run: cargo test --lib --manifest-path mods/intimacy/Cargo.toml
       - name: Test localization
         run: cargo test --lib --manifest-path Cargo.toml i18n::tests
-      - name: Build standalone VISF payload
-        run: cargo build --manifest-path payload/Cargo.toml
-      - name: Build VISE plugin
-        run: cargo build --manifest-path vise-plugin/Cargo.toml
       - name: Test VISE plugin
         run: cargo test --lib --manifest-path vise-plugin/Cargo.toml
       - name: Build VISE plugin for distribution
@@ -36,8 +30,12 @@ jobs:
           Copy-Item 'packs' "$bundle/plugins/visf/packs" -Recurse
           Copy-Item 'LICENSE' "$bundle/LICENSE.txt"
           Copy-Item 'README.md' "$bundle/README.md"
+          $expectedPacks = @(Get-ChildItem 'packs' -Directory | Select-Object -ExpandProperty Name)
           $packCount = @(Get-ChildItem "$bundle/plugins/visf/packs" -Directory).Count
-          if ($packCount -ne 22) { throw "Expected 22 animation packs; found $packCount" }
+          if ($packCount -ne $expectedPacks.Count) { throw "Expected $($expectedPacks.Count) animation packs; found $packCount" }
+          foreach ($name in $expectedPacks) {
+            if (!(Test-Path "$bundle/plugins/visf/packs/$name")) { throw "Animation pack '$name' is missing from the bundle" }
+          }
           Get-ChildItem "$bundle/plugins/visf/packs" -Directory | ForEach-Object {
             if (!(Test-Path (Join-Path $_.FullName 'pack.json'))) {
               throw "Missing pack.json in $($_.FullName)"

@@ -59,13 +59,6 @@ pub fn detour_rip(
     }
 }
 
-/// Reads a pointer-sized slot at `addr`.
-///
-/// # Safety
-/// `addr` must be readable (inside the mapped executable).
-pub(crate) unsafe fn read_slot(addr: usize) -> usize {
-    unsafe { std::ptr::read_volatile(addr as *const usize) }
-}
 
 /// Writes a pointer-sized slot at `addr` (read-only pages are unprotected for the write).
 ///

@@ -13,6 +13,10 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 // instead of resetting the NPC's entire task tree when the interaction ends.
 pub(super) const COMMAND_MS: i32 = 2_000;
 
+// Ambient skip / declined cooldown, independent of the manual flirt policy
+// (`flirt::REJECT_COOLDOWN_MS` is intentionally 0 in the VISE path).
+pub(crate) const AMBIENT_COOLDOWN_MS: u64 = 180_000;
+
 pub(super) fn allowed() -> bool {
     enabled() && guard::free_roam()
 }
@@ -136,7 +140,7 @@ impl Schedule {
     }
 
     pub fn skip(&mut self, handle: u32, now: u64) {
-        self.skipped.record(handle, now);
+        self.skipped.record_for(handle, now, AMBIENT_COOLDOWN_MS);
     }
 
     pub fn poll(

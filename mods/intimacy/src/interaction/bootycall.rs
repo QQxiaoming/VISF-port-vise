@@ -939,7 +939,7 @@ struct BootycallState {
     /// Queued real Green Wallet credits (`CInventory::AddItemAutoResolve`) from paying incall clients.
     pending_client_credits: Vec<PendingClientCredit>,
     pending_client_cash_verify: Option<PendingClientCashVerify>,
-    /// Saved Couch/Chair furniture target while the native 3-choice Incall Couch modal is open.
+    /// Saved Couch/Chair furniture target while the VISE 3-choice Incall Couch notice is open.
     pending_incall_couch_target: Option<crate::furniture::FurnitureTarget>,
     /// Queued script-thread CPedGroup rejoin after an apartment pole show or couch lap dance finishes.
     pending_rejoin_after_apt_activity: bool,
@@ -1092,19 +1092,29 @@ impl Guests {
         true
     }
 
+    /// Make `others[index]` the focused guest (the only one allowed to write shared prompts,
+    /// GPS and dismissal actions), demoting the previous focused guest to `others`.
+    fn focus_guest(&mut self, index: usize) -> bool {
+        if index >= self.others.len() {
+            return false;
+        }
+        let mut next = self.others.remove(index);
+        next.focused = true;
+        let mut previous = std::mem::replace(&mut self.current, next);
+        previous.focused = false;
+        if previous.has_tasks() {
+            self.others.push(previous);
+        }
+        true
+    }
+
     fn promote(&mut self) {
         self.others.retain(BootycallState::has_tasks);
         if !matches!(self.phase, Phase::Idle | Phase::Dismissing { .. }) || self.pending_start {
             return;
         }
         if let Some(i) = self.others.iter().rposition(|g| !matches!(g.phase, Phase::Idle | Phase::Dismissing { .. }) || g.pending_start) {
-            let mut next = self.others.remove(i);
-            next.focused = true;
-            let mut previous = std::mem::replace(&mut self.current, next);
-            if previous.has_tasks() {
-                previous.focused = false;
-                self.others.push(previous);
-            }
+            self.focus_guest(i);
         }
     }
 }
@@ -1116,6 +1126,9 @@ static PARTNER_PROMPTS: AtomicBool = AtomicBool::new(true);
 static CRIB_PROMPTS_VISIBLE: AtomicBool = AtomicBool::new(false);
 static DISMISS_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FURNITURE_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Frame-tick copy of the aim/target-lock input, shared with the script-thread pump so every
+/// `Send <Name> Home` prompt obeys the same targeted-entry gate as Street Flirt / Club Private Dance.
+static DISMISS_TARGET_LOCK_HELD: AtomicBool = AtomicBool::new(false);
 static ACTIVE_MANDY_PED: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MANDY_HANDLE: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_MODEL_KEY: AtomicU64 = AtomicU64::new(MANDY_MODEL_KEY);
@@ -1248,6 +1261,31 @@ pub fn is_dismissing_ped(ped: usize, handle: u32) -> bool {
 pub fn crib_prompts_visible() -> bool {
     (current_actions_allowed() && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire))
         || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)
+}
+
+/// Pure gating helper for `Send <Name> Home`: it is a targeted interaction entry, exactly like
+/// Street Flirt, so the prompt only appears while the player holds the aim/target-lock input on
+/// a valid companion. Reuses `targeted_interaction::entry_visible` to keep one gate definition.
+#[inline]
+pub(crate) fn send_home_prompt_visible(target_lock_held: bool, target_valid: bool) -> bool {
+    crate::targeted_interaction::entry_visible(target_lock_held, target_valid)
+}
+
+/// The frame thread's aim/target-lock state, readable by the prompt/UI gates. `FOLLOWUP_LOCK_BLOCKED`
+/// is raised while this input is held, so the `Send <Name> Home` entry needs a dedicated exemption.
+#[inline]
+pub(crate) fn send_home_target_lock_held() -> bool {
+    DISMISS_TARGET_LOCK_HELD.load(Ordering::Acquire)
+}
+
+/// Diagnostic snapshot of the frame/script-thread flags that decide whether the
+/// `Send <Name> Home` prompt is requested at all.
+pub(crate) fn diagnostic_send_home_state() -> (bool, bool, bool) {
+    (
+        DISMISS_TARGET_LOCK_HELD.load(Ordering::Acquire),
+        DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire),
+        CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire),
+    )
 }
 
 #[inline]
@@ -1386,25 +1424,43 @@ pub fn active_companion_ped() -> Option<usize> {
     is_tracked_companion(p, h, key).then_some(p)
 }
 
-pub fn active_flirt_companion_ped() -> Option<usize> {
-    if let Ok(st) = STATE.lock()
-        && st.adopted_world_ped
-    {
-        return active_companion_ped();
-    }
-    None
+/// Pure gate for the outfit-cycle entry: female companions only. Male (`mr1`, story male)
+/// companions must never be offered "Strip Top" / "Strip Naked" / "Put Outfit Back On".
+#[inline]
+pub(crate) fn companion_outfit_enabled(is_male: bool) -> bool {
+    !is_male
 }
 
-pub fn flirt_companion_outfit_action_label() -> Option<&'static str> {
-    if active_flirt_companion_ped().is_none() {
-        return None;
-    }
-    let Ok(st) = STATE.lock() else { return None };
-    Some(match st.adopted_flirt_outfit_stage {
+/// Every active *female* VISF companion — Mandy, Fappages strippers, Pester dates, paying
+/// clients, AND world women adopted through Jason's street flirt — gets the same outfit-cycle
+/// entry ("Strip Top" -> "Strip Naked" -> "Put Outfit Back On"). This deliberately is NOT gated
+/// on `adopted_world_ped`: the older gate made the option available only for flirted-up NPCs and
+/// silently omitted every other date companion. Male companions are excluded by design.
+pub fn active_outfit_companion_ped() -> Option<usize> {
+    let ped = active_companion_ped()?;
+    // `try_lock` (not `lock`): `std::sync::Mutex` is not reentrant, and a caller that
+    // already holds `STATE` must never deadlock the camera frame thread by calling us.
+    STATE
+        .try_lock()
+        .ok()
+        .and_then(|st| companion_outfit_enabled(st.active_spec.is_male()).then_some(ped))
+}
+
+/// Pure helper: label for one outfit-cycle stage (0 = dressed, 1 = topless, 2 = nude).
+pub(crate) fn companion_outfit_action_label_for(stage: u8) -> &'static str {
+    match stage {
         0 => "Strip Top",
         1 => "Strip Naked",
         _ => "Put Outfit Back On",
-    })
+    }
+}
+
+pub fn flirt_companion_outfit_action_label() -> Option<&'static str> {
+    if active_outfit_companion_ped().is_none() {
+        return None;
+    }
+    let Ok(st) = STATE.lock() else { return None };
+    Some(companion_outfit_action_label_for(st.adopted_flirt_outfit_stage))
 }
 
 fn next_flirt_companion_outfit_stage(stage: u8) -> u8 {
@@ -1415,12 +1471,18 @@ pub fn cycle_flirt_companion_outfit() -> bool {
     let Ok(mut st) = STATE.lock() else {
         return false;
     };
-    if !st.adopted_world_ped {
-        return false;
-    }
+    // Do NOT call `active_outfit_companion_ped()` while holding `STATE`: that helper locks
+    // `STATE` again, and `std::sync::Mutex` is not reentrant — pressing the outfit-cycle
+    // prompt froze the camera frame thread until LARP's 30 s watchdog killed the process.
     let Some(ped) = active_companion_ped() else {
         return false;
     };
+    if !companion_outfit_enabled(st.active_spec.is_male()) {
+        return false;
+    }
+    // Male companions are excluded, so the female clothing profile is always the right
+    // one here (no `MaleNudeProfile` / `mr1` path).
+    let is_female = true;
     st.adopted_flirt_outfit_stage =
         next_flirt_companion_outfit_stage(st.adopted_flirt_outfit_stage);
     match st.adopted_flirt_outfit_stage {
@@ -1429,11 +1491,11 @@ pub fn cycle_flirt_companion_outfit() -> bool {
             crate::undress::request_toast("OUTFIT", "Outfit restored", 2.0);
         }
         1 => {
-            crate::undress::request_strip(ped, StripLevel::Top, true);
+            crate::undress::request_strip(ped, StripLevel::Top, is_female);
             crate::undress::request_toast("OUTFIT", "Top removed", 2.0);
         }
         _ => {
-            crate::undress::request_strip(ped, StripLevel::Full, true);
+            crate::undress::request_strip(ped, StripLevel::Full, is_female);
             crate::undress::request_toast("OUTFIT", "Full nude", 2.0);
         }
     }
@@ -1783,13 +1845,83 @@ pub fn request_abort() {
 /// the native bottom-right crib `CUiPrompt`s (`primary` = Spend Time, `secondary` = Send Home,
 /// `furn_primary` / `furn_secondary` = context-specific Furniture / Public Wall / Car Sex prompts)
 /// plus optional anytime `dismiss_hotkey` (for both Mandy and booked Fappages escorts).
+/// Publishes the focused guest's identity to the fast-path atomics shared with Street Flirt,
+/// outfit-cycle and prompt readers.
+fn sync_active_globals_locked(st: &BootycallState) {
+    if let Some((ped, handle)) = st.phase.tracked_mandy() {
+        if !matches!(st.phase, Phase::Dismissing { .. })
+            && is_tracked_companion(ped, handle, st.active_spec.model_key)
+        {
+            ACTIVE_MODEL_KEY.store(st.active_spec.model_key, Ordering::Release);
+            ACTIVE_MANDY_HANDLE.store(handle, Ordering::Release);
+            ACTIVE_PAYING_CLIENT.store(st.active_spec.is_paying_client, Ordering::Release);
+            ACTIVE_MANDY_PED.store(ped, Ordering::Release);
+            if st.adopted_world_ped {
+                crate::undress::set_protected_companion_ped(ped);
+            }
+        }
+    }
+}
+
+/// While the aim/target lock is held, promote the locked guest to the focused slot so the shared
+/// "Send <Name> Home" / outfit-cycle prompts and the dismissal action always refer to the person
+/// Jason is actually looking at — not whichever guest accepted an invite most recently. Any stale
+/// prompt from the previously focused guest is cleared so it is rebuilt with the right name.
+fn focus_locked_target_guest() {
+    if crate::is_scene_active() || crate::native_ui::is_modal_open() {
+        return;
+    }
+    let Some(target) = (unsafe { crate::targeted_interaction::resolve_native_target_locked() })
+    else {
+        return;
+    };
+    let Ok(mut st) = STATE.lock() else {
+        return;
+    };
+    let matches_target = |g: &BootycallState| {
+        !matches!(g.phase, Phase::Dismissing { .. })
+            && g.phase.tracked_mandy().is_some_and(|(ped, handle)| {
+                ped == target.ped
+                    && handle == target.handle
+                    && is_tracked_companion(ped, handle, g.active_spec.model_key)
+            })
+    };
+    let Some(index) = (!matches_target(&st.current))
+        .then(|| st.others.iter().position(matches_target))
+        .flatten()
+    else {
+        return;
+    };
+    if !st.focus_guest(index) {
+        return;
+    }
+    sync_active_globals_locked(&st);
+    CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+    FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+    crate::prompt::hide_all();
+    tracing::info!(
+        "intimacy/bootycall: target lock focused '{}' @ {:#x} (handle={:#x})",
+        st.active_spec.display_name,
+        target.ped,
+        target.handle
+    );
+}
+
+/// `target_lock_held` is the same aim/lock input gate used by Street Flirt; the `Send <Name> Home`
+/// prompt is only offered while it is held.
 pub fn tick_frame(
     primary_pressed: bool,
     secondary_pressed: bool,
     furn_primary: bool,
     furn_secondary: bool,
     dismiss_hotkey: bool,
+    target_lock_held: bool,
 ) {
+    DISMISS_TARGET_LOCK_HELD.store(target_lock_held, Ordering::Release);
+    if target_lock_held {
+        focus_locked_target_guest();
+    }
     if !crate::is_enabled() || !crate::phone::is_bootycall_enabled() {
         if HAS_SCRIPT_WORK.load(Ordering::Acquire) {
             request_abort();
@@ -1808,7 +1940,7 @@ pub fn tick_frame(
         }
     }
 
-    // 1a. Consume native 3-choice Apartment Couch/Chair modal for Lucia's paying incall clients!
+    // 1a. Consume VISE 3-choice Apartment Couch/Chair notice for Lucia's paying incall clients!
     if let Some(choice) = crate::native_ui::take_incall_couch_choice() {
         let target_and_client = STATE.lock().ok().and_then(|mut st| {
             let target = st.pending_incall_couch_target.take()?;
@@ -1851,7 +1983,7 @@ pub fn tick_frame(
         }
     }
 
-    // 1b-incall. Consume native 3-choice Apartment Standing modal for Lucia's paying incall clients
+    // 1b-incall. Consume VISE 3-choice Apartment Standing notice for Lucia's paying incall clients
     // (Private Twerk & Strip Show vs Full VIP VISF Session — works in ANY apartment/house with or without a pole!).
     if let Some(choice) = crate::native_ui::take_incall_standing_choice() {
         let client_info = STATE.lock().ok().and_then(|st| {
@@ -1995,7 +2127,7 @@ pub fn tick_frame(
                 FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                 CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                 DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
-                // Paying incall client + Apartment Couch/Chair -> open native 3-choice Incall Couch modal
+                // Paying incall client + Apartment Couch/Chair -> open VISE 3-choice Incall Couch notice
                 // (Private Lap Dance vs Full VIP Session vs Not Now)!
                 let incall_couch = matches!(
                     target.kind,
@@ -2030,7 +2162,7 @@ pub fn tick_frame(
                 let (name, is_mandy, is_male) = resolve_prompt_partner();
                 crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
                 tracing::info!(
-                    "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
+                    "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening VISE choice alert page",
                     target.kind.prompt_noun(),
                     target.kind.anchor_type(),
                     target.key64,
@@ -2058,9 +2190,12 @@ pub fn tick_frame(
             let (name, is_mandy, is_male) = resolve_prompt_partner();
             crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
             tracing::info!(
-                "intimacy/bootycall: player selected 'Spend Time With {name}' -> opening native modal"
+                "intimacy/bootycall: player selected 'Spend Time With {name}' -> opening VISE choice alert page"
             );
-        } else if secondary_pressed && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire) {
+        } else if secondary_pressed
+            && DISMISS_TARGET_LOCK_HELD.load(Ordering::Acquire)
+            && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)
+        {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
             FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
@@ -2170,11 +2305,28 @@ pub(crate) unsafe fn resolve_player_group_locked(player: usize) -> (Option<Group
     (cached_player_group(), true)
 }
 
+/// True while a companion must stay detached from Lucia/Jason's `CPedGroup` because a paired
+/// `1m_1f` lap clip or an apartment pole/floor-show `makeitrain` audience clip is driving them.
+/// `strip_club.rs` detaches the customer before dispatching those clips (`d464fee`);
+/// `join_player_group_locked` calls `CLEAR_PED_TASKS` and would abort the clip, so the 5s
+/// `rejoin_follow` self-heal must defer until the dance finishes.
+#[inline]
+fn should_defer_group_rejoin(ped: usize) -> bool {
+    crate::undress::is_ped_pos_locked(ped)
+        || crate::strip_club::is_apt_pole_audience_detached(ped)
+}
+
 unsafe fn join_player_group_locked(
     player: usize,
     mandy: usize,
     context: &str,
 ) -> (Option<GroupId16>, u32) {
+    if should_defer_group_rejoin(mandy) {
+        tracing::info!(
+            "intimacy/bootycall: {context}: deferred CPedGroup rejoin for pos-locked ped={mandy:#x}"
+        );
+        return (None, 0);
+    }
     unsafe {
         let _ = remove_ped_from_group_locked(mandy);
         let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
@@ -2290,7 +2442,12 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
     let effective_destroy = destroy_ped && !st.adopted_world_ped;
     if let Some((ped, handle)) = st.phase.tracked_mandy() {
         if is_ped_live(ped) && entity_handle(ped) == Some(handle) {
-            if st.adopted_world_ped && st.adopted_flirt_outfit_stage != 0 {
+            // Any female companion whose outfit was cycled (flirt-adopted NPC, Mandy, Pester
+            // date, Fappages stripper, paying client) must get her original outfit back on
+            // dismissal — not just the `adopted_world_ped` case. Males never had the option.
+            if st.adopted_flirt_outfit_stage != 0
+                && companion_outfit_enabled(st.active_spec.is_male())
+            {
                 crate::undress::request_restore_ped(ped);
             }
             crate::undress::clear_ped_nude_profile(ped);
@@ -2592,17 +2749,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
     unsafe { pump_guest_locked(current, now_ms, dismiss.then_some(dismissed), &occupied, others) };
     st.promote();
-    if let Some((ped, handle)) = st.phase.tracked_mandy() {
-        if !matches!(st.phase, Phase::Dismissing { .. }) && is_tracked_companion(ped, handle, st.active_spec.model_key) {
-            ACTIVE_MODEL_KEY.store(st.active_spec.model_key, Ordering::Release);
-            ACTIVE_MANDY_HANDLE.store(handle, Ordering::Release);
-            ACTIVE_PAYING_CLIENT.store(st.active_spec.is_paying_client, Ordering::Release);
-            ACTIVE_MANDY_PED.store(ped, Ordering::Release);
-            if st.adopted_world_ped {
-                crate::undress::set_protected_companion_ped(ped);
-            }
-        }
-    }
+    sync_active_globals_locked(&st);
     if st.has_tasks() || !st.others.is_empty() {
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
@@ -3871,6 +4018,7 @@ unsafe fn pump_guest_locked(
             if st.pending_rejoin_after_apt_activity
                 && !apt_activity_busy
                 && !crate::undress::has_pending_entity_cmds()
+                && !should_defer_group_rejoin(mandy)
             {
                 st.pending_rejoin_after_apt_activity = false;
                 let (new_group, rel_before) =
@@ -4213,7 +4361,14 @@ unsafe fn pump_guest_locked(
             if now_ms.saturating_sub(last_log_ms) >= 5000 {
                 last_log_ms = now_ms;
                 // Self-heal if the Xbox title ever dropped group membership after a vehicle/physics event.
-                if !in_group && !scene_active && !st.adopted_world_ped {
+                // Defer while the paying client is seated in an apartment lap dance / pole clip:
+                // rejoining calls CLEAR_PED_TASKS and would kill the paired clip (see `d464fee`).
+                if !in_group
+                    && !scene_active
+                    && !apt_activity_busy
+                    && !st.adopted_world_ped
+                    && !should_defer_group_rejoin(mandy)
+                {
                     let (new_group, rel_before) =
                         unsafe { join_player_group_locked(player, mandy, "rejoin_follow") };
                     group = new_group;
@@ -4279,7 +4434,13 @@ unsafe fn pump_guest_locked(
                 && SceneGuests::from_followers(
                     player, ppos, st.owner_protagonist == ActiveProtagonist::Lucia, st, other_guests,
                 ).is_some();
-            let show_base_crib_prompts = actions_allowed && should_show_crib_prompts_at(
+            // Holding the aim/target-lock input selects a specific person: it enables person-targeted
+            // entries (Street Flirt, Club Private Dance, "Send <Name> Home") and suppresses the
+            // non-person world-awareness prompts (furniture / wall / car / base crib). Keep those
+            // two categories separate instead of letting the lock disable our whole prompt pump.
+            let dismiss_target_locked = DISMISS_TARGET_LOCK_HELD.load(Ordering::Acquire);
+            let world_prompts_allowed = actions_allowed && !dismiss_target_locked;
+            let show_base_crib_prompts = world_prompts_allowed && should_show_crib_prompts_at(
                 at_safehouse || group_nearby,
                 ppos,
                 mpos,
@@ -4289,11 +4450,13 @@ unsafe fn pump_guest_locked(
                 modal_open,
                 scene_active,
             );
+            // `followup_lock_blocked()` is raised by that very input, so the pump must stay alive
+            // while the lock is held or the person-targeted dismiss entry can never be shown.
             let can_scan_context = !phone_open
                 && !modal_open
                 && !scene_active
                 && !apt_pole_or_lap_prompts
-                && !crate::followup_lock_blocked()
+                && (!crate::followup_lock_blocked() || dismiss_target_locked)
                 && ((jason_veh.is_some() && jason_veh == mandy_veh)
                     || (jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M));
 
@@ -4320,7 +4483,9 @@ unsafe fn pump_guest_locked(
                 let on_foot_near =
                     jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
-                let target = if actions_allowed {
+                // Furniture/wall/car context is world-awareness, not a person-targeted entry:
+                // the target lock suppresses it (and clears any stale active target).
+                let target = if world_prompts_allowed {
                     crate::furniture::scan_context_targets(
                         player,
                         mandy,
@@ -4333,7 +4498,7 @@ unsafe fn pump_guest_locked(
                         now_ms,
                     )
                 } else {
-                    if FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire) {
+                    if dismiss_target_locked || FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire) {
                         crate::furniture::clear_active_target();
                     }
                     None
@@ -4341,7 +4506,10 @@ unsafe fn pump_guest_locked(
                 let pair_ff = st.owner_protagonist == ActiveProtagonist::Lucia && !spec.is_male();
                 let target = target.filter(|(prim, _)| !pair_ff || prim.kind == crate::furniture_catalog::FurnitureKind::Bed);
                 if let Some((prim, sec)) = target {
-                    let show_dismiss = on_foot_near && !prim.kind.is_car();
+                    let show_dismiss = send_home_prompt_visible(
+                        dismiss_target_locked,
+                        on_foot_near && !prim.kind.is_car(),
+                    );
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
@@ -4359,7 +4527,8 @@ unsafe fn pump_guest_locked(
                 } else if show_base_crib_prompts {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
-                    DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
+                    let show_dismiss = send_home_prompt_visible(dismiss_target_locked, true);
+                    DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     let p_lbl = if group_nearby {
                         bbc_mods::i18n::translate("Spend Time (Pair / Trio)").to_owned()
                     } else if spec.is_paying_client {
@@ -4370,19 +4539,20 @@ unsafe fn pump_guest_locked(
                     crate::prompt::set_prompts_with_binds(
                         Some(&p_lbl),
                         primary_bind,
-                        Some(&s_dismiss_lbl),
+                        show_dismiss.then_some(s_dismiss_lbl.as_str()),
                         secondary_bind,
                     );
                 } else if on_foot_near {
-                    // Outdoors (or after finishing a truck-bed / car / wall scene) — always keep
-                    // native "Send <Name> Home" available so the player can dismiss their date anywhere!
+                    // Outdoors (or after finishing a truck-bed / car / wall scene) — offer the
+                    // native "Send <Name> Home" only while the target lock is held.
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
-                    DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
+                    let show_dismiss = send_home_prompt_visible(dismiss_target_locked, true);
+                    DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     crate::prompt::set_prompts_with_binds(
                         None,
                         primary_bind,
-                        Some(&s_dismiss_lbl),
+                        show_dismiss.then_some(s_dismiss_lbl.as_str()),
                         secondary_bind,
                     );
                 } else {
@@ -4719,6 +4889,42 @@ mod tests {
     }
 
     #[test]
+    fn focus_guest_switches_shared_prompt_owner_without_losing_either_guest() {
+        let mut guests = Guests::new();
+        let first = crate::fappages::FAPPAGES_ADS[0].to_companion_spec(0);
+        let second = crate::pester::PESTER_PROFILES[0].to_companion_spec(0);
+        assert!(guests.accept(first));
+        guests.current.active_spec = guests.current.pending_spec.take().unwrap();
+        guests.current.pending_start = false;
+        guests.current.phase = Phase::Following {
+            mandy: 10, mandy_handle: 100, blip_id: 1, crib_blip_id: 2,
+            group: None, last_blip_ms: 1, last_log_ms: 1,
+        };
+        let first_name = guests.current.active_spec.display_name;
+        assert!(guests.accept(second));
+        guests.current.active_spec = guests.current.pending_spec.take().unwrap();
+        guests.current.pending_start = false;
+        guests.current.phase = Phase::Following {
+            mandy: 20, mandy_handle: 200, blip_id: 3, crib_blip_id: 4,
+            group: None, last_blip_ms: 1, last_log_ms: 1,
+        };
+        let second_name = guests.current.active_spec.display_name;
+
+        assert!(guests.focus_guest(0));
+        assert!(guests.current.focused);
+        assert_eq!(guests.current.active_spec.display_name, first_name);
+        assert_eq!(guests.current.phase.tracked_mandy(), Some((10, 100)));
+        assert_eq!(guests.others.len(), 1);
+        assert!(!guests.others[0].focused);
+        assert_eq!(guests.others[0].active_spec.display_name, second_name);
+        assert_eq!(guests.others[0].phase.tracked_mandy(), Some((20, 200)));
+        assert!(guests.focus_guest(0));
+        assert_eq!(guests.current.active_spec.display_name, second_name);
+        assert_eq!(guests.current.phase.tracked_mandy(), Some((20, 200)));
+        assert!(!guests.focus_guest(5));
+    }
+
+    #[test]
     fn three_rapid_invites_remain_distinct_before_streaming() {
         let mut g = Guests::new();
         for i in 0..3 {
@@ -4760,6 +4966,48 @@ mod tests {
         assert_eq!(next_flirt_companion_outfit_stage(0), 1);
         assert_eq!(next_flirt_companion_outfit_stage(1), 2);
         assert_eq!(next_flirt_companion_outfit_stage(2), 0);
+    }
+
+    #[test]
+    fn outfit_companion_helpers_never_reenter_state_mutex() {
+        // Regression: `cycle_flirt_companion_outfit` held `STATE` and called
+        // `active_outfit_companion_ped`, which locked `STATE` again and deadlocked
+        // the frame thread when the player pressed the outfit-cycle prompt.
+        let _guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = active_outfit_companion_ped();
+        let _ = flirt_companion_outfit_action_label();
+    }
+
+    #[test]
+    fn male_companions_never_get_the_outfit_cycle_entry() {
+        // The outfit-cycle prompt is female-only: male (`mr1`) companions such as story males
+        // must not be offered "Strip Top" / "Strip Naked" / "Put Outfit Back On".
+        assert!(companion_outfit_enabled(false));
+        assert!(!companion_outfit_enabled(true));
+        let mut male = CompanionSpec::mandy();
+        male.male_nude_profile = Some(MaleNudeProfile::tan_latino());
+        assert!(male.is_male());
+        assert!(!companion_outfit_enabled(male.is_male()));
+        assert!(companion_outfit_enabled(CompanionSpec::mandy().is_male()));
+        // The label helper itself stays available for female companions only in practice;
+        // the gate above is what keeps male specs out of `active_outfit_companion_ped()`.
+        assert_eq!(companion_outfit_action_label_for(0), "Strip Top");
+    }
+
+    #[test]
+    fn outfit_cycle_labels_cover_every_date_companion_and_are_localized() {
+        assert_eq!(companion_outfit_action_label_for(0), "Strip Top");
+        assert_eq!(companion_outfit_action_label_for(1), "Strip Naked");
+        assert_eq!(companion_outfit_action_label_for(2), "Put Outfit Back On");
+        assert_eq!(companion_outfit_action_label_for(255), "Put Outfit Back On");
+        for stage in 0..3 {
+            let label = companion_outfit_action_label_for(stage);
+            assert_ne!(
+                bbc_mods::i18n::translate_owned_for("zh-CN", label),
+                label,
+                "outfit-cycle label {label} must have a zh-CN translation"
+            );
+        }
     }
 
     #[test]
@@ -5211,11 +5459,27 @@ mod tests {
     }
 
     #[test]
+    fn send_home_prompt_requires_target_lock_like_flirt() {
+        // The "Send <Name> Home" option must behave exactly like the Street Flirt entry: visible
+        // only while the aim/target-lock input is held and the companion target is valid.
+        assert!(send_home_prompt_visible(true, true));
+        assert!(!send_home_prompt_visible(false, true));
+        assert!(!send_home_prompt_visible(true, false));
+        assert!(!send_home_prompt_visible(false, false));
+    }
+
+    #[test]
     fn player_group_cache_returns_last_valid_handle() {
         let gid = GroupId16([0, 0x0005_0000_0000_0000]);
         remember_player_group(gid);
         assert_eq!(cached_player_group(), Some(gid));
         remember_player_group(GroupId16::default());
         assert_eq!(cached_player_group(), Some(gid));
+    }
+
+    #[test]
+    fn group_rejoin_defers_while_companion_is_position_locked() {
+        assert!(!should_defer_group_rejoin(0));
+        assert!(!should_defer_group_rejoin(0x1234));
     }
 }

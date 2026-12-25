@@ -26,9 +26,9 @@ use crate::rva::{
     RVA_COMP_MUL, RVA_COMP_POOL, RVA_COMP_TABLE, RVA_LOCK, RVA_NATIVES_LOCK,
     RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL, RVA_UNLOCK, base, clear_ped_tasks_immediately_locked,
     clear_ped_tasks_immediately_real_locked,
-    dismiss_modal_dialog_locked, entity_world_pos, for_each_live_object, freeze_entity_locked,
+    entity_world_pos, for_each_live_object, freeze_entity_locked,
     freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped, is_object_live, is_ped_live,
-    is_valid_ptr, item_def_exists, ped_model_key64, ped_model_number, post_modal_dialog_locked, rd,
+    is_valid_ptr, item_def_exists, ped_model_key64, ped_model_number, rd,
     set_entity_collision_locked, set_entity_coords_locked, set_object_visible_locked,
 };
 
@@ -944,20 +944,6 @@ fn is_stage_lingerie_item(item: u32, is_mandy: bool) -> bool {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum ModalCmd {
-    Open {
-        title: u32,
-        body: u32,
-        accept: u32,
-        option: u32,
-        back: u32,
-    },
-    Dismiss {
-        handle: u32,
-    },
-}
-
-#[derive(Clone, Copy, Debug)]
 enum EntityCmd {
     FreezeInPlace {
         ped: usize,
@@ -1032,7 +1018,6 @@ struct DressState {
     prop_cmds: VecDeque<PropCmd>,
     hidden_objects: Vec<usize>,
     toasts: VecDeque<ToastMsg>,
-    modal_cmds: VecDeque<ModalCmd>,
     /// Temporarily hidden upper-body pieces (`BODYUPPERS`, nipples, upper body hair) on actor0
     /// ONLY while inside a first-person POV pack (`sfm_pov_pack`) in `Actor0Pov`, always restored
     /// immediately on leaving the pack, switching cameras, or exiting the scene.
@@ -1068,7 +1053,6 @@ static STATE: Mutex<DressState> = Mutex::new(DressState {
     prop_cmds: VecDeque::new(),
     hidden_objects: Vec::new(),
     toasts: VecDeque::new(),
-    modal_cmds: VecDeque::new(),
     pov_hidden_upper: None,
 });
 
@@ -1131,6 +1115,196 @@ pub(crate) fn read_worn_pieces(ped: usize) -> (Vec<Piece>, bool) {
         }
         (out, complete)
     }
+}
+
+// ---- Dress-load watchdog (ported from froudump/VISF-VISE-Port `undress.rs`) ----
+//
+// Upstream records only the pieces it strips and never checks the result: an atomic restore request
+// rebuilds the whole ped from the pieces the game knows at that moment, so a street ped's look pieces
+// that streamed out during the scene (including hair / head) are silently dropped without an error.
+// Here we record EVERYTHING worn before the first strip, keep those pieces resident by walking the
+// model's looks on the streaming-safe tick, and hold restore requests while a still-worn piece is
+// unloaded: better undressed than without a head.
+
+/// Longest wait for unloaded pieces before a restore request is sent anyway.
+const DRESS_RESTORE_WAIT_MAX_MS: u64 = 8_000;
+/// Interval between model-look residency/load probes.
+const DRESS_LOOK_EVERY_MS: u64 = 100;
+const DRESS_MAX_LOOKS: u32 = 128;
+const DRESS_KEEP_EVERY_MS: u64 = 1_000;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LookHunt {
+    idx: u32,
+    first: u32,
+    next_ms: u64,
+    done: bool,
+}
+
+impl LookHunt {
+    /// Walks the model's looks one at a time, submitting each on the streaming-safe tick so that
+    /// streamed-out look pieces (hair, head, accessories) become resident again before restore.
+    fn step(&mut self, model: u32, now_ms: u64) {
+        if self.done || now_ms < self.next_ms {
+            return;
+        }
+        self.next_ms = now_ms + DRESS_LOOK_EVERY_MS;
+        let Some(look) = (self.idx < DRESS_MAX_LOOKS)
+            .then(|| crate::rva::default_model_look(model, self.idx))
+            .flatten()
+        else {
+            self.done = true;
+            return;
+        };
+        let id = u32::from_le_bytes([look[0], look[1], look[2], look[3]]);
+        if self.idx == 0 {
+            self.first = id;
+        } else if id == self.first {
+            self.done = true;
+            return;
+        }
+        self.idx += 1;
+        crate::rva::load_look_on_stream_thread(model, look);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct WornBefore {
+    ped: usize,
+    handle: u32,
+    model: u32,
+    pieces: Vec<Piece>,
+    hunt: LookHunt,
+    next_ms: u64,
+    said_unloaded: bool,
+    /// First time a restore request was held back for this ped (0 = not waiting).
+    restore_wait_ms: u64,
+}
+
+impl WornBefore {
+    fn unloaded(&self) -> Vec<Piece> {
+        self.pieces
+            .iter()
+            .copied()
+            .filter(|p| !item_def_exists(p.item))
+            .collect()
+    }
+
+    fn vital_unloaded(&self) -> Vec<Piece> {
+        self.unloaded()
+            .into_iter()
+            .filter(|p| is_vital_worn(p))
+            .collect()
+    }
+}
+
+/// Only shoes and accessories may be missing when a restore request goes out.
+fn is_vital_worn(p: &Piece) -> bool {
+    BOTTOMS_ONLY_SLOTS.contains(&p.slot)
+        || (TOP_SLOTS.contains(&p.slot) && p.slot != SLOT_NECKLACES)
+        || !(TOP_SLOTS.contains(&p.slot) || FULL_EXTRA_SLOTS.contains(&p.slot))
+}
+
+static WORN_BEFORE: Mutex<Vec<WornBefore>> = Mutex::new(Vec::new());
+
+/// Records everything `ped` wears before the first strip so streamed-out look pieces can be
+/// reloaded and checked before an atomic restore rebuilds the ped.
+fn note_worn_before(ped: usize, pieces: &[Piece]) {
+    if pieces.is_empty() {
+        return;
+    }
+    let Some(handle) = crate::rva::entity_handle(ped) else { return };
+    let model = ped_model_number(ped).unwrap_or(u32::MAX);
+    if model == u32::MAX {
+        return;
+    }
+    let Ok(mut worn) = WORN_BEFORE.lock() else { return };
+    if let Some(entry) = worn.iter_mut().find(|w| w.ped == ped && w.handle == handle) {
+        for p in pieces {
+            if !entry.pieces.iter().any(|w| w.item == p.item) {
+                entry.pieces.push(*p);
+            }
+        }
+        return;
+    }
+    worn.retain(|w| w.ped != ped);
+    worn.push(WornBefore {
+        ped,
+        handle,
+        model,
+        pieces: pieces.to_vec(),
+        hunt: LookHunt::default(),
+        next_ms: 0,
+        said_unloaded: false,
+        restore_wait_ms: 0,
+    });
+}
+
+fn remove_worn_before(ped: usize) {
+    if let Ok(mut worn) = WORN_BEFORE.lock() {
+        worn.retain(|w| w.ped != ped);
+    }
+}
+
+fn clear_worn_before() {
+    if let Ok(mut worn) = WORN_BEFORE.lock() {
+        worn.clear();
+    }
+}
+
+/// Streaming-safe main-thread tick: keep the pieces of whoever is undressed resident by walking
+/// their model's looks until no worn piece is unloaded.
+fn pump_dress_loads(now_ms: u64) {
+    let Ok(mut worn) = WORN_BEFORE.lock() else { return };
+    worn.retain(|w| is_ped_live(w.ped) && crate::rva::entity_handle(w.ped) == Some(w.handle));
+    for w in worn.iter_mut() {
+        if now_ms < w.next_ms {
+            continue;
+        }
+        if w.hunt.done {
+            w.next_ms = now_ms + DRESS_KEEP_EVERY_MS;
+            continue;
+        }
+        let gone = w.unloaded();
+        if gone.is_empty() {
+            w.next_ms = now_ms + DRESS_KEEP_EVERY_MS;
+            continue;
+        }
+        // While pieces are unloaded, `LookHunt::step` paces the probes at DRESS_LOOK_EVERY_MS.
+        if !w.said_unloaded {
+            w.said_unloaded = true;
+            tracing::info!(
+                "intimacy/dress: ped={:#x} has {} unloaded worn piece(s) during the scene; reloading model looks",
+                w.ped,
+                gone.len()
+            );
+        }
+        w.hunt.step(w.model, now_ms);
+    }
+}
+
+/// True while a restore request for `ped` must be held back because a still-worn vital piece
+/// (head, hair, etc.) is unloaded and submitting the atomic request now would silently drop it.
+/// Bounded by `DRESS_RESTORE_WAIT_MAX_MS` so restoration can never hang forever.
+fn restore_blocked_by_unloaded(ped: usize, now_ms: u64) -> bool {
+    let Ok(mut worn) = WORN_BEFORE.lock() else { return false };
+    let Some(w) = worn.iter_mut().find(|w| w.ped == ped) else { return false };
+    let vital = w.vital_unloaded();
+    if vital.is_empty() {
+        w.restore_wait_ms = 0;
+        return false;
+    }
+    if w.restore_wait_ms == 0 {
+        w.restore_wait_ms = now_ms;
+    }
+    let blocked = now_ms.saturating_sub(w.restore_wait_ms) < DRESS_RESTORE_WAIT_MAX_MS;
+    if blocked {
+        tracing::warn!(
+            "intimacy/dress: holding restore for ped={ped:#x}: {} vital worn piece(s) still unloaded",
+            vital.len()
+        );
+    }
+    blocked
 }
 
 /// Variant as clothing requests want it (`0` means the base variant).
@@ -1426,6 +1600,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     };
     let want_stage_pack = is_female && level == StripLevel::StageLingerie;
     let pieces = worn_pieces(ped);
+    note_worn_before(ped, &pieces);
     if is_female {
         let cur_model = ped_model_number(ped).unwrap_or(u32::MAX);
         let stage_bit = if want_stage_pack { 1u64 << 63 } else { 0 };
@@ -1927,29 +2102,6 @@ fn push_toast(title: &str, body: &str, duration_secs: f32, replaces: bool) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
-/// Queues opening the game's native Modal Choice Dialog (Channel 7) on the script thread.
-pub fn request_open_modal(title: u32, body: u32, accept: u32, option: u32, back: u32) {
-    let Ok(mut st) = STATE.lock() else { return };
-    st.modal_cmds.push_back(ModalCmd::Open {
-        title,
-        body,
-        accept,
-        option,
-        back,
-    });
-    HAS_WORK.store(true, Ordering::Release);
-}
-
-/// Queues dismissing a live the Xbox title native Modal Dialog (Channel 7) on the script thread.
-pub fn request_dismiss_modal(handle: u32) {
-    if handle == 0 {
-        return;
-    }
-    let Ok(mut st) = STATE.lock() else { return };
-    st.modal_cmds.push_back(ModalCmd::Dismiss { handle });
-    HAS_WORK.store(true, Ordering::Release);
-}
-
 static LAST_POV_HIDE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Temporarily hides or restores actor0's `BODYUPPERS` + upper body-hair pieces ONLY while inside
@@ -2184,56 +2336,68 @@ pub fn request_restore_outfit_snapshot(ped: usize, snapshot: &[Piece]) {
     );
 }
 
-/// Queues restoring only one actor's stripped pieces & removing any injected nude pieces on them
-/// via ONE atomic clothing request (`put_pieces_atomic_locked`).
-#[allow(dead_code)]
+/// Restores one actor's original outfit and removes any injected nude pieces. Unlike a one-shot
+/// atomic batch, this registers a `restore_targets` snapshot so `enforce_keep_stripped` keeps
+/// re-checking the ped (streaming missing look definitions and retrying) until the outfit is
+/// actually back on — adopted world companions are often still streaming when they are dismissed.
 pub fn request_restore_ped(ped: usize) {
+    if !is_ped_live(ped) {
+        return;
+    }
     clear_outfit_locked_ped(ped);
     let Ok(mut st) = STATE.lock() else { return };
     st.atomic_batches.retain(|b| b.ped != ped);
     st.targets.retain(|t| t.ped != ped);
     st.restore_targets.retain(|(p, _)| *p != ped);
-    let mut steps: Vec<(u32, u32, bool)> = Vec::new();
+    let saved: Vec<Piece> = st
+        .saved
+        .iter()
+        .find(|(p, _)| *p == ped)
+        .map(|(_, pieces)| pieces.clone())
+        .unwrap_or_default();
+    let added: Vec<Piece> = st
+        .added_nude
+        .iter()
+        .find(|(p, _)| *p == ped)
+        .map(|(_, pieces)| pieces.clone())
+        .unwrap_or_default();
+    st.saved.retain(|(p, _)| *p != ped);
+    st.added_nude.retain(|(p, _)| *p != ped);
+    let mut upper: Vec<Piece> = Vec::new();
     if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
         if hp == ped {
-            for p in pieces {
-                let var = if p.variant == 0 {
-                    BASE_VARIANT
-                } else {
-                    p.variant
-                };
-                steps.push((p.item, var, true));
-            }
+            upper = pieces;
         } else {
             st.pov_hidden_upper = Some((hp, pieces));
         }
     }
-    if let Some(pos) = st.added_nude.iter().position(|(p, _)| *p == ped) {
-        let (_, pieces) = st.added_nude.remove(pos);
-        for p in pieces {
-            steps.push((p.item, p.variant, false));
+    let current = worn_pieces(ped);
+    let mut snapshot = original_outfit_snapshot(&current, &saved, &added);
+    for p in upper {
+        if !snapshot.iter().any(|s| s.item == p.item) {
+            snapshot.push(p);
         }
     }
-    if let Some(pos) = st.saved.iter().position(|(p, _)| *p == ped) {
-        let (_, pieces) = st.saved.remove(pos);
-        for p in pieces {
-            let var = if p.variant == 0 {
-                BASE_VARIANT
-            } else {
-                p.variant
-            };
-            steps.push((p.item, var, true));
-        }
-    }
+    let steps = snapshot_restore_steps(&current, &snapshot, &added);
+    st.restore_targets.push((ped, snapshot.clone()));
     if !steps.is_empty() {
         st.atomic_batches.push_back(AtomicClothBatch {
             ped,
             steps,
             retries: 0,
-            label: "restore",
+            label: "restore_snapshot",
         });
-        HAS_WORK.store(true, Ordering::Release);
     }
+    HAS_WORK.store(true, Ordering::Release);
+    tracing::info!(
+        "intimacy: outfit restore target registered for ped={ped:#x}: {} snapshot piece(s), {} immediate step(s)",
+        snapshot.len(),
+        st.atomic_batches
+            .iter()
+            .find(|b| b.ped == ped)
+            .map(|b| b.steps.len())
+            .unwrap_or(0)
+    );
 }
 
 /// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
@@ -2262,6 +2426,9 @@ fn request_restore_all_inner(preserve_ped: Option<usize>) {
     st.restore_targets.clear();
     let added = std::mem::take(&mut st.added_nude);
     let mut saved = std::mem::take(&mut st.saved);
+    if saved.is_empty() && added.is_empty() {
+        clear_worn_before();
+    }
     LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
@@ -2345,7 +2512,6 @@ fn request_restore_all_inner(preserve_ped: Option<usize>) {
         || !st.entity_cmds.is_empty()
         || !st.prop_cmds.is_empty()
         || !st.hidden_objects.is_empty()
-        || !st.modal_cmds.is_empty()
     {
         LAST_STEP_MS.store(0, Ordering::Relaxed);
         HAS_WORK.store(true, Ordering::Release);
@@ -2658,6 +2824,7 @@ fn enforce_keep_stripped(now_ms: u64) {
                 "intimacy: outfit restore completed for ped={ped:#x}: {} managed piece(s)",
                 snapshot.len()
             );
+            remove_worn_before(ped);
             continue;
         }
         if let Ok(mut diagnostics) = RESTORE_DIAGNOSTICS.lock() {
@@ -2911,7 +3078,7 @@ fn enforce_keep_locked(now_ms: u64) {
 /// deferred to the immediately following `hook_scr_update_all` tick (`tid == 0`).
 fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     // 1) Drain immediate entity freeze / collision / teleport, prop visibility, and native modal commands.
-    let (cmds, prop_cmds, modal_cmds) = {
+    let (cmds, prop_cmds) = {
         let Ok(mut st) = STATE.lock() else { return };
         let cmds: Vec<EntityCmd> = if allow_entity_cmds {
             let pending_cmds: Vec<EntityCmd> = st.entity_cmds.drain(..).collect();
@@ -2943,8 +3110,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         } else {
             Vec::new()
         };
-        let modal_cmds: Vec<ModalCmd> = st.modal_cmds.drain(..).collect();
-        (cmds, prop_cmds, modal_cmds)
+        (cmds, prop_cmds)
     };
     // Run prop hide/restore commands BEFORE entity teleports so `HideNearby` scans while Mandy is
     // still standing right next to her wooden cigar box on the counter.
@@ -3054,7 +3220,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                     unsafe { freeze_entity_locked(ped, true) };
                     add_locked_pos_ped(ped);
                     tracing::info!(
-                        "intimacy: froze ped={ped:#x} in place while native choice modal is open"
+                        "intimacy: froze ped={ped:#x} in place while VISE choice notice is open"
                     );
                 }
             }
@@ -3153,25 +3319,6 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         }
     }
 
-    // 2) Drain queued native modal choice dialogs.
-    for mc in modal_cmds {
-        match mc {
-            ModalCmd::Open {
-                title,
-                body,
-                accept,
-                option,
-                back,
-            } => {
-                let handle = unsafe { post_modal_dialog_locked(title, body, accept, option, back) };
-                crate::native_ui::on_modal_posted(handle);
-            }
-            ModalCmd::Dismiss { handle } => unsafe {
-                dismiss_modal_dialog_locked(handle);
-            },
-        }
-    }
-
     // 3) Keep locked actors frozen & prevent mission scripts from walking Mandy away (ONLY at tid == 0).
     if allow_entity_cmds {
         enforce_keep_locked(now_ms);
@@ -3197,6 +3344,18 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                 idx.and_then(|i| st.atomic_batches.remove(i))
             };
             let Some(mut batch) = batch_opt else { break };
+            // Hold restore requests while a still-worn vital piece (head, hair, etc.) is unloaded:
+            // an atomic request rebuilds the whole ped and would silently drop such pieces.
+            // Ported from froudump/VISF-VISE-Port `undress.rs`.
+            if matches!(batch.label, "restore" | "restore_snapshot")
+                && restore_blocked_by_unloaded(batch.ped, now_ms)
+            {
+                if let Ok(mut st) = STATE.lock() {
+                    st.atomic_batches.push_front(batch);
+                }
+                HAS_WORK.store(true, Ordering::Release);
+                break;
+            }
             LAST_STEP_MS.store(now_ms, Ordering::Relaxed);
             submitted_peds[submitted_count] = batch.ped;
             submitted_count += 1;
@@ -3255,8 +3414,10 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
             || !st.prop_cmds.is_empty()
             || !st.hidden_objects.is_empty()
             || !st.toasts.is_empty()
-            || !st.modal_cmds.is_empty()
-    };
+        };
+    if !still_busy {
+        clear_worn_before();
+    }
     HAS_WORK.store(still_busy, Ordering::Release);
 }
 
@@ -3357,7 +3518,8 @@ pub extern "win64" fn hook_every_frame_stream() {
 
     let preload_outfit = OUTFIT_PRELOAD_PENDING.load(Ordering::Acquire);
     let preload_look = PRELOAD_LOOK_PENDING.load(Ordering::Acquire);
-    if preload_outfit || preload_look {
+    let dress_watch = WORN_BEFORE.lock().map_or(false, |w| !w.is_empty());
+    if preload_outfit || preload_look || dress_watch {
         let entered = IN_STREAM_HOOK.with(|f| {
             if f.get() {
                 false
@@ -3367,6 +3529,8 @@ pub extern "win64" fn hook_every_frame_stream() {
             }
         });
         if entered {
+            // Keep streamed-out look pieces of undressed peds resident before restore.
+            pump_dress_loads(crate::now_ms());
             if preload_look {
                 let job = PRELOAD_LOOK.lock().ok().and_then(|mut q| {
                     let job = q.pop_front();
@@ -3755,21 +3919,10 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
             });
             if entered {
-                let has_native_interaction_target = if bootycall_work
-                    || escort_work
-                    || flirt_work
-                    || crate::prompt::native_context_prompt_occupied()
-                {
-                    unsafe { crate::rva::player_interaction_target_ped_locked() }.is_some()
-                } else {
-                    false
-                };
-                unsafe {
-                    crate::prompt::refresh_native_context_prompt_occupied(
-                        b,
-                        has_native_interaction_target,
-                    );
-                }
+                // Scan the native prompt manager every script tick, even without a native
+                // interaction *ped* target: vanilla hold prompts (vehicle entry, pickups) share
+                // `INPUT_CONTEXT_Y`'s physical key but have no ped target.
+                unsafe { crate::prompt::refresh_native_context_prompt_occupied(b) }
                 if undress_work {
                     pump_one_locked(crate::now_ms(), false);
                 }
@@ -3899,6 +4052,36 @@ mod tests {
                 (ITEM_STAGE_GSTRING, BASE_VARIANT, true),
             ]
         );
+    }
+
+    #[test]
+    fn single_ped_restore_snapshot_rebuilds_an_adopted_npc_outfit() {
+        // Adopted flirt companion: original top/bottom were saved, nude pieces were injected.
+        let original_top =
+            Piece { item: 0xA0A0_1001, variant: BASE_VARIANT, slot: SLOT_BRAS };
+        let original_bottom =
+            Piece { item: 0xA0A0_1002, variant: BASE_VARIANT, slot: SLOT_UNDIES };
+        let nude_chest = Piece {
+            item: ITEM_FR1_NIPPLES,
+            variant: BASE_VARIANT,
+            slot: SLOT_BODYNIPPLES,
+        };
+        let nude_gen = Piece {
+            item: 0xA0A0_1003,
+            variant: BASE_VARIANT,
+            slot: SLOT_FEMALE_GENITALS,
+        };
+        let saved = [original_top, original_bottom];
+        let added = [nude_chest, nude_gen];
+        let current = [nude_chest, nude_gen];
+        let snapshot = original_outfit_snapshot(&current, &saved, &added);
+        let steps = snapshot_restore_steps(&current, &snapshot, &added);
+        assert!(steps.contains(&(nude_chest.item, BASE_VARIANT, false)));
+        assert!(steps.contains(&(nude_gen.item, BASE_VARIANT, false)));
+        assert!(steps.contains(&(original_top.item, BASE_VARIANT, true)));
+        assert!(steps.contains(&(original_bottom.item, BASE_VARIANT, true)));
+        // Once those steps land, the retry loop sees no work left.
+        assert!(snapshot_restore_steps(&snapshot, &snapshot, &[]).is_empty());
     }
 
     #[test]

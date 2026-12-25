@@ -31,6 +31,7 @@ use crate::rva::{
 
 static ORIG_PAD_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static PREV_APPLY_SLOT: AtomicUsize = AtomicUsize::new(0);
+static PAD_SLOT_BASE: AtomicUsize = AtomicUsize::new(0);
 static PS_PAD: AtomicUsize = AtomicUsize::new(0);
 static GAME_APPLY_GEN: AtomicU32 = AtomicU32::new(0);
 static PAD_HOOK_OK: AtomicBool = AtomicBool::new(false);
@@ -366,10 +367,58 @@ pub fn install_pad_hooks(base: usize) -> (bool, bool) {
         return (false, false);
     }
 
+    PAD_SLOT_BASE.store(base, Ordering::Release);
     PAD_HOOK_OK.store(true, Ordering::Release);
     let vtbls_ok = verify_effect_vtables(base);
     EFFECT_VTBLS_OK.store(vtbls_ok, Ordering::Release);
     (true, vtbls_ok)
+}
+
+/// True only when the vtable slot still points at our own detour. If another plugin
+/// chained after us or replaced the slot, restoring our saved pointer would clobber it.
+fn vtable_slot_owned(current: usize, ours: usize) -> bool {
+    current == ours && ours != 0
+}
+
+/// Restores the two `.rdata` vtable slots on shutdown / aborted init, checking ownership
+/// before writing so a later plugin's hook is never overwritten.
+pub fn restore_pad_hooks() {
+    if !PAD_HOOK_OK.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let base = PAD_SLOT_BASE.swap(0, Ordering::AcqRel);
+    let orig_update = ORIG_PAD_UPDATE.swap(0, Ordering::AcqRel);
+    let prev_apply = PREV_APPLY_SLOT.swap(0, Ordering::AcqRel);
+    if base == 0 || orig_update == 0 || prev_apply == 0 {
+        return;
+    }
+    let update_slot = base + RVA_PAD_UPDATE_SLOT;
+    let apply_slot = base + RVA_PAD_APPLY_SLOT;
+    let (Some(current_update), Some(current_apply)) =
+        (safe_read::<usize>(update_slot), safe_read::<usize>(apply_slot))
+    else {
+        tracing::warn!("intimacy[ds]: unreadable vtable slots during restore");
+        return;
+    };
+    let update_owned =
+        vtable_slot_owned(current_update, hook_pad_update as *const () as usize);
+    let apply_owned =
+        vtable_slot_owned(current_apply, hook_pad_apply_slot as *const () as usize);
+    if update_owned {
+        if let Err(e) = unsafe { write_vtable_slot(update_slot, orig_update) } {
+            tracing::warn!("intimacy[ds]: could not restore ioPad::Update slot: {e}");
+        }
+    } else {
+        tracing::warn!("intimacy[ds]: ioPad::Update slot no longer owned by VISF; leaving it alone");
+    }
+    if apply_owned {
+        if let Err(e) = unsafe { write_vtable_slot(apply_slot, prev_apply) } {
+            tracing::warn!("intimacy[ds]: could not restore ioPad::ApplyEffects slot: {e}");
+        }
+    } else {
+        tracing::warn!("intimacy[ds]: ioPad::ApplyEffects slot no longer owned by VISF; leaving it alone");
+    }
+    tracing::info!("intimacy[ds]: pad hooks restore pass (update={update_owned}, apply={apply_owned})");
 }
 
 /// Translates `ioPad` button bitmask (`[pad + 0x4A8]`, written by `0x14439EEB0`) to XInput `wButtons`.
@@ -698,5 +747,12 @@ mod tests {
         assert_eq!(latched.swap(0, Ordering::AcqRel), cross);
         latch_rising_edges(&prev, &latched, cross);
         assert_eq!(latched.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn vtable_slot_ownership_checks_exact_detour() {
+        assert!(vtable_slot_owned(0x1400_1234, 0x1400_1234));
+        assert!(!vtable_slot_owned(0x1400_1234, 0x1400_5678));
+        assert!(!vtable_slot_owned(0, 0));
     }
 }

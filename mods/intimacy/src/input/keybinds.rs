@@ -588,7 +588,7 @@ impl Bindings {
         let mv = if swapped { gamepad::BTN_LB } else { gamepad::BTN_RB };
         let mut pad = [PadBind::NONE; PadAction::ALL.len()];
         pad[PadAction::SpendTime.idx()] = PadBind::NONE; // Uses the Xbox title native [Y] CUiPrompt unless customized
-        pad[PadAction::SendHome.idx()] = PadBind::NONE; // Uses the Xbox title native [X] CUiPrompt unless customized
+        pad[PadAction::SendHome.idx()] = PadBind::single(gamepad::BTN_B); // [B] / Circle, less used than native [X]
         pad[PadAction::OpenModal.idx()] = PadBind::NONE;
         pad[PadAction::QuickStart.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
         pad[PadAction::EndScene.idx()] = PadBind::combo(act, gamepad::BTN_B);
@@ -839,14 +839,28 @@ impl Bindings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KbmIconMap {
     /// `(gamepad::BTN_*, vk)` for each of the 16 icon-movie slots in lookup priority order.
+    /// `vk` is the FIRST labelable key bound to that button: the keycap the game draws.
     slots: [(u32, i32); 16],
+    /// Every key bound to that pad control, first-key first (LARP `controls.ini` /
+    /// VODKA `bindings.ini` allow comma-separated multi-key binds). Choice input accepts
+    /// any of them, so a key intercepted by another mod does not lose the whole slot.
+    bound: [[i32; 8]; 16],
 }
 
 impl KbmIconMap {
+    const fn with_bound_slots(slots: [(u32, i32); 16]) -> Self {
+        let mut bound = [[0i32; 8]; 16];
+        let mut i = 0;
+        while i < 16 {
+            bound[i][0] = slots[i].1;
+            i += 1;
+        }
+        Self { slots, bound }
+    }
+
     /// VODKA's exact default `bindings.ini` first-key mapping.
     pub const fn vodka_default() -> Self {
-        Self {
-            slots: [
+        Self::with_bound_slots([
                 (gamepad::BTN_Y, b'F' as i32),
                 (gamepad::BTN_X, 0x20),                  // Space
                 (gamepad::BTN_A, VK_SHIFT),              // Shift
@@ -863,14 +877,12 @@ impl KbmIconMap {
                 (gamepad::BTN_DPAD_LEFT, 0x25),          // Left
                 (gamepad::BTN_BACK, b'V' as i32),
                 (gamepad::BTN_START, 0x1B),              // Esc
-            ],
-        }
+            ])
     }
 
     /// LARP's default stand-in gamepad mapping (`larp_core::pad::fallback_key`).
     pub const fn larp_default() -> Self {
-        Self {
-            slots: [
+        Self::with_bound_slots([
                 (gamepad::BTN_Y, b'Y' as i32),
                 (gamepad::BTN_X, b'X' as i32),
                 (gamepad::BTN_A, 0x0D),                  // Enter
@@ -887,8 +899,7 @@ impl KbmIconMap {
                 (gamepad::BTN_DPAD_LEFT, 0x25),          // Left
                 (gamepad::BTN_BACK, 0x09),               // Tab
                 (gamepad::BTN_START, 0x1B),              // Esc
-            ],
-        }
+            ])
     }
 
     /// True if `vk` has a renderable keycap label in VODKA/LARP's `prompts.rs::key_label`.
@@ -933,6 +944,18 @@ impl KbmIconMap {
         }
     }
 
+    fn set_bound(&mut self, pad_btn: u32, vks: &[i32]) {
+        for (i, slot) in self.slots.iter().enumerate() {
+            if slot.0 == pad_btn {
+                self.bound[i] = [0i32; 8];
+                for (dst, &vk) in self.bound[i].iter_mut().zip(vks.iter()) {
+                    *dst = vk;
+                }
+                return;
+            }
+        }
+    }
+
     /// Parses VODKA's `bindings.ini` (matching `larp_game::prompts::labels_for`, which picks the
     /// FIRST labelable key per gamepad button).
     pub fn parse_bindings_ini(text: &str) -> Self {
@@ -962,13 +985,155 @@ impl KbmIconMap {
                 "dpadright" | "right" => gamepad::BTN_DPAD_RIGHT,
                 _ => continue,
             };
-            let first_vk = v
+            let vks: Vec<i32> = v
                 .split(',')
                 .filter_map(|tok| name_to_vk(tok.trim()).map(Self::normalize_mod_vk))
+                .filter(|&vk| Self::is_labelable_keycap_vk(vk))
+                .collect();
+            map.set_slot(pad_btn, vks.first().copied().unwrap_or(0));
+            map.set_bound(pad_btn, &vks);
+        }
+        map
+    }
+
+    /// The classic-profile defaults LARP applies before overlaying a custom `controls.ini`
+    /// (`larp-hle::modules::gameinput::mouse::load_config` / `controls.example.ini`). Only the
+    /// entries that name a pad button matter for keycaps.
+    const CLASSIC_CONTROLS_INI: &str = "\
+sprint = SPACE
+confirm = ENTER
+jump = B
+reload = CTRL
+cancel = BACKSPACE
+enter_vehicle = F, E
+interact = none
+weapon_wheel = TAB
+cover = Q, MOUSE3
+crouch = SHIFT
+look_behind = C
+focus = CAPSLOCK
+view = V, M
+menu = ESC
+pause = P
+map = none
+aim_key = Z
+shoot_key = X
+dpad_up = UP, T
+dpad_down = DOWN
+dpad_left = LEFT
+dpad_right = RIGHT
+melee = none
+";
+
+    /// `(ini action names in priority order, fallback vk, gamepad::BTN_*)` in exactly the order
+    /// `larp-hle::modules::gameinput::mouse::build_bindings` pushes them. LARP's keycap prompts
+    /// (`larp_game::prompts::labels_for` via `mouse::bound_keys`) read that same order, so a
+    /// control's FIRST labelable key is the keycap drawn on screen.
+    const CONTROLS_BIND_ROWS: &[(&[&str], i32, u32)] = &[
+        (&["menu", "start"], 0x1B, gamepad::BTN_START),
+        (&["pause"], b'P' as i32, gamepad::BTN_START),
+        (&["view", "back", "select"], b'V' as i32, gamepad::BTN_BACK),
+        (&["map"], b'M' as i32, gamepad::BTN_START),
+        (&["a", "sprint"], VK_SHIFT, gamepad::BTN_A),
+        (&["confirm"], 0x0D, gamepad::BTN_A),
+        (&["x", "jump"], 0x20, gamepad::BTN_X),
+        (&["b", "reload"], b'R' as i32, gamepad::BTN_B),
+        (&["cancel"], 0x08, gamepad::BTN_B),
+        (&["y", "enter_vehicle"], b'F' as i32, gamepad::BTN_Y),
+        (&["interact"], b'E' as i32, gamepad::BTN_DPAD_RIGHT),
+        (&["lb", "weapon_wheel"], 0x09, gamepad::BTN_LB),
+        (&["rb", "cover"], b'Q' as i32, gamepad::BTN_RB),
+        (&["ls", "crouch"], VK_CONTROL, gamepad::BTN_LTHUMB),
+        (&["rs", "look_behind"], b'C' as i32, gamepad::BTN_RTHUMB),
+        (&["dpadup", "dpad_up"], 0x26, gamepad::BTN_DPAD_UP),
+        (&["dpaddown", "dpad_down"], 0x28, gamepad::BTN_DPAD_DOWN),
+        (&["dpadleft", "dpad_left"], 0x25, gamepad::BTN_DPAD_LEFT),
+        (&["dpadright", "dpad_right"], 0x27, gamepad::BTN_DPAD_RIGHT),
+        (&["melee"], 0, gamepad::BTN_X),
+    ];
+
+    /// Parses LARP's `controls.ini`. LARP loads the classic defaults first and overlays the
+    /// file's entries, so we do the same. Returns the exact keycap the game draws for each pad
+    /// control plus every key bound to it (for choice input fallback).
+    pub fn parse_controls_ini(text: &str) -> Self {
+        let mut entries: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for source in [Self::CLASSIC_CONTROLS_INI, text] {
+            for raw in source.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    entries.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                }
+            }
+        }
+        let key_for = |names: &[&str], default: i32| -> Vec<i32> {
+            for &name in names {
+                let Some(raw) = entries.get(name) else { continue };
+                let trimmed = raw.trim();
+                if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("unbound") {
+                    return Vec::new();
+                }
+                let mut parsed: Vec<i32> = Vec::new();
+                for vk in trimmed
+                    .split(',')
+                    .filter_map(|tok| name_to_vk(tok.trim()).map(Self::normalize_mod_vk))
+                {
+                    if vk != 0 && !parsed.contains(&vk) {
+                        parsed.push(vk);
+                    }
+                }
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+            if default == 0 { Vec::new() } else { vec![default] }
+        };
+        let mut per_btn: Vec<(u32, Vec<i32>)> = Vec::new();
+        for &(names, default, btn) in Self::CONTROLS_BIND_ROWS {
+            let vks = key_for(names, default);
+            let row = per_btn.iter_mut().find(|(b, _)| *b == btn);
+            if let Some((_, keys)) = row {
+                for vk in vks {
+                    if !keys.contains(&vk) {
+                        keys.push(vk);
+                    }
+                }
+            } else {
+                per_btn.push((btn, vks));
+            }
+        }
+        let mut map = Self::with_bound_slots([
+            (gamepad::BTN_START, 0x1B),
+            (gamepad::BTN_BACK, 0x09),
+            (gamepad::BTN_A, 0x0D),
+            (gamepad::BTN_B, 0x08),
+            (gamepad::BTN_X, b'X' as i32),
+            (gamepad::BTN_Y, b'Y' as i32),
+            (gamepad::BTN_LB, b'Q' as i32),
+            (gamepad::BTN_RB, b'E' as i32),
+            (gamepad::BTN_LT, b'Z' as i32),
+            (gamepad::BTN_RT, b'C' as i32),
+            (gamepad::BTN_LTHUMB, b'F' as i32),
+            (gamepad::BTN_RTHUMB, b'H' as i32),
+            (gamepad::BTN_DPAD_RIGHT, 0x27),
+            (gamepad::BTN_DPAD_UP, 0x26),
+            (gamepad::BTN_DPAD_DOWN, 0x28),
+            (gamepad::BTN_DPAD_LEFT, 0x25),
+        ]);
+        for (btn, keys) in per_btn {
+            let first = keys
+                .iter()
+                .copied()
                 .find(|&vk| Self::is_labelable_keycap_vk(vk))
                 .unwrap_or(0);
-            map.set_slot(pad_btn, first_vk);
+            map.set_slot(btn, first);
+            map.set_bound(btn, &keys);
         }
+        // Triggers keep the stand-in pad's keyboard keys: LARP's `bound_keys` puts the
+        // mouse buttons first there, and a mouse click must never confirm a choice.
         map
     }
 
@@ -984,6 +1149,39 @@ impl KbmIconMap {
             }
         }
         0
+    }
+
+    /// Reverse of `vk_to_pad_btn`: the PC keycap virtual key bound to a native
+    /// `gamepad::BTN_*` slot in the active `bindings.ini` / runner fallback map, or `0` if none.
+    /// Used by choice dialogs so the keyboard key mirrors the exact button the game renders for
+    /// that slot — matching native `INPUT_CONTEXT_A/X/Y/B` on both device types.
+    pub fn pad_btn_to_vk(&self, btn: u32) -> i32 {
+        if btn == 0 {
+            return 0;
+        }
+        for &(slot_btn, vk) in &self.slots {
+            if slot_btn == btn {
+                return vk;
+            }
+        }
+        0
+    }
+
+    /// All virtual keys bound to `btn` in binding priority order (first is the drawn keycap).
+    /// Choice dialogs accept any of them: LARP's keycap prompts may show one key while another
+    /// mod (Kerosene / ViceHook / vise-menu) eats that key's window message.
+    pub fn pad_btn_vks(&self, btn: u32) -> &[i32] {
+        if btn == 0 {
+            return &[];
+        }
+        for (i, &(slot_btn, _)) in self.slots.iter().enumerate() {
+            if slot_btn == btn {
+                let row = &self.bound[i];
+                let len = row.iter().position(|&vk| vk == 0).unwrap_or(row.len());
+                return &row[..len];
+            }
+        }
+        &[]
     }
 
     /// Maps a KB+M `KeyPair` for a crib prompt (`SpendTime` / `SendHome`) into the exact native
@@ -1044,7 +1242,11 @@ pub(super) fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
     None
 }
 
-fn find_bindings_ini_path() -> Option<PathBuf> {
+/// Locates the runner's own keyboard->gamepad config. LARP v1.3.x reads `controls.ini`
+/// from the Larp root (`...\Larp\controls.ini`, while the ASI sits in `...\Larp\bin`) and
+/// feeds it to `larp_game::prompts::use_bound_keys`, which is what draws the keycap icons.
+/// VODKA/Darner instead use `bindings.ini` next to the executable.
+fn find_runner_key_config() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(ref dir) = exe_dir {
@@ -1054,20 +1256,37 @@ fn find_bindings_ini_path() -> Option<PathBuf> {
                 candidates.push(PathBuf::from(b));
             }
             if let Some(gd) = extract_json_str_field(&raw, "gameDir") {
+                candidates.push(PathBuf::from(&gd).join("controls.ini"));
                 candidates.push(PathBuf::from(gd).join("bindings.ini"));
             }
         }
-        candidates.push(dir.join("bindings.ini"));
+        // LARP's own `controls.ini` is one level above `bin`.
         if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"))
             && let Some(parent) = dir.parent()
         {
-            candidates.push(parent.join("bindings.ini"));
+            candidates.push(parent.join("controls.ini"));
         }
+        candidates.push(dir.join("controls.ini"));
+        candidates.push(dir.join("bindings.ini"));
     }
     if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("controls.ini"));
         candidates.push(cwd.join("bindings.ini"));
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+fn is_controls_ini(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("controls.ini"))
+}
+
+fn parse_runner_key_config(path: &Path, text: &str) -> KbmIconMap {
+    if is_controls_ini(path) {
+        KbmIconMap::parse_controls_ini(text)
+    } else {
+        KbmIconMap::parse_bindings_ini(text)
+    }
 }
 
 fn running_in_vodka() -> bool {
@@ -1078,18 +1297,27 @@ fn running_in_vodka() -> bool {
 }
 
 fn load_kbm_icon_map() -> (KbmIconMap, Option<PathBuf>, Option<SystemTime>) {
-    if let Some(path) = find_bindings_ini_path()
+    if let Some(path) = find_runner_key_config()
         && let Ok(text) = fs::read_to_string(&path)
     {
         let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
-        let map = KbmIconMap::parse_bindings_ini(&text);
-        tracing::info!("intimacy: loaded native keycap icon map from {}", path.display());
+        let map = parse_runner_key_config(&path, &text);
+        tracing::info!(
+            "intimacy: loaded native keycap icon map from {} (A={:#x}, X={:#x}, Y={:#x}, B={:#x})",
+            path.display(),
+            map.pad_btn_to_vk(gamepad::BTN_A),
+            map.pad_btn_to_vk(gamepad::BTN_X),
+            map.pad_btn_to_vk(gamepad::BTN_Y),
+            map.pad_btn_to_vk(gamepad::BTN_B),
+        );
         return (map, Some(path), mtime);
     }
     let fallback = if running_in_vodka() {
         KbmIconMap::vodka_default()
     } else {
-        KbmIconMap::larp_default()
+        // LARP without a custom controls.ini still applies the classic profile
+        // defaults, not the bare `fallback_key` stand-in pad.
+        KbmIconMap::parse_controls_ini("")
     };
     (fallback, None, None)
 }
@@ -1232,7 +1460,7 @@ pub fn current() -> Bindings {
             && g.bindings_ini_mtime != Some(mtime)
             && let Ok(text) = fs::read_to_string(bpath)
         {
-            g.icon_map = KbmIconMap::parse_bindings_ini(&text);
+            g.icon_map = parse_runner_key_config(bpath, &text);
             g.bindings_ini_mtime = Some(mtime);
             tracing::info!("intimacy: hot-reloaded native keycap icon map from {}", bpath.display());
         }
@@ -1257,6 +1485,17 @@ pub fn current() -> Bindings {
         }
     }
     g.bindings.clone()
+}
+
+/// Returns a snapshot of the active native keycap icon map (hot-reloading `bindings.ini` via `current()`).
+/// Choice dialogs use this so a keyboard key stands in for the exact `INPUT_CONTEXT_*` button
+/// the game renders, keeping gamepad and keyboard choices in one-to-one correspondence.
+pub fn icon_map() -> KbmIconMap {
+    let _ = current();
+    state()
+        .lock()
+        .map(|g| g.icon_map)
+        .unwrap_or_else(|_| KbmIconMap::larp_default())
 }
 
 /// Maps a KB+M crib prompt bind (`SpendTime` / `SendHome`) to its native in-game `CUiPrompt` icon `PadBind`.
@@ -1577,6 +1816,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
     ];
     const SEND_HOME: &[PadBind] = &[
         PadBind::NONE,
+        PadBind::single(BTN_B),
         PadBind::single(BTN_X),
         PadBind::single(BTN_Y),
         PadBind::combo(BTN_LB, BTN_X),
@@ -2114,6 +2354,44 @@ mod tests {
     }
 
     #[test]
+    fn larp_controls_ini_keycaps_match_the_game_and_keep_every_alias() {
+        // LARP v1.3.1 loads `controls.ini` (classic default + custom entries) and feeds
+        // `mouse::bound_keys` to the keycap icon movie. The first labelable key per
+        // pad control is the keycap drawn; every key bound to it is still a valid input.
+        let sample = r#"
+            profile = classic
+            sprint = SPACE
+            confirm = ENTER
+            jump = B
+            reload = CTRL
+            cancel = BACKSPACE
+            enter_vehicle = F, E
+            weapon_wheel = TAB
+            cover = Q, MOUSE3
+            crouch = SHIFT
+            look_behind = C
+            view = V, M
+            menu = ESC
+            aim_key = Z
+            shoot_key = X
+        "#;
+        let map = KbmIconMap::parse_controls_ini(sample);
+        assert_eq!(map.pad_btn_to_vk(gamepad::BTN_A), 0x20); // Space
+        assert_eq!(map.pad_btn_to_vk(gamepad::BTN_X), b'B' as i32);
+        assert_eq!(map.pad_btn_to_vk(gamepad::BTN_Y), b'F' as i32);
+        assert_eq!(map.pad_btn_to_vk(gamepad::BTN_B), VK_CONTROL);
+        // A and Y have multiple bindings: all are accepted for choice input.
+        assert_eq!(map.pad_btn_vks(gamepad::BTN_A), &[0x20, 0x0D]);
+        assert_eq!(map.pad_btn_vks(gamepad::BTN_Y), &[b'F' as i32, b'E' as i32]);
+        assert_eq!(map.pad_btn_vks(gamepad::BTN_X), &[b'B' as i32]);
+        assert!(map.pad_btn_vks(0).is_empty());
+        // The bare fallback (no controls.ini) still uses the classic profile.
+        let classic = KbmIconMap::parse_controls_ini("");
+        assert_eq!(classic.pad_btn_to_vk(gamepad::BTN_Y), b'F' as i32);
+        assert_eq!(classic.pad_btn_to_vk(gamepad::BTN_X), b'B' as i32);
+    }
+
+    #[test]
     fn pad_bind_display_names_show_dualsense_and_xbox_while_ini_stays_canonical() {
         let combo = PadBind::combo(gamepad::BTN_LB, gamepad::BTN_B);
         assert_eq!(combo.format_display(), "L1/LB+Circle/B");
@@ -2124,5 +2402,16 @@ mod tests {
         );
         assert_eq!(PadBind::single(gamepad::BTN_LTHUMB).format_display(), "L3");
         assert_eq!(PadBind::NONE.format_display(), "None");
+    }
+
+    #[test]
+    fn send_home_pad_default_is_b_instead_of_the_native_x() {
+        let b = Bindings::for_preset(Preset::Default);
+        assert_eq!(b.get_pad(PadAction::SendHome), PadBind::single(gamepad::BTN_B));
+        assert!(pad_choice_options_for(PadAction::SendHome)
+            .contains(&PadBind::single(gamepad::BTN_B)));
+        let parsed = Bindings::parse_ini("preset = default\r\npad_send_home = B\r\n");
+        assert_eq!(parsed.get_pad(PadAction::SendHome), PadBind::single(gamepad::BTN_B));
+        assert_eq!(parsed.detect_pad_preset(), "standard");
     }
 }

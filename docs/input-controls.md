@@ -26,8 +26,9 @@
 |---|---|---|---|
 | 锁定/瞄准人物 | RMB / LT | 原生 `INPUT_AIM` | 不再用设备物理键决定业务状态 |
 | 目标来源 | 游戏原生 interaction target | 原生目标 API | 不是 VISF 自行最近 NPC 扫描 |
-| 人物资源采集 | 手柄 B（`INPUT_CONTEXT_B`） | VISE 提示 | Lucia 锁定人物时选择“采集人物资源”，追加写入 `<VISF data dir>/captured-persons.log` |
+| 人物资源采集（调试） | 手柄 B（`INPUT_CONTEXT_B`） | VISE 提示 | 默认关闭。在菜单启用 `Intimacy: Debug: Capture Person Resources` 后，Lucia 锁定人物时可选择“采集人物资源”，追加写入 `<VISF data dir>/captured-persons.log` |
 
+采集调试开关默认关闭，关闭时不显示提示、不写采集日志，也不维护动画指针映射。
 采集日志单独写入 `captured-persons.log`，不混入 `visf.log`；每条记录以 `id=...` 分组，包含位置、弧度朝向、`model_key`
 和 `Piece { item, variant, slot }`；`pieces_status=incomplete` 表示服装读取不完整，
 无法读取的字段留空。动作会检测已知的钢管舞、街舞和私人舞片段，从目标人物主任务树读取
@@ -41,7 +42,7 @@
 | 场景 | 提示 | 原生槽位 | 当前动作 |
 |---|---|---|---|
 | Jason 锁定女性 NPC | 搭讪 / 搭讪（<俱乐部>） | Y/F 类原生输入 | 打开搭讪三选项 |
-| Jason 锁定已跟随对象 | 动态换装标签 | Y/F 类原生输入 | 切换跟随对象服装 |
+| Jason 锁定已跟随对象 | 动态换装标签 | A（`INPUT_CONTEXT_A`） | 切换跟随对象服装；原生 HUD 占用 X/B，A 与「送回家」固定的 Y/F（`INPUT_CONTEXT_Y`）分开，避免按键重复 |
 | Lucia 夜店值班锁定男性顾客 | 邀请私人舞蹈 | Y/F 类原生输入 | 打开私人舞报价 |
 
 实现特性：
@@ -63,14 +64,15 @@
 | 提示 | 默认键鼠 | 默认手柄 | 来源 |
 |---|---|---|---|
 | 与 <姓名> 共度时光 | F/Y 语义位置 | Y / Triangle | 原生 CUiPrompt |
-| 送 <姓名> 回家 | Space/X 语义位置 | X / Square | 原生 CUiPrompt |
+| 送 <姓名> 回家 | Space/X 语义位置 | B / Circle | 原生 CUiPrompt |
 | 与 <姓名> 使用<家具> | F/Y 语义位置 | Y / Triangle | 原生 CUiPrompt |
 | 汽车 Front/Backscene 主操作 | G/X 语义位置 | X / Square | 原生 CUiPrompt |
 | 汽车次操作/退出 | B 语义位置 | B / Circle | 原生 CUiPrompt |
 
 备注：
 
-- `SpendTime` / `SendHome` 默认键盘和手柄绑定为 `None`，表示完全使用原生按钮图标。
+- `SpendTime` 默认键盘和手柄绑定为 `None`，表示完全使用原生按钮图标；`SendHome` 键盘仍为 `None`，手柄默认改为 `pad_send_home = B`（B / Circle），避开常用的原生 `[X]` 键。
+- 键鼠模式下若走 VISE 托管提示：「送 <姓名> 回家」固定使用 `INPUT_CONTEXT_Y`（Y/F）；锁定人物时的脱衣/换装使用 `INPUT_CONTEXT_A`，与原生 HUD 占用的 X/B 分开。
 - 若用户在 `intimacy-keys.ini` 明确配置了 `spend_time`、`send_home`、`pad_spend_time`、`pad_send_home`，VISF 会额外接受该自定义入口。
 - 组合键场景使用原生提示图标重写，并保持独占/并行仲裁。
 
@@ -130,13 +132,15 @@
 
 ## 3. 原生三选项模态框
 
-所有模态框使用游戏原生 `FeedsRoot.ModalDialogFeed`。
+所有三选项弹窗使用 VISE `group_show` 的原生 A/X/Y/B 提示行，键帽由游戏按 LARP `controls.ini` 绘制。槽位固定为 `[取消, 选项, 接受]`，**取消一律在 Space**：
 
-| 位置 | 接受 | 选项 | 返回/取消 |
+| 槽位 | 1（取消） | 2（选项） | 3（接受） |
 |---|---|---|---|
-| 键鼠 | Enter / 接受键 | X / 选项键 | Backspace / 返回键 |
-| Xbox | A | X | B |
-| DualSense | Cross | Square | Circle |
+| 键鼠 | Space（`sprint`） | B（`jump`，即 `INPUT_CONTEXT_X`） | F（`enter_vehicle`） |
+| Xbox | A | X | Y |
+| DualSense | Cross | Square | Triangle |
+
+手机应用动作弹窗只有两个按钮：`Space` = Back、`B` = 确认。以下各节按语义顺序（接受 / 选项 / 取消）列出文案，显示时按上表槽位排列。
 
 ### 3.1 Mandy / 伴侣场景
 
@@ -162,9 +166,9 @@
 
 拒绝后的聊天轮次同样使用：
 
-- 接受键：当前动态正确/左侧回答
-- 选项键：当前动态另一回答
-- 返回键：离开聊天
+- F（接受）：当前动态正确/左侧回答
+- B（选项）：当前动态另一回答
+- Space（取消）：离开聊天
 
 ### 3.4 夜店上班
 
@@ -242,7 +246,7 @@
 | `open_modal` | F5 | 未绑定 | 附近伙伴打开选择框/开发入口 |
 | `quick_start` | F8 | LB + D-Pad Up | 附近伙伴直接开始/重放场景 |
 | `spend_time` | 未绑定（原生 Y/F） | 未绑定（原生 Y） | 自定义覆盖/补充原生提示 |
-| `send_home` | 未绑定（原生 X/Space） | 未绑定（原生 X） | 自定义覆盖/补充原生提示；组合键可随时送走 |
+| `send_home` | 未绑定（原生 X/Space） | B / Circle | 自定义覆盖/补充原生提示；组合键可随时送走 |
 | `pad_open_modal` | — | 未绑定 | 手柄打开选择框 |
 
 “组合键随时送走”仅在 `send_home` 为组合键时启用；单键在伴侣提示显示时才生效，以免与换弹/跳跃等游戏操作冲突。

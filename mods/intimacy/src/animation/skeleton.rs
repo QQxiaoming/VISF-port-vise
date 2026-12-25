@@ -1169,9 +1169,6 @@ pub fn butt_jiggle_strength() -> i32 {
     BUTT_JIGGLE_STRENGTH.load(Ordering::Relaxed) as i32
 }
 
-pub fn set_butt_physics_enabled(on: bool) {
-    set_butt_jiggle_strength(if on { JIGGLE_STRENGTH_DEFAULT } else { 0 });
-}
 
 pub fn butt_physics_enabled() -> bool {
     butt_jiggle_strength() > 0
@@ -1510,9 +1507,6 @@ pub fn breast_jiggle_strength() -> i32 {
     BREAST_JIGGLE_STRENGTH.load(Ordering::Relaxed) as i32
 }
 
-pub fn set_breast_physics_enabled(on: bool) {
-    set_breast_jiggle_strength(if on { JIGGLE_STRENGTH_DEFAULT } else { 0 });
-}
 
 pub fn breast_physics_enabled() -> bool {
     breast_jiggle_strength() > 0
@@ -7676,9 +7670,6 @@ mod tests {
         set_breast_jiggle_strength(75);
         set_butt_jiggle_strength(120);
         assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (75, 120));
-        set_breast_physics_enabled(true);
-        set_butt_physics_enabled(false);
-        assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (100, 0));
         set_breast_jiggle_strength(saved.0);
         set_butt_jiggle_strength(saved.1);
     }

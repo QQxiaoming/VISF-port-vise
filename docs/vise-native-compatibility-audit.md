@@ -138,7 +138,7 @@ VISE 0.9.7 源码中的容量是**整个运行时共享**而非每插件独占�
 ### 阶段 6：深层能力与旧加载链收尾
 
 - 地图当前没有私有 style/sprite 注册可替换；仅在 VISE 提供并实测等价的 blip、route 生命周期后迁移。服装、任务、Ped material、相机和触觉同样以语义等价为前提。
-- VISE-only 发行链、启动和回滚验证完成后，再分批删除 `loader/`、`payload/` 和 standalone detour 路径。
+- `loader/`（`xinput1_4.dll` proxy）与 `payload/`（standalone `bbc_mods.dll`）已删除，`local-build-deploy.ps1` 与 CI 仅构建 `vise-plugin` 的 release 产物；根 crate `bbc-mods`、`mods/intimacy` 作为其依赖库保留。standalone detour 路径的残留代码清理见第 9 节。
 - **验收：**迁移功能的创建、更新、结束和恢复与现有行为等价；发行物不再依赖旧加载链，也不修改游戏存档或游戏数据文件。
 
 阶段 2、3、5 可能需要同时修改 VISE；如现有 API 无法提供等价语义，应先补齐能力并明确阻塞，不保留等价的私有 fallback。各阶段的跨插件验收按第 6 节执行。
@@ -166,3 +166,74 @@ VISE 0.9.7 源码中的容量是**整个运行时共享**而非每插件独占�
 - 手机/图片/Prompt/Page：检查 `phone_app_add`、`picture_rgba`、`prompt_hide`、`page_show/page_close` 的状态码和发生时间；状态码需结合线程、容量、资源状态解释。
 - Raw Input：关注 `sharing host raw mouse input`、`temporarily routing host raw mouse input`、`raw mouse registration changed` 与 `vise-mnk` 启用状态；记录游戏窗口焦点及鼠标接收方。
 - 代码入口：[VISF 插件初始化](../vise-plugin/src/lib.rs)、[Host 适配器](../src/host.rs)、[Hook 列表](../mods/intimacy/src/lib.rs)、[Game UI 桥接](../mods/intimacy/src/ui/vise_bridge.rs)；对方实现位于本地 VISE 仓库的 `core/src/core_dll.cpp`、`core/src/native_items.cpp`、`core/src/game_ui.cpp`、`core/src/offline_core.cpp` 和 `plugins/vise-mnk/src/plugin_entry.cpp`。
+
+## 8. 2026-12-25 当前状态复核（VISE 0.9.8 / ABI 1.10，VISF `5810701`）
+
+### 8.1 环境与已验证基线
+
+- 已安装插件：`Kerosene.asi`（ViceHook 兼容，`pose features off`）、`VIPiss.asi`、`vise-luau.asi`、`vise-menu.asi`、`vise-mnk.asi`（standby）、`vise-textures.asi`（standby，0 个 `.dgtex`）、`vise-vfs.asi`、`visf-vise.asi`。
+- `visf.log`：`47/47 hooks placed + pad=true ds_trig=true`；`sharing host raw mouse input via GetRawInputData IAT tap`。`vise.log`：`loaded=7, failed=0`、`Luau anim pose FK bridge bound (ready=yes)`、`game ui: text lookup hook installed`、Kerosene `pose features off`。
+- 当前**没有实际 hook 冲突报错**，但下面 P0 两项属于「对方一启用即冲突」的待触发状态；ABI 1.9/1.10 只追加了 pause entry 图标与绘制能力，**未提供**跨插件 prompt 排他、输入仲裁或共享 pose/文本所有权，因此第 4/5 节的迁移计划仍然有效。
+
+### 8.2 已完成、无需再迁移
+
+- VISE Host ABI 1.10 入口、`register_tick` / `register_hook`、`vise-menu` extension 设置注册、`pause_entry`、Game UI bridge 主要 surface（notice/toast、prompt/group/page、phone app、picture、text_key/text_override）。
+- `strangers_textures.rs` 旧的 DirectStorage `DStorageGetFactory` IAT + factory vtable Hook（`FACTORY_IMPORT = 0x06793FB8`，与 `vise-textures` 的 `kGetFactoryIatRva` 精确同址）已整体置于 `#[cfg(any())]`，当前不使用；人物图改走 CPU 解码 + `picture_rgba`。
+- `HUD_PauseMenu` 模糊由 `BLUR_OWNED` 跟踪，只停止自己启动的效果，不抢 VISE `UI.pause`。
+
+### 8.3 剩余待迁移清单（按优先级）
+
+| 级别 | 待迁移项 | 当前位置与冲突对方 | 迁移方向 |
+|---|---|---|---|
+| **P0** | 骨骼 pose FK `0x04DA5740` | `mods/intimacy/src/runtime/rva.rs:25` `RVA_CR_SKELETON_POSE_UPDATE`（`lib.rs:3309`）；VISE `core/include/vise/anim_pose.hpp:15` / `core/src/core_dll.cpp:2865` `AnimPoseBridge`。`vise.log:109` 显示 bridge 已 `ready=yes`，Kerosene 打开 pose 也会进入同一入口。VISF 先装→VISE pose override 返回 `UNAVAILABLE`；对方先装→VISF 必需 Hook 失败并 `abort_plugin_init`，整包不启动 | VISE 提供共享 pose 服务（owner/优先级/分段调度），VISF 通过 API 注册 pose 段，移除独占 inline Hook；不靠加载顺序规避 |
+| **P0** | 文本 lookup `0x0375D280` | `src/pause_entries.rs:24` `RVA_TEXT_LOOKUP` + `install_vise_text_lookup`（1052）+ `hook_text_lookup`（1023），承担 `phone.rs` / `fappages.rs` / `pester.rs` / `native_screen.rs` 的全部 `register_labels()`；VISE `core/src/native_items.cpp:1495` `text_lookup_rva` / `ensure_text_hook`（`_TEXT_SET` / `_ITEM_SET_NAME`）。注意 Game UI `text_override` 用 `0x037580D0`，Fappages 两处 stock hash 迁移**未消除**本冲突 | 把全部 VISF 标签迁至 VISE `text_key` / `text_set`（需 VISE 补 owner/token 隔离），验证完再移除 `0x0375D280` Hook |
+| **P1** | DualSense vtable slot 直接改写且无回滚 | `mods/intimacy/src/input/dualsense.rs:332` `install_pad_hooks` 写 `ioPad::Update`/`ApplyEffects`；`intimacy::shutdown()` 不恢复 slot。与 `vise-mnk` 虚拟手柄/其他手柄插件竞争；P0 触发 `abort_plugin_init` 时仍残留 slot | 安装成功后才写 slot；增加带所有权检查的 `restore_pad_hooks()` 并在 `shutdown()`/`abort_plugin_init()` 调用；长期迁至 VISE 托管手柄/触觉接口 |
+| **P1** | 宿主 `user32!GetRawInputData` IAT tap | `mods/intimacy/src/input/mouse.rs:345` `patch_host_iat_get_raw_input_data`（当前 `host_iat_slots=1`）；`vise-mnk` 的 `WM_INPUT` / `RegisterRawInputDevices`（`plugins/vise-mnk/src/plugin_entry.cpp:55,398`）当前 standby，启用后可能互相丢失鼠标输入 | VISE 提供共享 raw mouse delta 仲裁或统一输入通道，替代 IAT tap 与临时 `RegisterRawInputDevices` |
+| **P1** | Prompt/Group/Page 失败清理与同键排他 | `ui/vise_bridge.rs:1005,1515` `prompt_hide` 失败仍清零 ID；VISE `INPUT_CONTEXT_A/X/Y/B` 无跨插件排他，VISF 只用 `choice_owns` 做内部互斥（见 `vise_bridge.rs` 文件头注释） | VISE 增加 prompt owner/claim 与释放通知；VISF 先修 `prompt_hide` 失败保留 ID 重试 |
+| **P2** | Stock 手机应用内路由与事件 | `ui/phone.rs`、`ui/fappages.rs`、`ui/pester.rs` 的 5 个 Hook（`UIItemCreator::OnFullRefresh/OnCollectionChanged`、`UIObjTemplate::OnFullRefresh`、`UIDataModelPath::Canonicalize`、`UIScriptEventMgr::PushEvent`）与 VISE core phone hooks / `phone_comms` / `social-feed` 竞争；Home tile 已迁移但应用内 News/Dating/WhatUp 页面仍私有 | 迁至 VISE `phone_comms` / `social-feed` / 统一路由与所有权 |
+| **P2** | 全局共享资源无 owner 隔离 | `text_override` 覆盖 `BREAKING_NEWS 0xFFAF9F30`、`CAF_GOBACK 0xE82BA0B6`；`picture_rgba`、`phone_app_add`、GPS route slot 1 同样按全局 hash/slot 覆盖与清理 | VISE 增加 owner/token 与覆盖栈；VISF 退出前核验所有权 |
+| **P2** | 47 个独占 inline Hook 占用共享 128 Hook 槽位 | `mods/intimacy/src/lib.rs:3294` 起 47 个 Hook 均经 `register_hook`，不支持 chaining；其他插件 hook 任一热点（`camManager::PropagateFrame`、`scrThread::UpdateAll`、`CControl::Update`、`RVA_UNLOCK`、`UIItemCreator::*` 等）会导致一方失败 | 可观测类 Hook（`crClipDict::FindClip`、`fwAnimDirector::PlayClip`、`IsPlayingAnim`、`StopLiveSpeech`、timer 类）改用 VISE 事件/只读诊断 API，缩减独占面 |
+| **P3** | 死代码与弱耦合清理 | `strangers_textures.rs:238` 起 `#[cfg(any())]` 旧 DirectStorage Hook；`src/pause_entries.rs` 老式 8 Hook 路径仅剩 `install_vise_text_lookup`；`vise-plugin/src/lib.rs:479` `init_language` 直读 `vise-menu-settings.json`；`sync_choice_blur` 自行管理 `HUD_PauseMenu` stack | 删除死代码；语言改走 VISE ABI/事件；模糊改走 VISE UI kit 服务 |
+
+### 8.4 结论
+
+当前可正常单插件运行，但**尚不能宣称与任意 VISE 插件共存**：`0x04DA5740` 与 `0x0375D280` 是两处确定的同入口冲突（P0），DualSense/Raw Input/Prompt 是三个可触发的仲裁缺口（P1）。第 5 节阶段 1–5 均未落地，其中阶段 2（文本）与阶段 3（pose）依赖 VISE 侧补共享能力，是后续迁移的主要阻塞点。
+
+## 9. 确定可迁到 VISE 现有接口的设计清单（2026-12-25）
+
+判定标准：**VISE 0.9.8 / ABI 1.10 已有等价接口，VISF 单方面替换即可保持语义等价或更稳，不要求 VISE 侧改代码**。凡是仍需要 VISE 新增 owner/token、共享调度或输入仲裁的，归入「阻塞」，不冒充可迁。
+
+### 9.1 已完成迁移（基线）
+
+| 自有设计 | VISE 接口 | 状态 |
+|---|---|---|
+| 独立 loader / detour / tick / 暂停菜单注入 | Host ABI 1.10 入口、`register_tick`、`register_hook`、`register_pause_entry`、`vise-menu` extension | 已迁，`47/47 hooks placed` |
+| 私有 toast / HUD prompt / 选择组 | `notice_show/cancel`、`prompt_show_for/prompt_pressed/prompt_hide`、`prompt_shown`、`group_show/close` | 已迁 |
+| 私有手机 App / 联系人 / 图片 | `phone_app_add(_clone)/remove/poll`、`phone_contact_callable_*`、`picture_rgba`、`phone_screen_state/grid_snapshot/open_app`、`phone_select_watch/poll` | 已迁 |
+| 私有 prompt register 观察 | `prompt_stack_snapshot` | 已迁 |
+| 私有 stock News 文本覆盖 | `text_override` / `text_clear` | 已迁（两处 stock hash） |
+| 私有 DirectStorage UI 纹理替换 | CPU 解码 + `picture_rgba` | 已迁，旧 Hook 已删除 |
+| 原生 `AnimPostFX` 模糊直接调用 | `invoke_native` + `BLUR_OWNED` 所有权检查 | 已迁 |
+
+### 9.2 本次落地（确定可按 VISE 接口契约收敛的部分）
+
+| 项 | 位置与改动 | 依据 |
+|---|---|---|
+| `group_show` 暂时失败丢选择请求 | `vise_bridge.rs::pump_choice_with` 改为成功后才清 `pending`，`UNAVAILABLE`/`OUT_OF_MEMORY` 保留重试；新增 `group_show_transient_failure_keeps_pending_request` | VISE `group_show` 返回码语义 |
+| `prompt_hide` 暂时失败丢 ID | 新增 `vise_hide_settled`（仅 `OK`/`NOT_FOUND` 视为结束），phone book / targeted / managed 三类 prompt 的隐藏与换标签路径均保留 ID 重试；新增 `vise_hide_settled_only_accepts_ok_or_not_found` | VISE `prompt_hide` 返回码语义，避免共享池泄漏与重复 prompt |
+| DualSense vtable 无回滚 / 部分初始化污染 | `dualsense.rs::restore_pad_hooks()` 带精确所有权检查，仅在 slot 仍指向 VISF detour 时写回；`install()` 仅在必需 Hook 全成功后写 slot；`shutdown()`（含 `abort_plugin_init`）执行恢复；新增 `vtable_slot_ownership_checks_exact_detour` | 收敛自有 vtable 设计，防止后续插件被覆盖 |
+| 同址死代码 | 删除 `strangers_textures.rs` 中 `#[cfg(any())]` 的 630 行上游 DirectStorage Hook（`FACTORY_IMPORT=0x06793FB8`，与 `vise-textures::kGetFactoryIatRva` 同址）；删除 `src/pause_entries.rs` 无调用者的老式 `install()`（143 行）并修正过期注释 | 彻底消除与 `vise-textures` 的同址隐患 |
+
+### 9.3 不能单方面迁移（依赖 VISE 侧补能力）
+
+| 项 | 为什么不是「确定可迁」 |
+|---|---|
+| `0x0375D280` 文本 lookup（P0） | VISF 的 `register_labels()` 服务游戏脚本的 `0x0375D280` 全域查找；VISE `text_set`/`text_key`/`text_override` 走 `TextHook` 的 `0x037580D0`（LocalizedText 对象路径），**入口不同**，直接替换会让脚本读不到标签。需 VISE 统一两套文本服务。 |
+| `0x04DA5740` 骨骼 pose FK（P0） | `vise.anim_pose.v1` 是 per-bone override 服务，语义不等价于 VISF 的骨骼后处理/物理重建，且底层仍争抢同一入口 Hook。需 VISE 提供共享 pose 调度。 |
+| DualSense / `GetRawInputData` IAT（P1） | VISE ABI 1.10 没有托管手柄/触觉接口，也没有共享 raw mouse delta 通道；本次只补了安全回滚，输入仲裁仍需 VISE 侧。 |
+| 跨插件 Prompt 排他、共享资源 owner 隔离、stock 手机应用内路由、47 个独占 Hook（P1/P2） | VISE `prompt_show_for`、`text_override`、`picture_rgba`、`phone_app_add`、GPS route 均无 owner/token；无统一手机路由事件；无可观测 clip/timer 诊断事件替代独占 Hook。 |
+| `init_language` 直读 `vise-menu-settings.json`（P3） | `vise-menu` extension ABI 只暴露菜单行与控件，没有语言查询接口。 |
+
+### 9.4 本轮验证与部署
+
+362 + 14 + 4 项测试全部通过；release 构建完成并增量部署 `visf-vise.asi`，SHA256 `bf23b76d2975d696c2df1ed15969cab403f5279de9db31f3a1b642b2b9b970cf`。跨插件共存仍需按第 6 节矩阵在客户端实测。

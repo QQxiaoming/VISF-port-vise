@@ -14,7 +14,7 @@
 //!   - Pre-sink & bedroom-area cues (`gottoolbox1`, `ig6_flirt_ent`, `ig6_flirt_m`, `flirt_j`, `ig5_finger`,
 //!     `mandybedilo`, `bedroomdoor`, `returnbedroom`) explicitly DO NOT trigger the modal — it ONLY
 //!     appears after fixing the sink during the kitchen cigar-box outro.
-//!   - When triggered in Mandy's kitchen, opens the game's native `ModalDialogFeed` choice UI
+//!   - When triggered in Mandy's kitchen, opens the VISE type 7 choice notice
 //!     (`Have Sex (Her Bikini)` / `Have Sex (Completely Nude)` / `Not Now`) working natively on
 //!     Keyboard+Mouse and Controller.
 //!   - Vanilla rejection cues suppressed once the player accepts Mandy:
@@ -29,8 +29,8 @@ use crate::rva::{
     RVA_ANIM_SCENE_SYS_FRAME, RVA_AUDIO_PAUSED_FLAG, RVA_AUDIO_TIMER_GRP0_MS, RVA_AUDIO_TIMER_GRP0_PAUSED,
     RVA_AUDIO_TIMER_GRP0_SCALE, RVA_AUDIO_TIMER_GRP6_MS, RVA_AUDIO_TIMER_GRP6_PAUSED, RVA_AUDIO_TIMER_GRP6_SCALE,
     RVA_AUDIO_TIMER_GRP8_PAUSED, RVA_AUDIO_UNPAUSE_STREAMS, RVA_GAME_CLOCK_MAIN, RVA_GAME_CLOCK_UNSCALED,
-    RVA_GET_AUDIO_ENGINE, RVA_SCR_THREADS_COUNT, RVA_SCR_THREADS_DATA, RVA_SYS_CLOCK_MAIN, RVA_TIMER_ADD_PAUSE_REQ,
-    RVA_TIMER_REMOVE_PAUSE_REQ, SCR_THREAD_ID_OFF, SCR_THREAD_STATE_OFF, base, entity_world_pos, find_mandy_near,
+    RVA_GET_AUDIO_ENGINE, RVA_SCR_THREADS_COUNT, RVA_SCR_THREADS_DATA, RVA_SYS_CLOCK_MAIN,
+    SCR_THREAD_ID_OFF, SCR_THREAD_STATE_OFF, base, entity_world_pos, find_mandy_near,
     for_each_live_ped, for_each_live_vehicle, freeze_entity_locked, freeze_vehicle_locked, is_ped_live, is_valid_ptr,
     is_vehicle_live, local_player_ped, rd,
 };
@@ -72,10 +72,6 @@ static SCRIPT_GAME_TIME_OFFSET_MS: AtomicU64 = AtomicU64::new(0);
 static SCRIPT_UNSCALED_TIME_OFFSET_MS: AtomicU64 = AtomicU64::new(0);
 static SCRIPT_FRAME_OFFSET: AtomicU64 = AtomicU64::new(0);
 
-/// Native `fwTimer` pause token acquired via `fwTimer::AddPauseRequest(1)` (`0x1422269B0`) while
-/// the Channel 7 choice modal is open (Phase A), and released via `fwTimer::RemovePauseRequest`
-/// (`0x1459A31D0`) the instant the player picks an option (handing off to Phase B or resuming).
-static MODAL_PAUSE_TOKEN: Mutex<usize> = Mutex::new(0);
 /// Tracks whether `hook_audio_unpause` has run its one-shot Phase B ambient stream unpause
 /// (`AudioUnPauseStreams` `0x140A788D0`) while holding ONLY speech (`Timer[6]`) paused.
 static AUDIO_SPEECH_PAUSED_PHASE_B: AtomicBool = AtomicBool::new(false);
@@ -127,7 +123,7 @@ static MISSION_PAUSED: AtomicBool = AtomicBool::new(false);
 static WAS_PAUSED: AtomicBool = AtomicBool::new(false);
 /// Set once Pipework reaches the sink-repair or post-sink crash beat (resets on arrival/toolbox cues).
 static SAW_SINK_OR_CRASH: AtomicBool = AtomicBool::new(false);
-/// Optional scheduled timestamp (epoch ms) to open the native kitchen choice modal right as Mandy
+/// Optional scheduled timestamp (epoch ms) to open the VISE kitchen choice notice right as Mandy
 /// lifts the lid on the cigar box (`ig7_crash1_10` + 6.0 s). `0` = none pending.
 static PENDING_MODAL_AT_MS: AtomicU64 = AtomicU64::new(0);
 /// Throttle repeated `muted Pipework cue` log lines when `CAnimScene` retries a muted cue every 150 ms.
@@ -281,45 +277,6 @@ pub extern "win64" fn hook_native_get_game_timer_secs(ctx: usize) {
             SCRIPT_GAME_TIME_OFFSET_MS.load(Ordering::Acquire) / 1000,
         );
     }
-}
-
-/// Acquires a native Rockstar `fwTimer` UI pause token (`0x1422269B0(1)`) while our Channel 7
-/// choice modal is open, freezing the entire world, audio, subtitles, `CAnimScene`, `CConversation`,
-/// physics, and `scrThread` cleanly while Channel 7 UI remains 100% interactive on KB+M & Controller.
-pub fn acquire_modal_pause_token() {
-    let b = base();
-    if b == 0 {
-        return;
-    }
-    let Ok(mut slot) = MODAL_PAUSE_TOKEN.lock() else { return };
-    if *slot != 0 {
-        return;
-    }
-    let add_req: unsafe extern "win64" fn(u8) -> usize = unsafe { std::mem::transmute(b + RVA_TIMER_ADD_PAUSE_REQ) };
-    let tok = unsafe { add_req(1) };
-    *slot = tok;
-    tracing::info!("intimacy: acquired native fwTimer modal PauseToken={tok:#x} (Phase A full world/audio pause)");
-}
-
-/// Releases our native Rockstar `fwTimer` UI pause token (`0x1459A31D0(&mut token)`) immediately on
-/// modal dismissal/selection so either Pipework resumes or Phase B intimacy animation runs at 60 FPS.
-pub fn release_modal_pause_token() {
-    let b = base();
-    if b == 0 {
-        return;
-    }
-    let Ok(mut slot) = MODAL_PAUSE_TOKEN.lock() else { return };
-    if *slot == 0 {
-        return;
-    }
-    let old = *slot;
-    let rem_req: unsafe extern "win64" fn(*mut usize) = unsafe { std::mem::transmute(b + RVA_TIMER_REMOVE_PAUSE_REQ) };
-    unsafe { rem_req(&mut *slot) };
-    *slot = 0;
-    // Reset so the very first Phase B frame after Phase A calls `AudioUnPauseStreams` cleanly
-    // (undoing the `AudioPauseStreams` that Rockstar's pause path ran while the modal was open).
-    AUDIO_SPEECH_PAUSED_PHASE_B.store(false, Ordering::Release);
-    tracing::info!("intimacy: released native fwTimer modal PauseToken={old:#x}");
 }
 
 /// Detour of `ComputeSpeechTimerId(audSpeechInitParams*) -> u32` (`0x142A9B750`, sole caller
@@ -874,7 +831,18 @@ pub extern "win64" fn hook_control_update() {
     crate::rva::begin_control_frame();
     if crate::is_scene_active() {
         unsafe { crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::FullScene) };
-    } else if crate::vise_bridge::targeted_prompt_active() {
+    } else if crate::vise_bridge::choice_busy() {
+        // The choice keycaps come from LARP's controls.ini and also drive normal gameplay
+        // actions (Space=jump, F=enter vehicle, ...). Keep those from firing while the
+        // player is answering the dialog; VISF reads the keys itself via GetAsyncKeyState.
+        unsafe {
+            crate::rva::lock_gameplay_controls_for_frame(crate::rva::ControlLockMode::ChoiceDialog)
+        };
+    } else if crate::vise_bridge::targeted_prompt_active()
+        && !crate::prompt::native_context_prompt_occupied()
+    {
+        // Only suppress INPUT_ENTER / INPUT_PICKUP while our targeted prompt really owns the
+        // context key. A vanilla hold prompt on the same key must keep its native long-press.
         unsafe {
             crate::rva::lock_gameplay_controls_for_frame(
                 crate::rva::ControlLockMode::TargetedPerson,
@@ -1040,11 +1008,10 @@ pub fn mark_completed_mission_scene(now_ms: u64) {
     DECLINED_UNTIL_MS.store(now_ms.saturating_add(COMPLETED_SCENE_COOLDOWN_MS), Ordering::Release);
 }
 
-/// Records that the player explicitly picked "Not Now" on the native kitchen choice dialog,
+/// Records that the player explicitly picked "Not Now" on the VISE kitchen choice notice,
 /// unfreezing the actors, resuming the Pipework mission script, and pausing automatic re-prompting.
 pub fn mark_declined(now_ms: u64) {
     PENDING_MODAL_AT_MS.store(0, Ordering::Release);
-    release_modal_pause_token();
     crate::undress::request_unlock_all();
     set_mission_paused(false);
     DECLINED_UNTIL_MS.store(now_ms.saturating_add(DECLINE_COOLDOWN_MS), Ordering::Release);
@@ -1086,7 +1053,7 @@ pub fn poll_pending_modal() {
                     crate::undress::request_freeze_for_modal(player, mandy);
                     set_mission_paused(true);
                     crate::native_ui::open_kitchen_choice_modal(true);
-                    tracing::info!("intimacy: COM_KBOS_NEIGHB cigar-box open beat reached -> paused all mission scripts, froze actors & opened native in-game choice modal");
+                    tracing::info!("intimacy: COM_KBOS_NEIGHB cigar-box open beat reached -> paused all mission scripts, froze actors & opened VISE choice notice");
                 }
             }
         }
@@ -1222,7 +1189,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
                 {
                     PENDING_MODAL_AT_MS.store(now.saturating_add(CIGAR_BOX_OPEN_DELAY_MS), Ordering::Release);
                     tracing::info!(
-                        "intimacy: COM_KBOS_NEIGHB cigar-box cue ({s0} / {s1}) -> scheduled native in-game choice modal in {:.1}s",
+                        "intimacy: COM_KBOS_NEIGHB cigar-box cue ({s0} / {s1}) -> scheduled VISE choice notice in {:.1}s",
                         CIGAR_BOX_OPEN_DELAY_MS as f32 / 1000.0
                     );
                 }
@@ -1248,7 +1215,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
                                     set_mission_paused(true);
                                     crate::native_ui::open_kitchen_choice_modal(true);
                                     tracing::info!(
-                                        "intimacy: COM_KBOS_NEIGHB kitchen/box cue ({s0} / {s1}) -> paused all mission scripts, froze actors & opened native in-game choice modal"
+                                        "intimacy: COM_KBOS_NEIGHB kitchen/box cue ({s0} / {s1}) -> paused all mission scripts, froze actors & opened VISE choice notice"
                                     );
                                 }
                             }

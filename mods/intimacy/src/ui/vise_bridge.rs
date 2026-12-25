@@ -4,32 +4,40 @@
 
 use std::ffi::{CStr, CString, c_void};
 use std::sync::{LazyLock, Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 // Game UI is an append-only v1 table. New APIs are capability-gated by table `size`
 // and field presence, while VISE_CORE_HOST ABI is versioned separately.
 const VISE_GAMEUI_API_VERSION: u32 = 1;
 const VISE_OK: i32 = 0;
 const VISE_ERR_NOT_SUPPORTED: i32 = 3;
+const VISE_NOTICE_TIP: i32 = 0;
 const VISE_NOTICE_TOAST: i32 = 1;
-const VISE_PAGE_PRIORITY: u32 = 0;
-const VISE_PAGE_BACKGROUND: u32 = 6;
+// Three-choice dialogs use VISE's standard interaction group (`group_show` + `group_close`),
+// which renders the title's own native A/X/Y/B prompt rows (non-full-screen, keycaps/icons drawn
+// by the game itself — no white screen, no full-screen art, no self-drawn overlay). While the
+// dialog owns the context keys, the VISE plugin plays the title's native `HUD_PauseMenu`
+// AnimPostFX so the world behind those prompt rows is blurred and darkened; because that is a
+// world post-effect, the game's UI (including the A/X/Y/B prompts) stays crisp and unobstructed.
+// Answer capture is done by VISF's own per-frame keyboard/gamepad latch (`sample_choice_input`), bypassing
+// `group_poll`'s `_UI_PROMPT_IS_JUST_PRESSED` chain that LARP/VODKA M&K hooks don't feed.
+// VISE has no cross-plugin exclusivity for the shared `INPUT_CONTEXT_A/X/Y/B` actions, so VISF
+// enforces its own: from the moment a choice is queued, all VISF `prompt_show_for` prompts on
+// those actions are hidden, `group_show` waits until `vise_prompts_clear()`, and a short release
+// grace keeps them hidden after close. `prompt_stack_snapshot` reports (read-only) any prompt
+// from the game or another plugin that is still registered.
+// ABI offsets mirror `core/include/vise/game_ui.hpp::vise_gameui_api_v1`.
+const OFFSET_GROUP_SHOW: usize = 88;
+const OFFSET_GROUP_CLOSE: usize = 104;
+const MIN_GROUP_API_SIZE: u32 = 112;
 const API_BUFFER_WORDS: usize = 512;
 const OFFSET_PROMPT_PRESSED: usize = 72;
 const OFFSET_PROMPT_HIDE: usize = 80;
-const OFFSET_GROUP_SHOW: usize = 88;
-const OFFSET_GROUP_POLL: usize = 96;
-const OFFSET_GROUP_CLOSE: usize = 104;
-const MIN_GROUP_API_SIZE: u32 = 112;
 const OFFSET_PROMPT_SHOW_FOR: usize = 688;
 const MIN_PROMPT_API_SIZE: u32 = 704;
 const OFFSET_PROMPT_SHOWN: usize = 696;
 const OFFSET_PROMPT_STACK_SNAPSHOT: usize = 744;
 const MIN_PROMPT_STACK_API_SIZE: u32 = 752;
-const OFFSET_PAGE_SHOW: usize = 112;
-const OFFSET_PAGE_CLOSE: usize = 120;
-const OFFSET_PAGE_POLL: usize = 136;
-const MIN_PAGE_API_SIZE: u32 = 144;
 const OFFSET_PHONE_APP_ADD: usize = 144;
 const OFFSET_PHONE_APP_REMOVE: usize = 152;
 const OFFSET_PHONE_APP_POLL: usize = 384;
@@ -55,8 +63,16 @@ const OFFSET_TEXT_OVERRIDE: usize = 720;
 const MIN_TEXT_OVERRIDE_API_SIZE: u32 = 728;
 const CONTROL_CELLPHONE_SELECT: u32 = 0xDC26_4018;
 const CONTROL_TARGETED_PERSON: u32 = 0xD51B_784F; // INPUT_CONTEXT_Y
+const CONTROL_OUTFIT_CYCLE: u32 = 0x5181_713D; // INPUT_CONTEXT_A
 const VISE_ERR_UNAVAILABLE: i32 = 7;
 const VISE_ERR_NOT_FOUND: i32 = 6;
+
+/// `prompt_hide` / `group_close` only settle the handle on OK or NOT_FOUND.
+/// Transient failures (UNAVAILABLE / INTERNAL) must keep the ID for a later retry,
+/// otherwise the shared VISE pool leaks a live prompt and VISF loses track of it.
+fn vise_hide_settled(status: i32) -> bool {
+    status == VISE_OK || status == VISE_ERR_NOT_FOUND
+}
 
 type GetGameUiApi = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type NoticeShow = unsafe extern "C" fn(
@@ -71,6 +87,21 @@ type NoticeShow = unsafe extern "C" fn(
     *mut u32,
 ) -> i32;
 type NoticeCancel = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type GroupShow = unsafe extern "C" fn(
+    *mut c_void,
+    *const i8,
+    *const *const i8,
+    u32,
+    *mut u32,
+) -> i32;
+type GroupClose = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+#[derive(Clone, Copy)]
+struct GroupApi {
+    ctx: *mut c_void,
+    show: GroupShow,
+    close: GroupClose,
+    stack_snapshot: Option<PromptStackSnapshot>,
+}
 type PromptPressed = unsafe extern "C" fn(*mut c_void, u32, *mut i32) -> i32;
 type PromptHide = unsafe extern "C" fn(*mut c_void, u32) -> i32;
 type PromptShowFor = unsafe extern "C" fn(*mut c_void, *const i8, u32, *mut u32) -> i32;
@@ -143,29 +174,6 @@ struct PhoneGrid {
     reserved: u32,
     tiles: [PhoneTile; 64],
 }
-type GroupShow =
-    unsafe extern "C" fn(*mut c_void, *const i8, *const *const i8, u32, *mut u32) -> i32;
-type GroupPoll = unsafe extern "C" fn(*mut c_void, u32, *mut i32) -> i32;
-type GroupClose = unsafe extern "C" fn(*mut c_void, u32) -> i32;
-type PageShow = unsafe extern "C" fn(
-    *mut c_void,
-    *const i8,
-    *const i8,
-    *const *const i8,
-    u32,
-    u32,
-    u32,
-    *mut u64,
-) -> i32;
-type PageClose = unsafe extern "C" fn(*mut c_void, u64) -> i32;
-type PagePoll = unsafe extern "C" fn(*mut c_void, u64, *mut i32) -> i32;
-#[derive(Clone, Copy)]
-struct PageApi {
-    ctx: *mut c_void,
-    show: PageShow,
-    close: PageClose,
-    poll: PagePoll,
-}
 type PhoneAppAdd =
     unsafe extern "C" fn(*mut c_void, *const i8, *const i8, u64, *mut u32) -> i32;
 type PhoneAppRemove = unsafe extern "C" fn(*mut c_void, u32) -> i32;
@@ -222,6 +230,8 @@ struct GameUiBridge {
     ctx: usize,
     notice_show: NoticeShow,
     notice_cancel: Option<NoticeCancel>,
+    group_show: GroupShow,
+    group_close: GroupClose,
     prompt_show_for: PromptShowFor,
     prompt_pressed: PromptPressed,
     prompt_hide: PromptHide,
@@ -231,12 +241,6 @@ struct GameUiBridge {
     phone_grid_snapshot: Option<PhoneGridSnapshotFn>,
     phone_open_app: Option<PhoneOpenApp>,
     listing_settings: Option<ListingSettingsApi>,
-    group_show: GroupShow,
-    group_poll: GroupPoll,
-    group_close: GroupClose,
-    page_show: PageShow,
-    page_close: PageClose,
-    page_poll: PagePoll,
     phone_app_add: PhoneAppAdd,
     phone_app_remove: PhoneAppRemove,
     phone_app_poll: PhoneAppPoll,
@@ -275,6 +279,7 @@ static TARGETED_PROMPT: Mutex<PhonePromptState> = Mutex::new(PhonePromptState {
 });
 static TARGETED_PROMPT_TRIGGERED: AtomicBool = AtomicBool::new(false);
 static TARGETED_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TARGETED_PROMPT_ACTION: AtomicU32 = AtomicU32::new(CONTROL_TARGETED_PERSON);
 const MANAGED_PROMPT_COUNT: usize = 9;
 static MANAGED_PROMPTS: LazyLock<Mutex<Vec<ManagedPromptState>>> = LazyLock::new(|| {
     Mutex::new(
@@ -286,10 +291,27 @@ static MANAGED_PROMPTS: LazyLock<Mutex<Vec<ManagedPromptState>>> = LazyLock::new
 static MANAGED_PROMPT_ACTIVE: AtomicU16 = AtomicU16::new(0);
 static MANAGED_PROMPT_TRIGGERED: AtomicU16 = AtomicU16::new(0);
 static MANAGED_PROMPT_DIRTY: AtomicU16 = AtomicU16::new(0);
-static PAGE_STATE: LazyLock<Mutex<PageState>> = LazyLock::new(|| Mutex::new(PageState::new()));
-static PAGE_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
-static GROUP_STATE: LazyLock<Mutex<GroupState>> = LazyLock::new(|| Mutex::new(GroupState::new()));
-static GROUP_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+static CHOICE_STATE: LazyLock<Mutex<ChoiceState>> = LazyLock::new(|| Mutex::new(ChoiceState::new()));
+static CHOICE_CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+static CHOICE_SELECTED_SLOT: AtomicU8 = AtomicU8::new(0);
+// The group id whose "keys held at open" snapshot has been taken, and the bitmask
+// of slots that must be released before they can confirm a choice.
+static CHOICE_INPUT_ARM_GROUP: AtomicU32 = AtomicU32::new(0);
+static CHOICE_INPUT_BLOCKED: AtomicU32 = AtomicU32::new(0);
+// While a choice owns INPUT_CONTEXT_A/X/Y/B, every VISF prompt that uses those same context
+// actions must be hidden. The hold extends a short grace period past close so the key that
+// confirmed the choice cannot immediately re-trigger a freshly restored prompt.
+const CHOICE_RELEASE_GRACE_MS: u64 = 350;
+static CHOICE_RELEASE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+static CHOICE_CLEAR_LOG_AT: AtomicU64 = AtomicU64::new(0);
+// VISE `group_show` binds choices 1..4 to INPUT_CONTEXT_A / X / Y / B, matching VISF's native
+// `gamepad::BTN_*` slots and the `bindings.ini` keycaps for those buttons.
+const CHOICE_PAD_BUTTONS: [u32; 4] = [
+    crate::gamepad::BTN_A,
+    crate::gamepad::BTN_X,
+    crate::gamepad::BTN_Y,
+    crate::gamepad::BTN_B,
+];
 static PHONE_APPS: LazyLock<Mutex<Vec<PhoneAppState>>> = LazyLock::new(|| {
     Mutex::new(
         (0..PHONE_APP_COUNT)
@@ -321,28 +343,23 @@ const PHONE_CONTACT_COUNT: usize = 6;
 static PHONE_CONTACTS: LazyLock<Mutex<Vec<PhoneContactState>>> =
     LazyLock::new(|| Mutex::new((0..PHONE_CONTACT_COUNT).map(|_| PhoneContactState::empty()).collect()));
 
-struct PageState {
-    handle: u64,
-    pending: Option<PageRequest>,
-    selected: Option<u8>,
-}
-
-struct PageRequest {
-    heading: String,
+#[derive(Clone)]
+struct ChoiceRequest {
     body: String,
     buttons: Vec<String>,
 }
 
-struct GroupState {
-    id: u32,
-    pending: Option<GroupRequest>,
-    last_open_attempt_ms: u64,
+struct ChoiceState {
+    group_id: u32,
+    notice_id: u32,
+    choice_count: usize,
+    pending: Option<ChoiceRequest>,
 }
 
-#[derive(Clone)]
-struct GroupRequest {
-    heading: String,
-    choices: Vec<String>,
+impl ChoiceState {
+    fn new() -> Self {
+        Self { group_id: 0, notice_id: 0, choice_count: 0, pending: None }
+    }
 }
 
 const PHONE_APP_COUNT: usize = 4;
@@ -468,26 +485,6 @@ impl PhoneAppState {
     }
 }
 
-impl PageState {
-    fn new() -> Self {
-        Self {
-            handle: 0,
-            pending: None,
-            selected: None,
-        }
-    }
-}
-
-impl GroupState {
-    fn new() -> Self {
-        Self {
-            id: 0,
-            pending: None,
-            last_open_attempt_ms: 0,
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum ManagedPrompt {
     SpendTime = 0,
@@ -504,9 +501,14 @@ pub(crate) enum ManagedPrompt {
 impl ManagedPrompt {
     const fn action(self) -> u32 {
         match self {
-            Self::SpendTime | Self::FurniturePrimary | Self::EscortPrimary => 0xD51B_784F,
-            Self::SendHome | Self::CarPrimary | Self::EscortSecondary => 0xE3BF_959B,
-            Self::CarSecondary | Self::EscortCancel | Self::CapturePerson => 0x3B24_C470,
+            // "Send <Name> Home" is fixed on INPUT_CONTEXT_Y so it always shares the
+            // target-lock HUD's reliable context key; crib prompts are not shown while
+            // the target lock is held, so they keep their original keys.
+            Self::SpendTime | Self::FurniturePrimary | Self::EscortPrimary | Self::SendHome => {
+                0xD51B_784F // INPUT_CONTEXT_Y
+            }
+            Self::CarPrimary | Self::EscortSecondary => 0xE3BF_959B, // INPUT_CONTEXT_X
+            Self::CarSecondary | Self::EscortCancel | Self::CapturePerson => 0x3B24_C470, // INPUT_CONTEXT_B
         }
     }
 
@@ -552,6 +554,9 @@ impl ManagedPromptState {
 
 fn managed_prompt_allows_lock(prompt: ManagedPrompt, label: Option<&str>) -> bool {
     match prompt {
+        // SendHome only exists while the aim/target-lock input is held, and that input raises
+        // FOLLOWUP_LOCK_BLOCKED. Exempt it like the other targeted entries so it can show/trigger.
+        ManagedPrompt::SendHome => true,
         ManagedPrompt::CapturePerson => true,
         ManagedPrompt::EscortPrimary => label == Some("Start Street Twerk"),
         ManagedPrompt::EscortCancel => matches!(
@@ -632,6 +637,30 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
     }
     let Some(notice_show) = prefix.notice_show else {
         return Err("VISE notice_show is unavailable");
+    };
+    if prefix.size < MIN_GROUP_API_SIZE {
+        return Err("VISE Game UI ABI does not expose group_show/group_close");
+    }
+    let group_show = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_GROUP_SHOW)
+                .cast::<Option<GroupShow>>(),
+        )
+    };
+    let group_close = unsafe {
+        std::ptr::read_unaligned(
+            storage
+                .as_ptr()
+                .cast::<u8>()
+                .add(OFFSET_GROUP_CLOSE)
+                .cast::<Option<GroupClose>>(),
+        )
+    };
+    let (Some(group_show), Some(group_close)) = (group_show, group_close) else {
+        return Err("VISE group bridge is incomplete");
     };
     if prefix.size < MIN_PROMPT_API_SIZE {
         return Err("VISE Game UI ABI does not expose prompt_show_for");
@@ -727,63 +756,6 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         (prompt_show_for, prompt_pressed, prompt_hide)
     else {
         return Err("VISE prompt bridge is incomplete");
-    };
-    if prefix.size < MIN_GROUP_API_SIZE {
-        return Err("VISE Game UI ABI does not expose interaction groups");
-    }
-    let group_show = unsafe {
-        std::ptr::read_unaligned(
-            storage
-                .as_ptr()
-                .cast::<u8>()
-                .add(OFFSET_GROUP_SHOW)
-                .cast::<Option<GroupShow>>(),
-        )
-    };
-    let group_poll = unsafe {
-        std::ptr::read_unaligned(
-            storage
-                .as_ptr()
-                .cast::<u8>()
-                .add(OFFSET_GROUP_POLL)
-                .cast::<Option<GroupPoll>>(),
-        )
-    };
-    let group_close = unsafe {
-        std::ptr::read_unaligned(
-            storage
-                .as_ptr()
-                .cast::<u8>()
-                .add(OFFSET_GROUP_CLOSE)
-                .cast::<Option<GroupClose>>(),
-        )
-    };
-    let (Some(group_show), Some(group_poll), Some(group_close)) =
-        (group_show, group_poll, group_close)
-    else {
-        return Err("VISE interaction group bridge is incomplete");
-    };
-    if prefix.size < MIN_PAGE_API_SIZE {
-        return Err("VISE Game UI ABI does not expose pages");
-    }
-    let page_show = unsafe {
-        std::ptr::read_unaligned(
-            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_SHOW).cast::<Option<PageShow>>(),
-        )
-    };
-    let page_close = unsafe {
-        std::ptr::read_unaligned(
-            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_CLOSE).cast::<Option<PageClose>>(),
-        )
-    };
-    let page_poll = unsafe {
-        std::ptr::read_unaligned(
-            storage.as_ptr().cast::<u8>().add(OFFSET_PAGE_POLL).cast::<Option<PagePoll>>(),
-        )
-    };
-    let (Some(page_show), Some(page_close), Some(page_poll)) = (page_show, page_close, page_poll)
-    else {
-        return Err("VISE page bridge is incomplete");
     };
     if prefix.size < MIN_PHONE_APP_API_SIZE {
         return Err("VISE Game UI ABI does not expose phone apps");
@@ -890,6 +862,8 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         ctx: prefix.ctx as usize,
         notice_show,
         notice_cancel: prefix.notice_cancel,
+        group_show,
+        group_close,
         prompt_show_for,
         prompt_pressed,
         prompt_hide,
@@ -899,12 +873,6 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         phone_grid_snapshot,
         phone_open_app,
         listing_settings,
-        group_show,
-        group_poll,
-        group_close,
-        page_show,
-        page_close,
-        page_poll,
         phone_app_add,
         phone_app_remove,
         phone_app_poll,
@@ -1026,7 +994,13 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
         return;
     }
 
-    let desired = state.desired.clone();
+    // A choice dialog owns the A/X/Y/B context actions; never leave this prompt registered
+    // alongside it (VISF reads those same keycaps itself).
+    let desired = if choice_owns_context_keys() {
+        String::new()
+    } else {
+        state.desired.clone()
+    };
     match if desired.is_empty() {
         None
     } else {
@@ -1035,15 +1009,18 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
         None => {
             if state.id != 0 {
                 let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
-                if status != VISE_OK {
+                if !vise_hide_settled(status) {
                     tracing::warn!(
-                        "intimacy[VISE]: prompt_hide({}) status={status}",
+                        "intimacy[VISE]: prompt_hide({}) status={status}; keeping ID for retry",
                         state.id
                     );
+                    state.dirty = true;
+                    PHONE_PROMPT_TRIGGERED.store(false, Ordering::Release);
+                    return;
                 }
+                state.id = 0;
             }
             state.dirty = false;
-            state.id = 0;
             state.label.clear();
             PHONE_PROMPT_TRIGGERED.store(false, Ordering::Release);
             PHONE_PROMPT_DIAG_AT.store(0, Ordering::Relaxed);
@@ -1051,7 +1028,15 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
         Some(label) => {
             if state.id == 0 || state.label != label {
                 if state.id != 0 {
-                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    if !vise_hide_settled(status) {
+                        tracing::warn!(
+                            "intimacy[VISE]: prompt_hide({}) status={status}; deferring relabel",
+                            state.id
+                        );
+                        state.dirty = true;
+                        return;
+                    }
                     state.id = 0;
                 }
                 let Ok(text) = CString::new(label) else {
@@ -1122,10 +1107,10 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
                 let frames = PHONE_PROMPT_FRAME_COUNT.swap(0, Ordering::Relaxed);
                 let eligible_frames = PHONE_PROMPT_ELIGIBLE_COUNT.swap(0, Ordering::Relaxed);
                 tracing::info!(
-                    "intimacy[phone-prompt-diag]: id={} prompt_poll_count={polls} last_poll_status={status} last_pressed={pressed} pending={} frame_count={frames} eligible_frames={eligible_frames} fappages={} pester={} foreground={} paused={} scene={} page_busy={} group_busy={}",
+                    "intimacy[phone-prompt-diag]: id={} prompt_poll_count={polls} last_poll_status={status} last_pressed={pressed} pending={} frame_count={frames} eligible_frames={eligible_frames} fappages={} pester={} foreground={} paused={} scene={} choice_busy={}",
                     state.id, PHONE_PROMPT_TRIGGERED.load(Ordering::Acquire),
                     frame_flags & 1 != 0, frame_flags & 2 != 0, frame_flags & 4 != 0,
-                    frame_flags & 8 != 0, frame_flags & 16 != 0, page_busy(), group_busy()
+                    frame_flags & 8 != 0, frame_flags & 16 != 0, choice_busy()
                 );
                 if phone_status == Some(VISE_OK) {
                     tracing::info!(
@@ -1193,16 +1178,6 @@ fn is_focused_phone_home(phone: &PhoneScreenState) -> bool {
         && phone.native_overlay_busy == 0 && matches!(phone.focused_app_kind, 1 | 3)
 }
 
-pub(crate) fn start_listing_settings_diagnostics() {
-    let now = crate::now_ms();
-    LISTING_DIAG_NEXT_SAMPLE_MS.store(0, Ordering::Release);
-    LISTING_DIAG_LAST_LOG_MS.store(0, Ordering::Release);
-    LISTING_DIAG_LAST_GENERATION.store(u64::MAX, Ordering::Release);
-    LISTING_DIAG_UNTIL_MS.store(now.saturating_add(180_000), Ordering::Release);
-    tracing::info!(
-        "intimacy[listing-settings-diag]: started 180s VISE phone snapshot; existing listing dialog remains available"
-    );
-}
 
 fn listing_diag_log_due(status: i32, generation: u64, previous: u64, last_log: u64, now: u64) -> bool {
     last_log == 0
@@ -1532,24 +1507,52 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
         tracing::error!("intimacy[VISE]: targeted prompt state mutex poisoned");
         return;
     };
-    let localized = label.map(localized_prompt_label);
+    // INPUT_CONTEXT_Y / A are also choice slots 3 / 1, so hide the targeted prompt while a choice owns them.
+    // A vanilla context prompt (typically a hold-to-activate "press and hold F" action) uses the
+    // same physical key: yield completely so the native hold can complete and no input lock is
+    // installed on INPUT_ENTER / INPUT_PICKUP. Hiding our entry here also clears
+    // TARGETED_PROMPT_ACTIVE, which is what gates that lock in `hook_control_update`.
+    let action = targeted_prompt_action(label);
+    let choice_owns = choice_owns_context_keys();
+    let native_occupied = crate::prompt::native_context_prompt_occupied();
+    let hidden = targeted_prompt_hidden(choice_owns, native_occupied);
+    let localized = if hidden { None } else { label.map(localized_prompt_label) };
     match localized.as_deref() {
         None => {
             if state.id != 0 {
                 let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
-                if status != VISE_OK {
-                    tracing::warn!("intimacy[VISE]: targeted prompt_hide({}) status={status}", state.id);
+                if !vise_hide_settled(status) {
+                    tracing::warn!(
+                        "intimacy[VISE]: targeted prompt_hide({}) status={status}; keeping ID for retry",
+                        state.id
+                    );
+                    TARGETED_PROMPT_ACTION.store(CONTROL_TARGETED_PERSON, Ordering::Release);
+                    TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
+                    TARGETED_PROMPT_ACTIVE.store(false, Ordering::Release);
+                    return;
                 }
+                state.id = 0;
             }
-            state.id = 0;
             state.label.clear();
+            TARGETED_PROMPT_ACTION.store(CONTROL_TARGETED_PERSON, Ordering::Release);
             TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
             TARGETED_PROMPT_ACTIVE.store(false, Ordering::Release);
         }
         Some(label) => {
-            if state.id == 0 || state.label != label {
+            if state.id == 0
+                || state.label != label
+                || TARGETED_PROMPT_ACTION.load(Ordering::Acquire) != action
+            {
                 if state.id != 0 {
-                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    if !vise_hide_settled(status) {
+                        tracing::warn!(
+                            "intimacy[VISE]: targeted prompt_hide({}) status={status}; deferring relabel",
+                            state.id
+                        );
+                        TARGETED_PROMPT_TRIGGERED.store(false, Ordering::Release);
+                        return;
+                    }
                     state.id = 0;
                 }
                 let Ok(text) = CString::new(label) else {
@@ -1558,12 +1561,7 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
                 };
                 let mut id = 0;
                 let status = unsafe {
-                    (api.prompt_show_for)(
-                        api.ctx as *mut c_void,
-                        text.as_ptr(),
-                        CONTROL_TARGETED_PERSON,
-                        &mut id,
-                    )
+                    (api.prompt_show_for)(api.ctx as *mut c_void, text.as_ptr(), action, &mut id)
                 };
                 if status != VISE_OK || id == 0 {
                     tracing::error!("intimacy[VISE]: targeted prompt_show_for status={status}, id={id}");
@@ -1572,6 +1570,7 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
                 state.id = id;
                 state.label.clear();
                 state.label.push_str(label);
+                TARGETED_PROMPT_ACTION.store(action, Ordering::Release);
                 TARGETED_PROMPT_ACTIVE.store(true, Ordering::Release);
             }
             let mut pressed = 0;
@@ -1589,6 +1588,17 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
             }
         }
     }
+    static LAST_TARGETED_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+    let now = crate::now_ms();
+    if now.saturating_sub(LAST_TARGETED_DIAG_MS.load(Ordering::Relaxed)) >= 2_000 {
+        LAST_TARGETED_DIAG_MS.store(now, Ordering::Relaxed);
+        tracing::info!(
+            "intimacy[targeted-diag]: raw={label:?} action={action:#010x} hidden={hidden} choice_owns={choice_owns} native_occupied={native_occupied} id={} shown={:?} registered_action={:#010x}",
+            state.id,
+            state.label,
+            TARGETED_PROMPT_ACTION.load(Ordering::Acquire)
+        );
+    }
 }
 
 pub(crate) fn take_targeted_prompt_triggered() -> bool {
@@ -1601,6 +1611,57 @@ pub(crate) fn clear_targeted_prompt_triggered() {
 
 pub(crate) fn targeted_prompt_active() -> bool {
     TARGETED_PROMPT_ACTIVE.load(Ordering::Acquire)
+}
+
+/// True when `text` is the currently displayed label of any VISF-owned VISE prompt.
+/// Used by the native prompt-manager scanner so our own prompts are never mistaken for a
+/// vanilla context-prompt conflict on `INPUT_CONTEXT_Y`.
+pub(crate) fn vise_prompt_label_matches(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    if TARGETED_PROMPT
+        .lock()
+        .is_ok_and(|state| state.id != 0 && state.label == text)
+    {
+        return true;
+    }
+    if MANAGED_PROMPTS
+        .lock()
+        .is_ok_and(|prompts| prompts.iter().any(|state| state.id != 0 && state.label == text))
+    {
+        return true;
+    }
+    PHONE_PROMPT
+        .lock()
+        .is_ok_and(|state| state.id != 0 && state.label == text)
+}
+
+/// Pure decision helper: a vanilla context prompt (usually hold-to-activate) shares the physical
+/// key with the targeted-person entry. Vanilla wins — hide our entry and leave its input unlocked.
+#[inline]
+pub(crate) fn targeted_prompt_hidden(choice_owns_context_keys: bool, native_context_occupied: bool) -> bool {
+    choice_owns_context_keys || native_context_occupied
+}
+
+/// `Send <Name> Home` is fixed on `INPUT_CONTEXT_Y` (F / Y). The companion outfit-cycle
+/// ("Strip Top" / "Strip Naked" / "Put Outfit Back On") entry shares the target-lock HUD,
+/// where the native UI already claims X and B, so it uses the free `INPUT_CONTEXT_A` button
+/// instead. Normal StreetFlirt / ClubPrivateDance entries keep `INPUT_CONTEXT_Y`.
+fn targeted_prompt_action(label: Option<&str>) -> u32 {
+    match label {
+        // Accept both the English keys and their zh-CN translations in case a caller
+        // localized before handing the label to the VISE pump.
+        Some(
+            "Strip Top"
+            | "Strip Naked"
+            | "Put Outfit Back On"
+            | "脱去上衣"
+            | "脱去衣服"
+            | "重新穿好衣服",
+        ) => CONTROL_OUTFIT_CYCLE,
+        _ => CONTROL_TARGETED_PERSON,
+    }
 }
 
 pub(crate) fn set_managed_prompt(prompt: ManagedPrompt, label: Option<&str>) -> Result<(), i32> {
@@ -1640,17 +1701,56 @@ pub(crate) fn pump_managed_prompts() {
         };
         let state = prompts[index].clone();
         drop(prompts);
+        let prompt = ManagedPrompt::from_index(index);
+        let action = prompt.action();
 
-        let desired = effective_managed_label(
-            &state,
-            crate::is_scene_active(),
-            crate::followup_lock_blocked(),
-        );
-        if managed_prompt_needs_reconcile(&state, desired, dirty & bit != 0) {
+        // Managed prompts are registered on INPUT_CONTEXT_Y / X / B — exactly the choice
+        // slots 2..4. A choice dialog takes priority over all of them.
+        let desired = if choice_owns_context_keys() {
+            ""
+        } else {
+            effective_managed_label(
+                &state,
+                crate::is_scene_active(),
+                crate::followup_lock_blocked(),
+            )
+        };
+        if index == ManagedPrompt::SendHome as usize {
+            static LAST_SEND_HOME_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+            let now = crate::now_ms();
+            if (!desired.is_empty() || !state.desired.is_empty())
+                && now.saturating_sub(LAST_SEND_HOME_DIAG_MS.load(Ordering::Relaxed)) >= 2_000
+            {
+                LAST_SEND_HOME_DIAG_MS.store(now, Ordering::Relaxed);
+                tracing::info!(
+                    "intimacy[send-home-diag]: desired={desired:?} state_desired={:?} label={:?} id={} action={action:#010x} allow_lock={} choice_owns={} lock_blocked={} scene={} reconcile={}",
+                    state.desired,
+                    state.label,
+                    state.id,
+                    state.allow_during_lock,
+                    choice_owns_context_keys(),
+                    crate::followup_lock_blocked(),
+                    crate::is_scene_active(),
+                    managed_prompt_needs_reconcile(&state, desired, dirty & bit != 0)
+                        || (state.id != 0 && state.action != action)
+                );
+            }
+        }
+        if managed_prompt_needs_reconcile(&state, desired, dirty & bit != 0)
+            || (state.id != 0 && state.action != action)
+        {
             if desired.is_empty() {
                 MANAGED_PROMPT_TRIGGERED.fetch_and(!bit, Ordering::AcqRel);
                 if state.id != 0 {
-                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    if !vise_hide_settled(status) {
+                        tracing::warn!(
+                            "intimacy[VISE]: managed prompt_hide({}) status={status}; keeping ID for retry",
+                            state.id
+                        );
+                        MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
+                        continue;
+                    }
                 }
                 if let Ok(mut prompts) = MANAGED_PROMPTS.lock() {
                     let current = &mut prompts[index];
@@ -1662,11 +1762,17 @@ pub(crate) fn pump_managed_prompts() {
                 }
                 continue;
             }
-            if state.id == 0 || state.action != ManagedPrompt::from_index(index).action()
-                || state.label != desired
-            {
+            if state.id == 0 || state.action != action || state.label != desired {
                 if state.id != 0 {
-                    let _ = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    let status = unsafe { (api.prompt_hide)(api.ctx as *mut c_void, state.id) };
+                    if !vise_hide_settled(status) {
+                        tracing::warn!(
+                            "intimacy[VISE]: managed prompt_hide({}) status={status}; deferring relabel",
+                            state.id
+                        );
+                        MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
+                        continue;
+                    }
                 }
                 let Ok(text) = CString::new(desired) else {
                     MANAGED_PROMPT_DIRTY.fetch_or(bit, Ordering::Release);
@@ -1677,7 +1783,7 @@ pub(crate) fn pump_managed_prompts() {
                     (api.prompt_show_for)(
                         api.ctx as *mut c_void,
                         text.as_ptr(),
-                        ManagedPrompt::from_index(index).action(),
+                        action,
                         &mut id,
                     )
                 };
@@ -1692,7 +1798,7 @@ pub(crate) fn pump_managed_prompts() {
                     let current = &mut prompts[index];
                     if current.id == state.id {
                         current.id = id;
-                        current.action = ManagedPrompt::from_index(index).action();
+                        current.action = action;
                         current.label.clear();
                         current.label.push_str(desired);
                     }
@@ -1748,146 +1854,424 @@ pub(crate) fn reset_managed_prompt(prompt: ManagedPrompt) {
     MANAGED_PROMPT_TRIGGERED.fetch_and(!prompt.bit(), Ordering::AcqRel);
 }
 
-pub(crate) fn request_group(heading: &str, choices: &[&str]) -> Result<(), &'static str> {
-    if choices.is_empty() || choices.len() > 4 {
-        return Err("interaction groups require between one and four choices");
+/// Diagnostic snapshot of the VISE-managed `Send <Name> Home` prompt (the path used on KB+M
+/// where `send_home = None`), so lock-diag can tell whether the entry was never requested,
+/// suppressed by the followup/choice arbitration, or shown with no visible id.
+pub(crate) fn diagnostic_send_home_prompt() -> (String, String, u32, u32, bool, bool) {
+    let state = MANAGED_PROMPTS
+        .lock()
+        .ok()
+        .map(|prompts| prompts[ManagedPrompt::SendHome as usize].clone());
+    match state {
+        Some(state) => (
+            state.desired,
+            state.label,
+            state.id,
+            state.action,
+            state.allow_during_lock,
+            choice_owns_context_keys(),
+        ),
+        None => (
+            String::new(),
+            String::new(),
+            0,
+            0,
+            false,
+            choice_owns_context_keys(),
+        ),
     }
-    let Ok(mut state) = GROUP_STATE.lock() else {
-        return Err("interaction group state mutex poisoned");
+}
+
+/// Queues a choice dialog rendered entirely with the game's own native UI: `group_show` draws the
+/// A/X/Y/B prompt rows (non-full-screen, keycaps/icons drawn by the game itself) and `notice_show`
+/// (TIP) draws the heading + body line. Answers are captured by VISF's own per-frame keyboard/
+/// gamepad latch (`sample_choice_input`), bypassing the prompt manager's `_UI_PROMPT_IS_JUST_PRESSED`
+/// chain that LARP/VODKA M&K hooks don't feed. No full-screen art, no white screen, no self-drawn
+/// choice panel, no private hook — so it cannot collide with other VISE plugins. The frozen state
+/// is shown by the game's own `HUD_PauseMenu` post-effect (see `choice_blur_desired`), not by a
+/// self-drawn overlay that could cover the prompt rows.
+pub(crate) fn request_choice(
+    title: &str,
+    body: &str,
+    answers: &[&str],
+) -> Result<(), &'static str> {
+    if answers.is_empty() || answers.len() > 4 {
+        return Err("group must have one to four choices");
+    }
+    let heading = if title.trim().is_empty() { "CHOICE" } else { title };
+    let line = if body.trim().is_empty() {
+        heading.to_owned()
+    } else if heading.trim().is_empty() || heading == "CHOICE" {
+        body.to_owned()
+    } else {
+        format!("{heading}: {body}")
     };
-    state.pending = Some(GroupRequest {
-        heading: heading.to_owned(),
-        choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+    let Ok(mut state) = CHOICE_STATE.lock() else {
+        return Err("choice state mutex poisoned");
+    };
+    state.pending = Some(ChoiceRequest {
+        body: line,
+        buttons: answers.iter().map(|answer| (*answer).to_owned()).collect(),
     });
-    state.last_open_attempt_ms = 0;
     Ok(())
 }
 
-pub(crate) fn request_close_group() {
-    GROUP_CLOSE_PENDING.store(true, Ordering::Release);
+pub(crate) fn request_close_choice() {
+    CHOICE_CLOSE_PENDING.store(true, Ordering::Release);
 }
 
-pub(crate) fn group_busy() -> bool {
-    GROUP_STATE
+pub(crate) fn choice_busy() -> bool {
+    CHOICE_STATE
         .lock()
-        .is_ok_and(|state| state.id != 0 || state.pending.is_some())
-        || GROUP_CLOSE_PENDING.load(Ordering::Acquire)
+        .is_ok_and(|state| state.group_id != 0 || state.pending.is_some())
+        || CHOICE_CLOSE_PENDING.load(Ordering::Acquire)
+        || CHOICE_SELECTED_SLOT.load(Ordering::Acquire) != 0
 }
 
-pub(crate) fn has_group_work() -> bool {
-    group_busy()
+pub(crate) fn has_choice_work() -> bool {
+    choice_busy()
 }
 
-/// Opens, polls, and closes VISE interaction groups exclusively on the script thread.
-pub(crate) fn pump_group() -> Option<u8> {
+/// True while the choice dialog must exclusively own INPUT_CONTEXT_A/X/Y/B. VISF's own
+/// `prompt_show_for` prompts use exactly those actions (managed prompts = X/Y/B, targeted =
+/// Y, phone = CELLPHONE_SELECT), so they are suppressed from the moment a choice is queued
+/// until a short grace period after it closes.
+fn choice_owns_context_keys() -> bool {
+    choice_busy() || crate::now_ms() < CHOICE_RELEASE_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// True when every VISF prompt that could share the A/X/Y/B context actions is hidden.
+/// VISE's `group_show` has no exclusivity check — it just registers one prompt per choice on
+/// the shared prompt manager — so we do our own clearance before opening a group.
+fn vise_prompts_clear() -> bool {
+    if !MANAGED_PROMPTS
+        .lock()
+        .is_ok_and(|prompts| prompts.iter().all(|state| state.id == 0))
+    {
+        return false;
+    }
+    TARGETED_PROMPT.lock().is_ok_and(|state| state.id == 0)
+        && PHONE_PROMPT.lock().is_ok_and(|state| state.id == 0)
+}
+
+/// Read-only observation of any prompt still registered on the title's prompt manager
+/// (game-native or another VISE plugin). VISE exposes no API to close someone else's prompt,
+/// so this is reported rather than forcibly removed; VISF's input lock keeps such a prompt
+/// from stealing the choice answer.
+fn log_external_prompt_stack(api: &GroupApi, group_id: u32) {
+    let Some(snapshot) = api.stack_snapshot else {
+        return;
+    };
+    let mut stack = PromptStack {
+        size: std::mem::size_of::<PromptStack>() as u32,
+        count: 0,
+        truncated: 0,
+        reserved: 0,
+        hashes: [0; 16],
+    };
+    let status = unsafe { snapshot(api.ctx, 250, &mut stack) };
+    if status != VISE_OK {
+        tracing::info!(
+            "intimacy[VISE]: choice exclusive group={group_id} external_prompt_stack=unavailable({status})"
+        );
+        return;
+    }
+    let count = (stack.count as usize).min(stack.hashes.len());
+    tracing::info!(
+        "intimacy[VISE]: choice exclusive group={group_id} external_prompt_stack=[{:08x?}] truncated={}",
+        &stack.hashes[..count],
+        stack.truncated
+    );
+}
+
+/// Captures one choice answer from VISF's own per-frame keyboard/gamepad latch, keeping the native
+/// A/X/Y/B <-> runner keycap correspondence on both device types and allowing mid-dialog device
+/// switches. Runs on the game frame thread; never invokes game natives.
+///
+/// Rather than relying on a precise rising edge (which other input hooks — Kerosene, ViceHook,
+/// vise-menu — can swallow on the frame it matters), this accepts a slot as soon as ANY key bound
+/// to its pad control, or the pad button itself, is held. Slots already held when the group opened
+/// are armed out until released, so opening a dialog cannot self-confirm.
+pub(crate) fn sample_choice_input(keys: &crate::KeyLatch, pad: &crate::gamepad::PadState) {
+    if CHOICE_CLOSE_PENDING.load(Ordering::Acquire)
+        || CHOICE_SELECTED_SLOT.load(Ordering::Acquire) != 0
+    {
+        return;
+    }
+    let (group_id, count) = CHOICE_STATE
+        .lock()
+        .ok()
+        .map(|state| {
+            if state.group_id != 0 {
+                (state.group_id, state.choice_count)
+            } else {
+                (0, 0)
+            }
+        })
+        .unwrap_or((0, 0));
+    if count == 0 {
+        CHOICE_INPUT_ARM_GROUP.store(0, Ordering::Release);
+        CHOICE_INPUT_BLOCKED.store(0, Ordering::Release);
+        return;
+    }
+    // Only read the keys while VISF has no other prompt registered on the same context
+    // actions; otherwise a shared gesture could be consumed by both paths.
+    if !vise_prompts_clear() {
+        return;
+    }
+    let map = crate::keybinds::icon_map();
+    // Same modifier exclusion as `PadState::bind_pressed_ex`: a held LB/RB means the buttons
+    // belong to a scene modifier, not to a choice confirm.
+    let exclude = crate::gamepad::BTN_LB | crate::gamepad::BTN_RB;
+    let pad_blocked = pad.any_held(exclude);
+    let mut held_mask = 0u32;
+    for slot in 0..count.min(CHOICE_PAD_BUTTONS.len()) {
+        let btn = CHOICE_PAD_BUTTONS[slot];
+        let mut held = !pad_blocked && pad.held(btn);
+        for &vk in map.pad_btn_vks(btn) {
+            if vk > 0 && vk <= 254 && keys.held(vk) {
+                held = true;
+                break;
+            }
+        }
+        if held {
+            held_mask |= 1u32 << slot;
+        }
+    }
+    if CHOICE_INPUT_ARM_GROUP.load(Ordering::Acquire) != group_id {
+        // First frame of a new group: whatever is held right now must be released first.
+        CHOICE_INPUT_BLOCKED.store(held_mask, Ordering::Release);
+        CHOICE_INPUT_ARM_GROUP.store(group_id, Ordering::Release);
+        let bindings: Vec<String> = (0..count.min(CHOICE_PAD_BUTTONS.len()))
+            .map(|slot| {
+                let vks = map.pad_btn_vks(CHOICE_PAD_BUTTONS[slot]);
+                format!(
+                    "slot{}={:x?}",
+                    slot + 1,
+                    vks.iter().copied().take_while(|&vk| vk != 0).collect::<Vec<_>>()
+                )
+            })
+            .collect();
+        tracing::info!(
+            "intimacy[VISE]: choice keys group={group_id} map=[{}] held_at_open={held_mask:#x}",
+            bindings.join(", ")
+        );
+        return;
+    }
+    let blocked = CHOICE_INPUT_BLOCKED.load(Ordering::Acquire) & held_mask;
+    CHOICE_INPUT_BLOCKED.store(blocked, Ordering::Release);
+    let fresh = held_mask & !blocked;
+    if fresh == 0 {
+        return;
+    }
+    let slot = fresh.trailing_zeros() as usize;
+    let btn = CHOICE_PAD_BUTTONS[slot];
+    let source = if !pad_blocked && pad.held(btn) {
+        "gamepad"
+    } else {
+        "keyboard"
+    };
+    let chosen = (slot + 1) as u8;
+    if CHOICE_SELECTED_SLOT
+        .compare_exchange(0, chosen, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        tracing::info!("intimacy[VISE]: choice input slot={chosen} source={source}");
+    }
+}
+
+/// Opens and closes native VISE choice groups/prompts exclusively on the script thread.
+pub(crate) fn pump_choice() -> Option<u8> {
     let api = match bridge() {
         Ok(api) => api,
         Err(reason) => {
-            tracing::debug!("intimacy[VISE]: interaction group bridge not ready: {reason}");
+            tracing::error!("intimacy[VISE]: choice bridge unavailable: {reason}");
+            if let Ok(mut state) = CHOICE_STATE.lock() {
+                if state.group_id == 0 {
+                    state.pending = None;
+                    CHOICE_CLOSE_PENDING.store(false, Ordering::Release);
+                    CHOICE_SELECTED_SLOT.store(0, Ordering::Release);
+                }
+            }
             return None;
         }
     };
+    pump_choice_with(
+        &CHOICE_STATE,
+        &CHOICE_CLOSE_PENDING,
+        &CHOICE_SELECTED_SLOT,
+        api.notice_show,
+        api.notice_cancel,
+        GroupApi {
+            ctx: api.ctx as *mut c_void,
+            show: api.group_show,
+            close: api.group_close,
+            stack_snapshot: api.prompt_stack_snapshot,
+        },
+    )
+}
 
-    if GROUP_CLOSE_PENDING.swap(false, Ordering::AcqRel) {
-        let id = GROUP_STATE
+fn pump_choice_with(
+    state: &Mutex<ChoiceState>,
+    close_pending: &AtomicBool,
+    selected_slot: &AtomicU8,
+    notice_show: NoticeShow,
+    notice_cancel: Option<NoticeCancel>,
+    api: GroupApi,
+) -> Option<u8> {
+    if close_pending.load(Ordering::Acquire) {
+        let (group_id, notice_id) = state
             .lock()
             .ok()
-            .map(|state| state.id)
-            .unwrap_or(0);
-        if id != 0 {
-            let status = unsafe { (api.group_close)(api.ctx as *mut c_void, id) };
+            .map(|s| (s.group_id, s.notice_id))
+            .unwrap_or((0, 0));
+        if group_id != 0 {
+            let status = unsafe { (api.close)(api.ctx, group_id) };
             if status != VISE_OK && status != VISE_ERR_NOT_FOUND {
-                GROUP_CLOSE_PENDING.store(true, Ordering::Release);
+                tracing::warn!("intimacy[VISE]: group_close({group_id}) status={status}");
                 return None;
             }
         }
-        if let Ok(mut state) = GROUP_STATE.lock() {
-            state.id = 0;
-            state.pending = None;
-            state.last_open_attempt_ms = 0;
+        dismiss_choice_notice(notice_cancel, api.ctx, notice_id);
+        if let Ok(mut s) = state.lock() {
+            if s.group_id == group_id {
+                *s = ChoiceState::new();
+            }
         }
+        selected_slot.store(0, Ordering::Release);
+        close_pending.store(false, Ordering::Release);
+        arm_choice_release_grace();
         return None;
     }
-
-    let Some((id, pending)) = GROUP_STATE
-        .lock()
-        .ok()
-        .map(|state| (state.id, state.pending.clone()))
-    else {
-        return None;
-    };
-
-    if id == 0 {
-        let request = pending?;
-        let now = crate::now_ms();
-        if GROUP_STATE
-            .lock()
-            .ok()
-            .is_some_and(|state| now.saturating_sub(state.last_open_attempt_ms) < 250)
-        {
+    let mut group_id = state.lock().ok().map(|s| s.group_id)?;
+    if group_id == 0 {
+        // `pump_vise_game_ui` reconciles every VISF prompt before it calls this pump, so the
+        // clearance normally completes on the very first frame. If it did not, keep the request
+        // queued rather than stacking our A/X/Y/B prompts on top of prompts that still own them.
+        if !vise_prompts_clear() {
+            let now = crate::now_ms();
+            let at = CHOICE_CLEAR_LOG_AT.load(Ordering::Relaxed);
+            if now >= at {
+                CHOICE_CLEAR_LOG_AT.store(now.saturating_add(1_000), Ordering::Relaxed);
+                tracing::info!("intimacy[VISE]: choice group deferred until context prompts clear");
+            }
             return None;
         }
-        if let Ok(mut state) = GROUP_STATE.lock() {
-            state.last_open_attempt_ms = now.max(1);
-        }
-        let heading = CString::new(request.heading.replace('\0', "")).ok()?;
+        let Some(request) = state.lock().ok()?.pending.clone() else {
+            return None;
+        };
         let choices: Vec<CString> = request
-            .choices
-            .iter()
-            .map(|choice| CString::new(choice.replace('\0', "")).unwrap_or_default())
+            .buttons
+            .into_iter()
+            .map(|text| CString::new(text.replace('\0', "")).expect("NUL removed"))
             .collect();
-        let choice_ptrs: Vec<*const i8> = choices.iter().map(|choice| choice.as_ptr()).collect();
-        let mut new_id = 0;
+        let choice_ptrs: Vec<_> = choices.iter().map(|text| text.as_ptr()).collect();
+        let heading = CString::new("").expect("NUL removed");
         let status = unsafe {
-            (api.group_show)(
-                api.ctx as *mut c_void,
+            (api.show)(
+                api.ctx,
                 heading.as_ptr(),
                 choice_ptrs.as_ptr(),
                 choice_ptrs.len() as u32,
-                &mut new_id,
+                &mut group_id,
             )
         };
-        if status != VISE_OK || new_id == 0 {
-            tracing::debug!(
-                "intimacy[VISE]: group_show retry pending status={status}, id={new_id}"
-            );
+        if status != VISE_OK || group_id == 0 {
+            tracing::error!("intimacy[VISE]: group_show status={status}, group_id={group_id}; keeping choice request for retry");
             return None;
         }
-        if let Ok(mut state) = GROUP_STATE.lock() {
-            state.id = new_id;
-            state.pending = None;
-        }
-        tracing::info!(
-            "intimacy[VISE]: interaction group opened (id={new_id}, choices={})",
-            choice_ptrs.len()
-        );
-        return None;
-    }
-
-    let mut choice = 0;
-    let status = unsafe { (api.group_poll)(api.ctx as *mut c_void, id, &mut choice) };
-    if status != VISE_OK {
-        tracing::warn!("intimacy[VISE]: group_poll({id}) status={status}");
-        if status == VISE_ERR_NOT_FOUND {
-            if let Ok(mut state) = GROUP_STATE.lock() {
-                if state.id == id {
-                    state.id = 0;
-                    state.pending = None;
-                }
+        // Only consume the request once a group handle actually exists. A transient
+        // UNAVAILABLE / OUT_OF_MEMORY must not drop the player's pending choice.
+        if let Ok(mut s) = state.lock() {
+            if s.group_id == 0 {
+                s.pending = None;
             }
         }
+        let mut notice_id = 0;
+        let line = CString::new(request.body.replace('\0', "")).ok();
+        let title = CString::new("").expect("NUL removed");
+        if let Some(line) = line {
+            let notice_status = unsafe {
+                notice_show(
+                    api.ctx,
+                    VISE_NOTICE_TIP,
+                    title.as_ptr(),
+                    line.as_ptr(),
+                    0,
+                    60.0,
+                    std::ptr::null(),
+                    0,
+                    &mut notice_id,
+                )
+            };
+            if notice_status != VISE_OK || notice_id == 0 {
+                tracing::warn!("intimacy[VISE]: choice notice_show status={notice_status}, id={notice_id}");
+                notice_id = 0;
+            }
+        }
+        let choice_count = choice_ptrs.len();
+        if let Ok(mut s) = state.lock() {
+            s.group_id = group_id;
+            s.notice_id = notice_id;
+            s.choice_count = choice_count;
+        }
+        tracing::info!(
+            "intimacy[VISE]: choice group opened group_id={group_id} choices={} notice_id={notice_id} context_prompts_clear=true",
+            choice_ptrs.len()
+        );
+        log_external_prompt_stack(&api, group_id);
+    }
+    if close_pending.load(Ordering::Acquire) {
         return None;
     }
-    if !(1..=4).contains(&choice) {
+    let slot = selected_slot.load(Ordering::Acquire);
+    if slot == 0 || slot > 4 {
         return None;
     }
-    if let Ok(mut state) = GROUP_STATE.lock() {
-        if state.id == id {
-            state.id = 0;
+    let close_status = unsafe { (api.close)(api.ctx, group_id) };
+    if close_status != VISE_OK && close_status != VISE_ERR_NOT_FOUND {
+        tracing::warn!("intimacy[VISE]: group_close({group_id}) status={close_status}");
+        return None;
+    }
+    let notice_id = state.lock().ok().map(|s| s.notice_id).unwrap_or(0);
+    dismiss_choice_notice(notice_cancel, api.ctx, notice_id);
+    if let Ok(mut s) = state.lock() {
+        if s.group_id == group_id {
+            *s = ChoiceState::new();
         }
     }
-    tracing::info!("intimacy[VISE]: interaction group selected slot={choice}");
-    Some(choice as u8)
+    selected_slot.store(0, Ordering::Release);
+    arm_choice_release_grace();
+    Some(slot)
+}
+
+/// Keep the context keys exclusive for a few frames after the dialog closes, so the key that
+/// confirmed the choice cannot immediately fire a VISF prompt restored on the next pump.
+fn arm_choice_release_grace() {
+    CHOICE_RELEASE_UNTIL_MS.store(
+        crate::now_ms().saturating_add(CHOICE_RELEASE_GRACE_MS),
+        Ordering::Release,
+    );
+}
+
+fn dismiss_choice_notice(cancel: Option<NoticeCancel>, ctx: *mut c_void, id: u32) {
+    if id == 0 {
+        return;
+    }
+    if let Some(cancel) = cancel {
+        let status = unsafe { cancel(ctx, id) };
+        if status != VISE_OK && status != VISE_ERR_NOT_FOUND {
+            tracing::warn!("intimacy[VISE]: choice notice_cancel({id}) status={status}");
+        }
+    }
+}
+
+/// True for the whole window in which the choice dialog owns `INPUT_CONTEXT_A/X/Y/B`
+/// (queued/open plus the release grace). The VISE plugin drives the game's native
+/// `HUD_PauseMenu` AnimPostFX from this on the script tick: a blurred/darkened world behind the
+/// still-crisp native A/X/Y/B prompt rows.
+pub(crate) fn choice_blur_desired() -> bool {
+    choice_owns_context_keys()
 }
 
 /// Synchronizes one VISE home tile and consumes one launch edge.
@@ -2226,170 +2610,12 @@ pub(crate) fn pump_phone_contact(
     }
 }
 
-pub(crate) fn request_page(
-    heading: &str,
-    body: &str,
-    buttons: &[&str],
-) -> Result<(), &'static str> {
-    if buttons.is_empty() || buttons.len() > 5 {
-        return Err("page must have one to five buttons");
-    }
-    let Ok(mut state) = PAGE_STATE.lock() else {
-        return Err("page state mutex poisoned");
-    };
-    state.pending = Some(PageRequest {
-        heading: heading.to_owned(),
-        body: body.to_owned(),
-        buttons: buttons.iter().map(|text| (*text).to_owned()).collect(),
-    });
-    Ok(())
-}
-
-pub(crate) fn request_close_page() {
-    PAGE_CLOSE_PENDING.store(true, Ordering::Release);
-}
-
-pub(crate) fn page_busy() -> bool {
-    PAGE_STATE
-        .lock()
-        .is_ok_and(|state| state.handle != 0 || state.pending.is_some())
-        || PAGE_CLOSE_PENDING.load(Ordering::Acquire)
-}
-
-pub(crate) fn has_page_work() -> bool {
-    page_busy()
-}
-
-/// Opens, polls, and closes VISE pages exclusively on the script thread.
-pub(crate) fn pump_page() -> Option<u8> {
-    let api = match bridge() {
-        Ok(api) => api,
-        Err(reason) => {
-            tracing::error!("intimacy[VISE]: page bridge unavailable: {reason}");
-            if let Ok(mut state) = PAGE_STATE.lock() {
-                if state.handle == 0 {
-                    state.pending = None;
-                    PAGE_CLOSE_PENDING.store(false, Ordering::Release);
-                }
-            }
-            return None;
-        }
-    };
-    pump_page_with(
-        &PAGE_STATE,
-        &PAGE_CLOSE_PENDING,
-        PageApi {
-            ctx: api.ctx as *mut c_void,
-            show: api.page_show,
-            close: api.page_close,
-            poll: api.page_poll,
-        },
-    )
-}
-
-fn pump_page_with(
-    page: &Mutex<PageState>,
-    close_pending: &AtomicBool,
-    api: PageApi,
-) -> Option<u8> {
-    if close_pending.load(Ordering::Acquire) {
-        let handle = page.lock().ok()?.handle;
-        if handle != 0 {
-            let status = unsafe { (api.close)(api.ctx, handle) };
-            if status != VISE_OK {
-                tracing::warn!("intimacy[VISE]: page_close({handle}) status={status}");
-                if status != VISE_ERR_NOT_FOUND {
-                    return None;
-                }
-            }
-        }
-        let mut state = page.lock().ok()?;
-        if state.handle == handle {
-            state.handle = 0;
-            state.pending = None;
-            state.selected = None;
-        }
-        close_pending.store(false, Ordering::Release);
-        return None;
-    }
-    let mut handle = page.lock().ok().map(|state| state.handle)?;
-    if handle == 0 {
-        let request = page.lock().ok()?.pending.take()?;
-        let heading = CString::new(request.heading.replace('\0', "")).ok()?;
-        let body = CString::new(request.body.replace('\0', "")).ok()?;
-        let buttons: Vec<CString> = request
-            .buttons
-            .into_iter()
-            .map(|text| CString::new(text.replace('\0', "")).expect("NUL removed"))
-            .collect();
-        let button_ptrs: Vec<_> = buttons.iter().map(|text| text.as_ptr()).collect();
-        let status = unsafe {
-            (api.show)(
-                api.ctx,
-                heading.as_ptr(),
-                body.as_ptr(),
-                button_ptrs.as_ptr(),
-                button_ptrs.len() as u32,
-                VISE_PAGE_PRIORITY,
-                VISE_PAGE_BACKGROUND,
-                &mut handle,
-            )
-        };
-        if status != VISE_OK || handle == 0 {
-            tracing::error!("intimacy[VISE]: page_show status={status}, handle={handle}");
-            return None;
-        }
-        if let Ok(mut state) = page.lock() {
-            state.handle = handle;
-        }
-        tracing::info!(
-            "intimacy[VISE]: page opened handle={handle} buttons={}",
-            button_ptrs.len()
-        );
-    }
-    if close_pending.load(Ordering::Acquire) {
-        return None;
-    }
-    let selected = page.lock().ok()?.selected;
-    let slot = if let Some(slot) = selected {
-        slot
-    } else {
-        let mut slot = 0;
-        let status = unsafe { (api.poll)(api.ctx, handle, &mut slot) };
-        if status != VISE_OK {
-            tracing::warn!("intimacy[VISE]: page_poll({handle}) status={status}");
-            if status == VISE_ERR_NOT_FOUND {
-                let mut state = page.lock().ok()?;
-                if state.handle == handle {
-                    state.handle = 0;
-                    state.selected = None;
-                }
-            }
-            return None;
-        }
-        if !(1..=5).contains(&slot) {
-            return None;
-        }
-        let slot = slot as u8;
-        page.lock().ok()?.selected = Some(slot);
-        slot
-    };
-    let close_status = unsafe { (api.close)(api.ctx, handle) };
-    if close_status != VISE_OK && close_status != VISE_ERR_NOT_FOUND {
-        tracing::warn!("intimacy[VISE]: page_close({handle}) status={close_status}");
-        return None;
-    }
-    let mut state = page.lock().ok()?;
-    if state.handle == handle {
-        state.handle = 0;
-        state.selected = None;
-    }
-    Some(slot)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serializes tests that touch the global choice release grace / prompt IDs.
+    static CHOICE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[derive(Default)]
     struct FakeListingSettings {
@@ -2533,125 +2759,6 @@ mod tests {
         assert!(listing_diag_log_due(VISE_ERR_UNAVAILABLE, 2, 1, 100, 2_100));
     }
 
-    #[derive(Default)]
-    struct FakePage {
-        buttons: Vec<String>,
-        slot: i32,
-        polls: u32,
-        closes: u32,
-        close_failures: u32,
-        show_failure: bool,
-    }
-
-    unsafe extern "C" fn fake_page_show(
-        ctx: *mut c_void,
-        _: *const i8,
-        _: *const i8,
-        buttons: *const *const i8,
-        count: u32,
-        _: u32,
-        _: u32,
-        handle: *mut u64,
-    ) -> i32 {
-        let fake = unsafe { &mut *(ctx as *mut FakePage) };
-        if fake.show_failure {
-            return VISE_ERR_UNAVAILABLE;
-        }
-        let buttons = unsafe { std::slice::from_raw_parts(buttons, count as usize) };
-        fake.buttons = buttons.iter().map(|&text| {
-            unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned()
-        }).collect();
-        unsafe { *handle = 42 };
-        VISE_OK
-    }
-
-    unsafe extern "C" fn fake_page_poll(ctx: *mut c_void, _: u64, slot: *mut i32) -> i32 {
-        let fake = unsafe { &mut *(ctx as *mut FakePage) };
-        fake.polls += 1;
-        unsafe { *slot = std::mem::take(&mut fake.slot) };
-        VISE_OK
-    }
-
-    unsafe extern "C" fn fake_page_close(ctx: *mut c_void, _: u64) -> i32 {
-        let fake = unsafe { &mut *(ctx as *mut FakePage) };
-        fake.closes += 1;
-        if fake.close_failures > 0 {
-            fake.close_failures -= 1;
-            VISE_ERR_UNAVAILABLE
-        } else {
-            VISE_OK
-        }
-    }
-
-    fn fake_page_api(fake: &mut FakePage) -> PageApi {
-        PageApi {
-            ctx: fake as *mut FakePage as *mut c_void,
-            show: fake_page_show,
-            close: fake_page_close,
-            poll: fake_page_poll,
-        }
-    }
-
-    fn queued_phone_page() -> Mutex<PageState> {
-        Mutex::new(PageState {
-            handle: 0,
-            pending: Some(PageRequest {
-                heading: "Listing".into(),
-                body: "Details".into(),
-                buttons: vec!["Book".into(), "Back".into()],
-            }),
-            selected: None,
-        })
-    }
-
-    #[test]
-    fn phone_page_waits_for_close_before_delivering_selection() {
-        let page = queued_phone_page();
-        let closing = AtomicBool::new(false);
-        let mut fake = FakePage { slot: 1, close_failures: 1, ..FakePage::default() };
-        let api = fake_page_api(&mut fake);
-        assert_eq!(pump_page_with(&page, &closing, api), None);
-        assert_eq!(fake.buttons, ["Book", "Back"]);
-        assert_eq!(page.lock().unwrap().handle, 42);
-        assert_eq!(pump_page_with(&page, &closing, api), Some(1));
-        assert_eq!(fake.polls, 1);
-        assert_eq!(fake.closes, 2);
-        assert_eq!(page.lock().unwrap().handle, 0);
-        assert_eq!(pump_page_with(&page, &closing, api), None);
-    }
-
-    #[test]
-    fn cancelling_phone_page_retries_close_without_delivering_a_choice() {
-        let page = queued_phone_page();
-        let closing = AtomicBool::new(false);
-        let mut fake = FakePage::default();
-        let api = fake_page_api(&mut fake);
-        assert_eq!(pump_page_with(&page, &closing, api), None);
-        fake.slot = 1;
-        fake.close_failures = 1;
-        closing.store(true, Ordering::Release);
-        assert_eq!(pump_page_with(&page, &closing, api), None);
-        assert!(closing.load(Ordering::Acquire));
-        assert_eq!(page.lock().unwrap().handle, 42);
-        assert_eq!(pump_page_with(&page, &closing, api), None);
-        assert!(!closing.load(Ordering::Acquire));
-        assert_eq!(fake.polls, 1);
-        assert_eq!(page.lock().unwrap().handle, 0);
-    }
-
-    #[test]
-    fn failed_phone_page_open_does_not_deliver_a_choice() {
-        let page = queued_phone_page();
-        let closing = AtomicBool::new(false);
-        let mut fake = FakePage { show_failure: true, ..FakePage::default() };
-        assert_eq!(pump_page_with(&page, &closing, fake_page_api(&mut fake)), None);
-        let state = page.lock().unwrap();
-        assert_eq!(state.handle, 0);
-        assert!(state.pending.is_none());
-        assert_eq!(fake.polls, 0);
-        assert_eq!(fake.closes, 0);
-    }
-
     #[test]
     fn phone_prompt_pump_allows_reentrant_updates() {
         let prompt = Mutex::new(PhonePromptState {
@@ -2712,6 +2819,36 @@ mod tests {
         );
         assert_eq!(localized_prompt_label("Start Street Twerk"), bbc_mods::i18n::translate_owned("Start Street Twerk"));
         assert!(!localized_prompt_label("Flirt\0").contains('\0'));
+    }
+
+    #[test]
+    fn send_home_is_fixed_on_context_y_and_crib_prompts_keep_original_keys() {
+        assert_eq!(ManagedPrompt::SendHome.action(), 0xD51B_784F);
+        assert_eq!(ManagedPrompt::SpendTime.action(), 0xD51B_784F);
+        assert_eq!(ManagedPrompt::FurniturePrimary.action(), 0xD51B_784F);
+        assert_eq!(ManagedPrompt::CarPrimary.action(), 0xE3BF_959B);
+        assert_eq!(ManagedPrompt::EscortSecondary.action(), 0xE3BF_959B);
+    }
+
+    #[test]
+    fn outfit_cycle_uses_input_context_a_distinct_from_send_home() {
+        assert_eq!(CONTROL_OUTFIT_CYCLE, 0x5181_713D);
+        assert_eq!(targeted_prompt_action(Some("Flirt")), CONTROL_TARGETED_PERSON);
+        assert_eq!(targeted_prompt_action(Some("Flirt (Delights)")), CONTROL_TARGETED_PERSON);
+        for label in [
+            "Strip Top",
+            "Strip Naked",
+            "Put Outfit Back On",
+            "脱去上衣",
+            "脱去衣服",
+            "重新穿好衣服",
+        ] {
+            assert_eq!(targeted_prompt_action(Some(label)), CONTROL_OUTFIT_CYCLE);
+        }
+        assert_ne!(
+            targeted_prompt_action(Some("Strip Top")),
+            ManagedPrompt::SendHome.action()
+        );
     }
 
     #[test]
@@ -2796,15 +2933,10 @@ mod tests {
         assert_eq!(OFFSET_PROMPT_PRESSED, 72);
         assert_eq!(OFFSET_PROMPT_HIDE, 80);
         assert_eq!(OFFSET_GROUP_SHOW, 88);
-        assert_eq!(OFFSET_GROUP_POLL, 96);
         assert_eq!(OFFSET_GROUP_CLOSE, 104);
         assert_eq!(MIN_GROUP_API_SIZE, 112);
         assert_eq!(OFFSET_PROMPT_SHOW_FOR, 688);
         assert_eq!(MIN_PROMPT_API_SIZE, 704);
-        assert_eq!(OFFSET_PAGE_SHOW, 112);
-        assert_eq!(OFFSET_PAGE_CLOSE, 120);
-        assert_eq!(OFFSET_PAGE_POLL, 136);
-        assert_eq!(MIN_PAGE_API_SIZE, 144);
         assert_eq!(OFFSET_PHONE_APP_ADD, 144);
         assert_eq!(OFFSET_PHONE_APP_REMOVE, 152);
         assert_eq!(OFFSET_PHONE_APP_POLL, 384);
@@ -2820,7 +2952,200 @@ mod tests {
         assert_eq!(std::mem::offset_of!(PhoneContactOpts, icon_key), 16);
         assert_eq!(std::mem::size_of::<PhoneContactEvent>(), 20);
         assert_eq!(std::mem::offset_of!(PhoneContactEvent, choice), 12);
-        assert_eq!(VISE_PAGE_PRIORITY, 0);
-        assert_eq!(VISE_PAGE_BACKGROUND, 6);
+    }
+
+    #[test]
+    fn choice_request_validates_button_count_and_tracks_busy_state() {
+        // Reset global state so this test is independent of ordering.
+        {
+            let mut state = CHOICE_STATE.lock().unwrap();
+            *state = ChoiceState::new();
+        }
+        CHOICE_CLOSE_PENDING.store(false, Ordering::Release);
+        CHOICE_SELECTED_SLOT.store(0, Ordering::Release);
+        CHOICE_INPUT_ARM_GROUP.store(0, Ordering::Release);
+        CHOICE_INPUT_BLOCKED.store(0, Ordering::Release);
+
+        assert_eq!(
+            request_choice("MANDY", "body", &[]),
+            Err("group must have one to four choices")
+        );
+        assert_eq!(
+            request_choice("MANDY", "body", &["a", "b", "c", "d", "e"]),
+            Err("group must have one to four choices")
+        );
+        assert!(!choice_busy());
+
+        assert!(request_choice("MANDY", "body", &["Bikini", "Nude", "Not Now"]).is_ok());
+        assert!(choice_busy());
+        assert!(has_choice_work());
+        assert_eq!(
+            CHOICE_STATE.lock().unwrap().pending.as_ref().unwrap().buttons.len(),
+            3
+        );
+
+        request_close_choice();
+        assert!(choice_busy());
+        CHOICE_CLOSE_PENDING.store(false, Ordering::Release);
+        CHOICE_STATE.lock().unwrap().pending = None;
+        assert!(!choice_busy());
+    }
+
+    #[test]
+    fn choice_exclusivity_requires_every_visf_context_prompt_hidden() {
+        let _guard = CHOICE_TEST_LOCK.lock().unwrap();
+        // Isolate the global prompt states from other tests.
+        {
+            let mut prompts = MANAGED_PROMPTS.lock().unwrap();
+            for state in prompts.iter_mut() {
+                state.id = 0;
+            }
+        }
+        TARGETED_PROMPT.lock().unwrap().id = 0;
+        PHONE_PROMPT.lock().unwrap().id = 0;
+        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
+        assert!(vise_prompts_clear());
+
+        MANAGED_PROMPTS.lock().unwrap()[3].id = 77; // INPUT_CONTEXT_Y / X / B family
+        assert!(!vise_prompts_clear());
+        MANAGED_PROMPTS.lock().unwrap()[3].id = 0;
+
+        TARGETED_PROMPT.lock().unwrap().id = 88; // INPUT_CONTEXT_Y, choice slot 3
+        assert!(!vise_prompts_clear());
+        TARGETED_PROMPT.lock().unwrap().id = 0;
+
+        PHONE_PROMPT.lock().unwrap().id = 99;
+        assert!(!vise_prompts_clear());
+        PHONE_PROMPT.lock().unwrap().id = 0;
+        assert!(vise_prompts_clear());
+
+        // The release grace keeps the context keys exclusive after close even though
+        // choice_busy() has already gone false.
+        CHOICE_RELEASE_UNTIL_MS.store(u64::MAX, Ordering::Release);
+        assert!(!choice_busy());
+        assert!(choice_owns_context_keys());
+        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
+        assert!(!choice_owns_context_keys());
+    }
+
+    #[test]
+    fn choice_blur_window_matches_context_key_exclusivity() {
+        let _guard = CHOICE_TEST_LOCK.lock().unwrap();
+        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
+        assert_eq!(choice_blur_desired(), choice_owns_context_keys());
+        // The release grace keeps the world blurred a few frames after the dialog closes.
+        CHOICE_RELEASE_UNTIL_MS.store(u64::MAX, Ordering::Release);
+        assert!(choice_blur_desired());
+        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
+        assert_eq!(choice_blur_desired(), choice_owns_context_keys());
+    }
+
+    #[test]
+    fn send_home_managed_prompt_is_allowed_during_the_target_lock_followup_block() {
+        assert!(managed_prompt_allows_lock(ManagedPrompt::SendHome, Some("Send Devon Home")));
+        assert!(managed_prompt_allows_lock(ManagedPrompt::CapturePerson, None));
+        assert!(!managed_prompt_allows_lock(ManagedPrompt::SpendTime, Some("Spend Time With Devon")));
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortPrimary,
+            Some("Start Street Twerk")
+        ));
+    }
+
+    #[test]
+    fn native_hold_prompt_and_choice_both_hide_the_targeted_entry() {
+        assert!(!targeted_prompt_hidden(false, false));
+        assert!(targeted_prompt_hidden(true, false));
+        assert!(targeted_prompt_hidden(false, true));
+        assert!(targeted_prompt_hidden(true, true));
+    }
+
+    #[test]
+    fn vise_hide_settled_only_accepts_ok_or_not_found() {
+        assert!(vise_hide_settled(VISE_OK));
+        assert!(vise_hide_settled(VISE_ERR_NOT_FOUND));
+        assert!(!vise_hide_settled(VISE_ERR_UNAVAILABLE));
+        assert!(!vise_hide_settled(-1));
+    }
+
+    #[test]
+    fn group_show_transient_failure_keeps_pending_request() {
+        let _guard = CHOICE_TEST_LOCK.lock().unwrap();
+        static SHOW_CALLS: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn flaky_group_show(
+            _: *mut c_void,
+            _: *const i8,
+            _: *const *const i8,
+            _: u32,
+            out_id: *mut u32,
+        ) -> i32 {
+            if SHOW_CALLS.fetch_add(1, Ordering::AcqRel) == 0 {
+                return VISE_ERR_UNAVAILABLE;
+            }
+            unsafe { *out_id = 42 };
+            VISE_OK
+        }
+        unsafe extern "C" fn ok_group_close(_: *mut c_void, _: u32) -> i32 {
+            VISE_OK
+        }
+        unsafe extern "C" fn noop_notice(
+            _: *mut c_void,
+            _: i32,
+            _: *const i8,
+            _: *const i8,
+            _: u64,
+            _: f32,
+            _: *const *const i8,
+            _: u32,
+            out_id: *mut u32,
+        ) -> i32 {
+            unsafe { *out_id = 0 };
+            VISE_OK
+        }
+
+        SHOW_CALLS.store(0, Ordering::Release);
+        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
+        PHONE_PROMPT.lock().unwrap().id = 0;
+        TARGETED_PROMPT.lock().unwrap().id = 0;
+        for prompt in MANAGED_PROMPTS.lock().unwrap().iter_mut() {
+            prompt.id = 0;
+        }
+        let state = Mutex::new(ChoiceState {
+            group_id: 0,
+            notice_id: 0,
+            choice_count: 0,
+            pending: Some(ChoiceRequest {
+                body: "Pick".into(),
+                buttons: vec!["A".into()],
+            }),
+        });
+        let api = GroupApi {
+            ctx: std::ptr::null_mut(),
+            show: flaky_group_show,
+            close: ok_group_close,
+            stack_snapshot: None,
+        };
+        assert!(pump_choice_with(
+            &state,
+            &AtomicBool::new(false),
+            &AtomicU8::new(0),
+            noop_notice,
+            None,
+            api,
+        )
+        .is_none());
+        assert!(state.lock().unwrap().pending.is_some());
+        assert_eq!(state.lock().unwrap().group_id, 0);
+        assert!(pump_choice_with(
+            &state,
+            &AtomicBool::new(false),
+            &AtomicU8::new(0),
+            noop_notice,
+            None,
+            api,
+        )
+        .is_none());
+        assert!(state.lock().unwrap().pending.is_none());
+        assert_eq!(state.lock().unwrap().group_id, 42);
+        assert_eq!(SHOW_CALLS.load(Ordering::Acquire), 2);
     }
 }

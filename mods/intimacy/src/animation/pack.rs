@@ -129,20 +129,6 @@ pub struct AnimPack {
 }
 
 impl BoneTrack {
-    #[inline]
-    pub fn sample(&self, f0: usize, f1: usize, alpha: f32) -> (Option<Quat>, Option<Vec3>) {
-        let q = self.rot.as_ref().map(|v| {
-            let a = v[f0.min(v.len() - 1)];
-            let b = v[f1.min(v.len() - 1)];
-            a.slerp(b, alpha)
-        });
-        let t = self.trans.as_ref().map(|v| {
-            let a = v[f0.min(v.len() - 1)];
-            let b = v[f1.min(v.len() - 1)];
-            a.lerp(b, alpha)
-        });
-        (q, t)
-    }
 
     /// Smooth C1 cubic interpolation across `(f_prev, f0, f1, f_next)` so 30 fps `.panim`
     /// keyframes glide naturally at 60+ fps and slow playback speeds without linear stop-start
@@ -929,9 +915,10 @@ mod tests {
         assert_eq!(clip.frame_count, 2);
         assert_eq!(clip.actors.len(), 1);
         assert_eq!(clip.actors[0].tracks[0].bone_hash, 0x34C5_3E77);
-        let (q, t) = clip.actors[0].tracks[0].sample(0, 1, 0.5);
-        assert!(q.is_some());
-        assert!((t.unwrap().y - 0.25).abs() < 1e-5);
+        let track = &clip.actors[0].tracks[0];
+        assert_eq!(track.rot.as_ref().unwrap().len(), 2);
+        assert_eq!(track.trans.as_ref().unwrap().len(), 2);
+        assert!((track.trans.as_ref().unwrap()[1].y - 0.5).abs() < 1e-5);
     }
 
     #[test]
