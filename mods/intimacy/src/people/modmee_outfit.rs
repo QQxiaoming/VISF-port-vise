@@ -103,6 +103,7 @@ pub(crate) fn note_foreign_apply(
     desc_a7_ptr: usize,
     desc_a8_ptr: usize,
     now_ms: u64,
+    preserve_existing: bool,
 ) {
     if !modmee_loaded() || ped == 0 || appearance == 0 {
         return;
@@ -130,8 +131,19 @@ pub(crate) fn note_foreign_apply(
         desc_a8,
         captured_ms: now_ms,
     };
+    store_look(look, preserve_existing);
+}
+
+fn store_look(look: ModmeeLook, preserve_existing: bool) {
     let Ok(mut looks) = LOOKS.lock() else { return };
-    if let Some(entry) = looks.iter_mut().find(|l| l.ped == ped) {
+    if let Some(entry) = looks.iter_mut().find(|l| l.ped == look.ped) {
+        // While our strip/keep-stripped lock is active, Modmee's dress gate sees our REQ_ADD
+        // removals as a new game outfit and shrinks its "kept ready" wardrobe list. Never let
+        // that shrunken look overwrite the complete look captured before the strip, or the
+        // third outfit option would replay a look without the custom garments.
+        if preserve_existing {
+            return;
+        }
         *entry = look;
     } else {
         if looks.len() >= MAX_LOOKS {
@@ -140,7 +152,7 @@ pub(crate) fn note_foreign_apply(
         looks.push(look);
     }
     if let Ok(mut replayed) = REPLAYED.lock() {
-        replayed.retain(|(p, _)| *p != ped);
+        replayed.retain(|(p, _)| *p != look.ped);
     }
 }
 
@@ -392,6 +404,40 @@ mod tests {
         assert!(!foreign_apply_args_sane(0x1234, 0, p_good, 0));
         assert!(!foreign_apply_args_sane(0x1234, 0, p_bad, p_good));
         assert!(!foreign_apply_args_sane(0x1234, 0, p_good, p_bad));
+    }
+
+    #[test]
+    fn strip_lock_preserves_complete_modmee_look() {
+        let mut complete = sample_look(0x1111);
+        complete.ped = 0xABCD;
+        complete.captured_ms = 1_000;
+        let mut shrunken = complete;
+        shrunken.words = [0x2222, 0, 0];
+        shrunken.captured_ms = 2_000;
+        if let Ok(mut looks) = LOOKS.lock() {
+            looks.retain(|l| l.ped != complete.ped);
+        }
+        if let Ok(mut replayed) = REPLAYED.lock() {
+            replayed.retain(|(p, _)| *p != complete.ped);
+        }
+        let recorded = |ped| {
+            LOOKS.lock()
+                .ok()
+                .and_then(|looks| looks.iter().find(|l| l.ped == ped).copied())
+                .map(|l| l.words)
+        };
+        store_look(complete, false);
+        store_look(shrunken, true);
+        assert_eq!(recorded(complete.ped), Some(complete.words));
+        // A fresh look outside the strip lock may replace the recorded look.
+        store_look(shrunken, false);
+        assert_eq!(recorded(complete.ped), Some(shrunken.words));
+        if let Ok(mut looks) = LOOKS.lock() {
+            looks.retain(|l| l.ped != complete.ped);
+        }
+        if let Ok(mut replayed) = REPLAYED.lock() {
+            replayed.retain(|(p, _)| *p != complete.ped);
+        }
     }
 
     #[test]

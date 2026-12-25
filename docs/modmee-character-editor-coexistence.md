@@ -502,3 +502,19 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
 - 日志证据（§22 部署 `4D5BB3BA...` 后，`visf.log` 13:33:10–13:33:25 UTC）：仍持续 `refused APPLY_OUTFIT with invalid stack args`，但参数已全部是合法线程栈地址，例如 `(token=0x0 change_list=0x7f4070ea40 desc_a7=0x7f4070e980 desc_a8=0x7f4070e9a0)`；`modmee.log` 21:32:46 / 21:33:16 出现 `3 tries did not stick`、21:33:05 `dress gate: outfit check (#103): Lucia does NOT wear the outfit the game asked for`，说明 Modmee 的 dress gate 也因我方拒绝 `APPLY_OUTFIT` 而失效。
 - 根因：`0x01B88100` 检查 `[r8+8]` / `[r9+8]`、`0x01B88163` 检查 `[rdi]`，多个游戏调用点（如 `0x6E8535`）用 `vmovups ymm0, xmm0` 把两个 32 字节描述符清零，因此描述符 `+0x10` 为 `0` 表示「无回调」，是合法状态。§22 的 `callback_valid()` 要求 `>= 0x10000`，把 `0` 误判为非法，导致全部调用仍被拒。
 - 修复：`callback_valid()` 允许 `0` 与用户态合法函数指针，仅拒绝 `-1` / 非规范地址；更新回归单测覆盖零回调描述符。**386 + 12 + 10** 单测通过，release 0 警告。
+
+## 24. 保护脱衣前的完整 Modmee Look，修复脱衣后衣服穿不回（2026-12-25 21:45）
+
+- 日志证据（§23 部署 `0960E2A1...` 后，`vise.log` 无 tick fault，街舞顾客 `client_visible=true`，但脱衣穿衣后服装不回）：
+  - `visf.log` 13:36:57.437 `replayed Modmee look token for ped=0x2626886c0: 3 snapshot piece(s), 0 still missing`，随后 13:37:18 / 13:37:32 `outfit restore completed ... 2 managed piece(s), 0 delegated to Modmee dress gate`；13:39:20.877 `post-exit actor1: worn=33 clothing_pieces=0`。
+  - `modmee.log` 21:36:54.350 `dress gate: wheel ... pieces=32 changes: -6df76a12`，21:36:56.719 `wheel ... pieces=30 changes: -e6756d72 -92d3d2bd`，21:36:58.832 `outfit check (#103): Lucia does NOT wear the outfit the game asked for (3 garments, 0 are worn) - missing: Strapless Mini Dress - Black Leather, Ankle Strap Stilettos - Black Leather Studded, Bikini Bottoms & Leggings 2 - instead: none`，此后 `want`/`look is in place` 的 33 件均不再包含这 3 件衣服。
+- 根因：Modmee 0.42.8 `dress_gate=1` 的 `wheel` 把我方 `request_strip` → `REQ_ADD` 移除服装视为「游戏请求的新 outfit」，随之收缩其 `Lucia's outfit (33 pieces) is kept ready` 记录。我方三处放大了这一收缩：
+  1. `hook_apply_outfit` 在脱衣锁期间仍用收缩后的 look 覆盖 `note_foreign_apply()` 记录的脱衣前完整 look；
+  2. `refresh_restore_snapshot_from_look()` 把脱衣后的 comp 状态（少 3 件衣服）采纳为新的 restore snapshot；
+  3. `try_replay_modmee_look()` 直接调用 `ORIG_APPLY_OUTFIT` 跳过 Modmee front-chain，且立即以 `worn_pieces()` 判定 `0 still missing` 清除 `restore_targets`；1.4 秒后 Modmee 按收缩后的 want 列表又把 3 件衣服脱掉。
+- 修复：
+  - `modmee_outfit.rs`：`note_foreign_apply()` 增加 `preserve_existing` 参数并抽出 `store_look()`；脱衣锁期间不覆盖已有完整 look，避免第三选项重放缺衣的 look。新增回归单测 `strip_lock_preserves_complete_modmee_look`。
+  - `undress.rs`：`try_replay_modmee_look()` 改为调用实时 `APPLY_OUTFIT` 入口 `rva::base() + RVA_APPLY_OUTFIT`（Modmee front-chain 在入口处），让 Modmee 的 dress gate 参与恢复；重放成功后不再提前清除 `restore_targets`，交由下一轮常规 restore poll 确认（若 Modmee 稍后再次脱掉衣服则由 `REQ_ADD` 补加）。
+  - `undress.rs`：`refresh_restore_snapshot_from_look()` 拒绝采纳服装件数少于当前 snapshot 的收缩 look，只采纳同等或更完整的 Modmee 换装。
+  - **387 + 12 + 10** 单测通过，release 0 警告。
+- 验证要点：重启后脱衣三选项循环回到 Clothed 时应恢复 Modmee 的 3 件定制服装（Strapless Mini Dress / Ankle Strap Stilettos / Bikini Bottoms & Leggings 2），`visf.log` 不再出现 `replayed Modmee look token ... 0 still missing` 后紧跟 `2 managed piece(s)` 的收缩恢复，`vise.log` 无 `plugin tick faulted`。

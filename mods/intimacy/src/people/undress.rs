@@ -1278,9 +1278,17 @@ fn try_replay_modmee_look(ped: usize, snapshot: &[Piece], now_ms: u64) -> bool {
     // stack buffers that held them at capture time are long gone.
     let desc_a7 = look.desc_a7.unwrap_or([0; 4]);
     let desc_a8 = look.desc_a8.unwrap_or([0; 4]);
+    // Call through the live `APPLY_OUTFIT` entry (front-chained by Modmee's dress gate) instead
+    // of our raw trampoline: Modmee's wardrobe must see the restored look so it does not strip
+    // the custom garments again on its next dress tick. Without Modmee the entry lands directly
+    // on our hook, which forwards to `orig_addr` under `ALLOW_OUTFIT_APPLY`.
+    let entry_addr = crate::rva::base()
+        .checked_add(crate::rva::RVA_APPLY_OUTFIT)
+        .filter(|&addr| addr != 0)
+        .unwrap_or(orig_addr);
     let orig: extern "win64" fn(
         usize, usize, usize, usize, usize, usize, usize, usize,
-    ) -> u8 = unsafe { std::mem::transmute(orig_addr) };
+    ) -> u8 = unsafe { std::mem::transmute(entry_addr) };
     clear_outfit_locked_ped(ped);
     let result = with_allowed_outfit_apply(|| {
         orig(
@@ -1313,16 +1321,11 @@ fn try_replay_modmee_look(ped: usize, snapshot: &[Piece], now_ms: u64) -> bool {
         missing.len()
     );
     if missing.is_empty() {
-        if let Ok(mut st) = STATE.lock() {
-            st.restore_targets.retain(|(p, _)| *p != ped);
-            st.atomic_batches.retain(|b| b.ped != ped);
-            st.targets.retain(|t| t.ped != ped);
-        }
-        if let Ok(mut diagnostics) = RESTORE_DIAGNOSTICS.lock() {
-            diagnostics.retain(|(target, _)| *target != ped);
-        }
-        remove_worn_before(ped);
-        clear_restore_stuck(ped);
+        // Do NOT clear `restore_targets` here. Modmee's dress gate can run a beat later with its
+        // own shrunk "kept ready" wardrobe and strip the garments back off; leaving the snapshot
+        // in place lets the next restore poll either confirm them (steps empty -> completed) or
+        // re-add them via REQ_ADD (steps non-empty). `take_look_replay` already prevents a second
+        // replay in this restore cycle.
         return true;
     }
     false
@@ -4256,7 +4259,7 @@ pub extern "win64" fn hook_apply_outfit(
         // Record Modmee's exact Look12 token and both outfit descriptors so a later restore
         // can replay it atomically without reading stale/garbage/`-1` stack slots.
         crate::modmee_outfit::note_foreign_apply(
-            ped, appearance, mode, a4, a5, a6, a7, a8, crate::now_ms(),
+            ped, appearance, mode, a4, a5, a6, a7, a8, crate::now_ms(), locked,
         );
     }
     if coexist_apply && result != 0 {
@@ -4284,8 +4287,20 @@ fn refresh_restore_snapshot_from_look(ped: usize) {
     if managed.is_empty() {
         return;
     }
+    let clothing_count = |pieces: &[Piece]| {
+        pieces
+            .iter()
+            .filter(|p| TOP_SLOTS.contains(&p.slot) || FULL_EXTRA_SLOTS.contains(&p.slot))
+            .count()
+    };
     if let Ok(mut st) = STATE.lock() {
         if let Some((_, snap)) = st.restore_targets.iter_mut().find(|(p, _)| *p == ped) {
+            // Modmee's dress gate sees our REQ_ADD strip removals as a new game outfit and can
+            // shrink its "kept ready" wardrobe (e.g. dropping a custom dress, shoes and bottoms).
+            // Never adopt a look with fewer clothing pieces than the pre-strip snapshot.
+            if clothing_count(&managed) < clothing_count(snap) {
+                return;
+            }
             if *snap != managed {
                 *snap = managed.clone();
                 st.atomic_batches
