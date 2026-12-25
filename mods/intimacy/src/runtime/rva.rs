@@ -1534,7 +1534,7 @@ pub(super) fn is_committed_exec(addr: usize, len: usize) -> bool {
         && region_end >= end
 }
 
-fn is_committed_read(addr: usize, len: usize) -> bool {
+pub fn is_committed_read(addr: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
         PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
@@ -1651,13 +1651,10 @@ pub fn detect_external_detour_kind(addr: usize) -> Option<(&'static str, usize)>
 
 /// Checks all required entry-byte signatures before installing any hook.
 /// (`aud_speech_line_play_q` is checked separately because diagnostics builds of `apps/larp` may hook it.)
-pub fn verify_all_entries(b: usize) -> Result<(), String> {
+/// Build-signature preflight, skipping RVAs that another coexistence plugin may own.
+/// Those entries are validated per-hook during installation (with optional front-chaining).
+pub fn verify_all_entries_excluding(b: usize, excluded: &[usize]) -> Result<(), String> {
     let table: &[(&str, usize, &[u8])] = &[
-        (
-            "crSkeleton::Update",
-            RVA_CR_SKELETON_UPDATE,
-            ENTRY_CR_SKELETON_UPDATE,
-        ),
         (
             "crSkeleton::PoseAndUpdateFused",
             RVA_CR_SKELETON_POSE_UPDATE,
@@ -2680,6 +2677,9 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
     let mut pristine_count = 0usize;
     let mut external_detours: Vec<(&str, usize, &str, usize)> = Vec::new();
     for &(name, rva, expected) in table {
+        if excluded.contains(&rva) {
+            continue;
+        }
         let addr = b + rva;
         if check_bytes(addr, expected) {
             pristine_count += 1;

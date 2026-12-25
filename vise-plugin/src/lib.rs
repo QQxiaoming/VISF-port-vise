@@ -4,9 +4,16 @@ use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
+};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE,
+    PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_PROTECTION_FLAGS,
+    PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
 };
 
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
@@ -242,6 +249,7 @@ static PENDING_MENU_CHANGES: Mutex<Vec<(usize, i32)>> = Mutex::new(Vec::new());
 static MENU_ATTACHMENT: Mutex<Option<MenuAttachment>> = Mutex::new(None);
 static TICK_HANDLE: Mutex<Option<Handle>> = Mutex::new(None);
 static VISE_HOOK_HANDLES: Mutex<Vec<Handle>> = Mutex::new(Vec::new());
+static CHAINED_HOOKS: Mutex<Vec<ChainedHook>> = Mutex::new(Vec::new());
 static MENU_RETRY_TICKS: AtomicUsize = AtomicUsize::new(0);
 static SETTINGS_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -367,6 +375,7 @@ fn unregister_vise_hooks() -> Result<(), Vec<Status>> {
     let Some(host) = HOST.get() else {
         return Ok(());
     };
+    restore_chained_hooks();
     let handles = std::mem::take(
         &mut *VISE_HOOK_HANDLES
             .lock()
@@ -581,6 +590,346 @@ fn vise_detour(
         .unwrap_or_else(|error| error.into_inner())
         .push(handle);
     Ok(())
+}
+
+/// State needed to restore a front-chained detour on shutdown.
+#[derive(Clone, Copy)]
+struct ChainedHook {
+    target: usize,
+    hook: usize,
+    saved: [u8; 14],
+    saved_len: usize,
+    trampoline: usize,
+}
+
+/// Human-readable shape of a foreign trampoline, for coexistence diagnostics.
+fn trampoline_shape(bytes: &[u8], saved_len: usize) -> &'static str {
+    match saved_len {
+        14 if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0x25 => "FF25 abs64",
+        12 if bytes.len() >= 2 && bytes[0] == 0x48 && bytes[1] == 0xB8 => "movabs/jmp rax",
+        5 if bytes.first() == Some(&0xE9) => "E9 rel32",
+        _ => "unknown",
+    }
+}
+
+/// Returns the target of a 5-byte `E9 rel32` jump at `target`, if present.
+fn our_jump_target(target: usize, bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 5 || bytes[0] != 0xE9 {
+        return None;
+    }
+    let rel = i32::from_le_bytes(bytes[1..5].try_into().ok()?);
+    Some(target.wrapping_add(5).wrapping_add_signed(rel as isize))
+}
+
+/// True only if `target` still holds our own front-chained `E9 rel32` jump.
+fn owns_chained_entry(entry: &ChainedHook, current: &[u8]) -> bool {
+    our_jump_target(entry.target, current) == Some(entry.hook)
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+/// Recognizes a pure jump trampoline written by another plugin at `target`.
+/// Returns `(bytes_to_preserve, jump_destination)`. Multi-instruction prologues and hotpatch
+/// pads are rejected — only an unconditional, side-effect-free jump can be safely chained.
+fn parse_pure_trampoline(target: usize, bytes: &[u8]) -> Option<(usize, usize)> {
+    if bytes.len() < 14 {
+        return None;
+    }
+    // FF 25 00 00 00 00 <abs64> — Modmee / Villain Wear / Kerosene (14 bytes).
+    if bytes[0] == 0xFF && bytes[1] == 0x25 && bytes[2..6] == [0, 0, 0, 0] {
+        let dest = u64::from_le_bytes(bytes[6..14].try_into().ok()?) as usize;
+        return Some((14, dest));
+    }
+    // E9 rel32 — VISE JumpHook (5 bytes, optionally followed by 0xCC hotpatch padding).
+    if bytes[0] == 0xE9 {
+        let rel = i32::from_le_bytes(bytes[1..5].try_into().ok()?);
+        let dest = target.wrapping_add(5).wrapping_add_signed(rel as isize);
+        return Some((5, dest));
+    }
+    // 48 B8 <abs64> FF E0 — movabs rax, imm64; jmp rax (12 bytes).
+    if bytes[0] == 0x48 && bytes[1] == 0xB8 && bytes[10] == 0xFF && bytes[11] == 0xE0 {
+        let dest = u64::from_le_bytes(bytes[2..10].try_into().ok()?) as usize;
+        return Some((12, dest));
+    }
+    None
+}
+
+/// Writes an absolute `jmp [rip+0]; <u64 dest>` pair (28 bytes) into `trampoline`:
+/// first the foreign plugin's relocated jump, then a jump back to `target + resume_at`.
+unsafe fn write_chain_trampoline(trampoline: usize, dest: usize, resume_at: usize) {
+    let code: [u8; 28] = [
+        0xFF, 0x25, 0x00, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xFF, 0x25, 0x00, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut code = code;
+    code[6..14].copy_from_slice(&(dest as u64).to_le_bytes());
+    code[20..28].copy_from_slice(&(resume_at as u64).to_le_bytes());
+    unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), trampoline as *mut u8, code.len()) };
+}
+
+/// Verifies that `addr` points into a committed, executable region of this process.
+///
+/// Modmee (0.42.3+) and Villain Wear allocate their hook stubs with `VirtualAlloc` outside the
+/// game image, then write an `FF25 abs64` trampoline at the hooked entry. Requiring the foreign
+/// jump target to lie inside the game image therefore made chaining impossible in the default
+/// load order (`modmee.asi` < `visf-vise.asi`). Checking the destination's actual page protection
+/// keeps the relay safe while accepting external stub pages.
+unsafe fn is_executable_code(addr: usize) -> bool {
+    let mut info = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::uninit();
+    let written = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            info.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if written == 0 {
+        return false;
+    }
+    let info = unsafe { info.assume_init() };
+    let base = info.BaseAddress as usize;
+    let end = base.saturating_add(info.RegionSize);
+    const EXECUTE_MASK: u32 = PAGE_EXECUTE
+        | PAGE_EXECUTE_READ
+        | PAGE_EXECUTE_READWRITE
+        | PAGE_EXECUTE_WRITECOPY;
+    addr >= base
+        && addr < end
+        && info.State == MEM_COMMIT
+        && (info.Protect & EXECUTE_MASK) != 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProtectFailure {
+    Unprotect,
+    Restore,
+}
+
+/// Unprotect `addr` for `len` bytes, run `f`, then restore the original protection.
+/// Never executes `f` when the write-protection change fails.
+unsafe fn with_writable_code<T>(
+    addr: usize,
+    len: usize,
+    f: impl FnOnce() -> T,
+) -> Result<T, ProtectFailure> {
+    let mut old: PAGE_PROTECTION_FLAGS = 0;
+    if unsafe { VirtualProtect(addr as *const _, len, PAGE_READWRITE, &mut old) } == 0 {
+        tracing::warn!(
+            "VISF coexistence: VirtualProtect({addr:#x}, {len}) for write failed: {}",
+            std::io::Error::last_os_error()
+        );
+        return Err(ProtectFailure::Unprotect);
+    }
+    let result = f();
+    let mut ignored: PAGE_PROTECTION_FLAGS = 0;
+    if unsafe { VirtualProtect(addr as *const _, len, old, &mut ignored) } == 0 {
+        tracing::warn!(
+            "VISF coexistence: VirtualProtect({addr:#x}, {len}) restore failed: {}",
+            std::io::Error::last_os_error()
+        );
+        return Err(ProtectFailure::Restore);
+    }
+    Ok(result)
+}
+
+fn rva_of(target: usize) -> usize {
+    HOST.get()
+        .map(|host| target.saturating_sub(host.base))
+        .unwrap_or(0)
+}
+
+fn report_coexist_degraded(target: usize, bytes: &[u8], reason: &str) {
+    let message = format!(
+        "VISF coexistence: coexist-degraded RVA {:08X} (entry={}): {reason}",
+        rva_of(target),
+        hex_bytes(bytes)
+    );
+    tracing::warn!("{message}");
+    log_host(VISE_LOG_WARN, message.as_bytes());
+}
+
+/// Chains our detour in front of a foreign plugin's pure jump trampoline.
+///
+/// VISE `register_hook` refuses an entry whose bytes were already patched by another mod. When
+/// the foreign patch is a pure, unconditional jump (Modmee `hook_chain`, Villain Wear, Kerosene,
+/// VISE `JumpHook`), we overwrite only the jump with our own `E9 rel32` and hand `original` a
+/// trampoline that reproduces the foreign jump — so both plugins run in series instead of
+/// aborting initialization. Refuses any non-trampoline or potentially recursive chain.
+fn chainable_inner(
+    target: usize,
+    hook: usize,
+    original: &AtomicUsize,
+    bytes: &[u8],
+) -> Result<(usize, usize, usize), String> {
+    let host = HOST
+        .get()
+        .ok_or_else(|| "VISE host API is not initialized".to_owned())?;
+    let image_end = host
+        .base
+        .checked_add(host.image_size as usize)
+        .ok_or_else(|| "game image bounds overflow".to_owned())?;
+    let (saved_len, dest) =
+        parse_pure_trampoline(target, bytes).ok_or_else(|| "entry is not a pure jump trampoline".to_owned())?;
+    if target < host.base || target >= image_end {
+        return Err(format!("hook target {target:#x} is outside the game image"));
+    }
+    if !unsafe { is_executable_code(dest) } {
+        return Err(format!("foreign jump target {dest:#x} is not executable code"));
+    }
+    if dest == hook {
+        return Err("foreign jump already targets our detour (chain cycle)".to_owned());
+    }
+    let chained = CHAINED_HOOKS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if chained.iter().any(|c| {
+        dest == c.trampoline
+            || (dest >= c.trampoline && dest < c.trampoline + 64)
+            || dest == c.target
+    }) {
+        return Err("foreign jump already targets a chained hook (chain cycle)".to_owned());
+    }
+    let mut saved = [0u8; 14];
+    saved[..saved_len].copy_from_slice(&bytes[..saved_len]);
+
+    let trampoline = unsafe {
+        VirtualAlloc(
+            std::ptr::null_mut(),
+            64,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        )
+    } as usize;
+    if trampoline == 0 {
+        return Err("VirtualAlloc failed for chain trampoline".to_owned());
+    }
+    unsafe { write_chain_trampoline(trampoline, dest, target + saved_len) };
+
+    let rel = (hook as isize)
+        .checked_sub((target + 5) as isize)
+        .ok_or_else(|| {
+            unsafe { VirtualFree(trampoline as *mut _, 0, MEM_RELEASE) };
+            "detour displacement overflow".to_owned()
+        })?;
+    if !(-0x8000_0000isize..=0x7FFF_FFFFisize).contains(&rel) {
+        unsafe { VirtualFree(trampoline as *mut _, 0, MEM_RELEASE) };
+        return Err("detour displacement exceeds rel32 range".to_owned());
+    }
+    let mut patch = [0xE9u8, 0, 0, 0, 0];
+    patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+    match unsafe {
+        with_writable_code(target, saved_len, || {
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), target as *mut u8, patch.len());
+            FlushInstructionCache(GetCurrentProcess(), target as *const _, saved_len);
+        })
+    } {
+        Ok(()) => {}
+        Err(ProtectFailure::Unprotect) => {
+            unsafe { VirtualFree(trampoline as *mut _, 0, MEM_RELEASE) };
+            return Err("could not make chained hook entry writable".to_owned());
+        }
+        Err(ProtectFailure::Restore) => {
+            // The patch was already written; roll it back before reporting failure.
+            let _ = unsafe {
+                with_writable_code(target, saved_len, || {
+                    std::ptr::copy_nonoverlapping(saved.as_ptr(), target as *mut u8, saved_len);
+                    FlushInstructionCache(GetCurrentProcess(), target as *const _, saved_len);
+                })
+            };
+            unsafe { VirtualFree(trampoline as *mut _, 0, MEM_RELEASE) };
+            return Err("could not restore protection of chained hook entry".to_owned());
+        }
+    }
+    original.store(trampoline, Ordering::Release);
+    drop(chained);
+    CHAINED_HOOKS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(ChainedHook {
+            target,
+            hook,
+            saved,
+            saved_len,
+            trampoline,
+        });
+    Ok((saved_len, dest, trampoline))
+}
+
+fn vise_detour_chainable(
+    target: usize,
+    hook: usize,
+    original: &AtomicUsize,
+) -> Result<(), String> {
+    // Snapshot the entry before patching: the log must describe the foreign trampoline,
+    // and avoiding a live slice across the write prevents aliasing UB.
+    let mut entry_bytes = [0u8; 14];
+    unsafe { std::ptr::copy_nonoverlapping(target as *const u8, entry_bytes.as_mut_ptr(), 14) };
+    let bytes = &entry_bytes;
+    match chainable_inner(target, hook, original, bytes) {
+        Ok((saved_len, dest, trampoline)) => {
+            let message = format!(
+                "VISF coexistence: front-chained RVA {:08X} load_order=foreign-first shape={} bytes={} foreign_dest={dest:#x} trampoline={trampoline:#x}",
+                rva_of(target),
+                trampoline_shape(bytes, saved_len),
+                hex_bytes(&bytes[..saved_len])
+            );
+            tracing::info!("{message}");
+            log_host(VISE_LOG_INFO, message.as_bytes());
+            Ok(())
+        }
+        Err(reason) => {
+            report_coexist_degraded(target, bytes, &reason);
+            Err(reason)
+        }
+    }
+}
+
+/// Restores front-chained detours only when the entry still holds our jump.
+/// Call before unloading. A trampoline is freed only after its entry is restored, so another
+/// plugin that took over the entry cannot be left pointing at freed code.
+fn restore_chained_hooks() {
+    let entries = std::mem::take(
+        &mut *CHAINED_HOOKS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    );
+    for entry in entries.into_iter().rev() {
+        let mut current = [0u8; 5];
+        unsafe { std::ptr::copy_nonoverlapping(entry.target as *const u8, current.as_mut_ptr(), 5) };
+        if !owns_chained_entry(&entry, &current) {
+            let message = format!(
+                "VISF coexistence: skipped restoring RVA {:08X}; entry no longer points to our detour (owned by another plugin), keeping trampoline {:#x} alive",
+                rva_of(entry.target),
+                entry.trampoline
+            );
+            tracing::warn!("{message}");
+            log_host(VISE_LOG_WARN, message.as_bytes());
+            continue;
+        }
+        match unsafe {
+            with_writable_code(entry.target, entry.saved_len, || {
+                std::ptr::copy_nonoverlapping(
+                    entry.saved.as_ptr(),
+                    entry.target as *mut u8,
+                    entry.saved_len,
+                );
+                FlushInstructionCache(GetCurrentProcess(), entry.target as *const _, entry.saved_len);
+            })
+        } {
+            Ok(()) => {
+                unsafe { VirtualFree(entry.trampoline as *mut _, 0, MEM_RELEASE) };
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "VISF coexistence: could not restore chained hook RVA {:08X}; keeping trampoline {:#x} alive",
+                    rva_of(entry.target),
+                    entry.trampoline
+                );
+            }
+        }
+    }
 }
 
 fn menu_binding(binding: MenuBinding) -> *mut c_void {
@@ -854,6 +1203,10 @@ unsafe extern "C" fn on_vise_tick(_user: *mut c_void, _dt_seconds: f64) {
     if !SETTINGS_READY.load(Ordering::Acquire) {
         return;
     }
+    // VISE dispatches tick callbacks from the `scrThread_interp` inline hook, where
+    // `TLS + 0x1478` holds a live `CGameScriptHandler*`. That is the safe replacement for our
+    // former `RVA_UNLOCK` detour for REQUEST_ANIM_DICT / PTFX streaming (all dance clips).
+    intimacy::pump_script_handler_locked();
     if let Some(host) = HOST.get() {
         intimacy::pump_model_outfits(|hash, args| {
             let mut call = NativeCtx {
@@ -1007,6 +1360,7 @@ fn host_init(host: &HostApi, info: &mut PluginInfo) -> Status {
         }
     }
     bbc_mods::host::set_detour(vise_detour);
+    bbc_mods::host::set_chainable_detour(vise_detour_chainable);
     bbc_mods::host::set_vise_managed_hooks(true);
 
     if let Err(error) = init_logging() {
@@ -1048,12 +1402,30 @@ fn host_init(host: &HostApi, info: &mut PluginInfo) -> Status {
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(tick);
     let report = intimacy::install(image.base_address as usize);
+    if !report.chained.is_empty() {
+        let message = format!(
+            "VISF coexistence: front-chained {} hook(s) ahead of foreign trampolines: {}",
+            report.chained.len(),
+            report.chained.join("; ")
+        );
+        tracing::info!("{message}");
+        log_host(VISE_LOG_INFO, message.as_bytes());
+    }
+    if !report.degraded.is_empty() {
+        let message = format!(
+            "VISF coexistence: {} optional appearance hook(s) degraded, gameplay continues: {}",
+            report.degraded.len(),
+            report.degraded.join("; ")
+        );
+        tracing::warn!("{message}");
+        log_host(VISE_LOG_WARN, message.as_bytes());
+    }
     if !report.failures.is_empty() {
         let message = if report.total == 0 {
             format!("VISF hook preflight failed: {}", report.failures.join("; "))
         } else {
             format!(
-                "VISF hook installation incomplete ({}/{} hooks placed; {} failure(s)); refusing partial initialization: {}",
+                "VISF required hook installation incomplete ({}/{} hooks placed; {} required failure(s)); refusing partial initialization: {}",
                 report.placed,
                 report.total,
                 report.failures.len(),
@@ -1127,7 +1499,10 @@ pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlurAction, choice_blur_action, ensure_default_settings, plugin_dir_for_path};
+    use super::{
+        BlurAction, ChainedHook, ProtectFailure, choice_blur_action, ensure_default_settings,
+        owns_chained_entry, plugin_dir_for_path, trampoline_shape, with_writable_code,
+    };
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -1169,6 +1544,126 @@ mod tests {
         // Only release a look this plugin started.
         assert_eq!(choice_blur_action(false, true, true), BlurAction::Stop);
         assert_eq!(choice_blur_action(false, false, true), BlurAction::None);
+    }
+
+    #[test]
+    fn parse_pure_trampoline_accepts_known_chainable_shapes() {
+        let target = 0x1400_0000usize;
+        // VISE JumpHook: E9 rel32 -> target + 5 + 0x1234
+        let mut vise = [0x90u8; 14];
+        vise[0] = 0xE9;
+        vise[1..5].copy_from_slice(&0x1234i32.to_le_bytes());
+        assert_eq!(
+            super::parse_pure_trampoline(target, &vise),
+            Some((5, target + 5 + 0x1234))
+        );
+
+        // Modmee / Villain Wear / Kerosene: FF 25 00 00 00 00 <abs64>
+        let mut ff25 = [0x90u8; 14];
+        ff25[0..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+        ff25[6..14].copy_from_slice(&0x142A_BBCCu64.to_le_bytes());
+        assert_eq!(
+            super::parse_pure_trampoline(target, &ff25),
+            Some((14, 0x142A_BBCC))
+        );
+
+        // movabs rax, imm64; jmp rax
+        let mut movabs = [0x90u8; 14];
+        movabs[0..2].copy_from_slice(&[0x48, 0xB8]);
+        movabs[2..10].copy_from_slice(&0x1433_DDAAu64.to_le_bytes());
+        movabs[10..12].copy_from_slice(&[0xFF, 0xE0]);
+        assert_eq!(
+            super::parse_pure_trampoline(target, &movabs),
+            Some((12, 0x1433_DDAA))
+        );
+    }
+
+    #[test]
+    fn parse_pure_trampoline_rejects_ordinary_prologues() {
+        let target = 0x1400_0000usize;
+        // push r15; push r14; push r13; sub rsp, ... — ordinary game function
+        let ordinary = [
+            0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81,
+        ];
+        assert_eq!(super::parse_pure_trampoline(target, &ordinary), None);
+        // E9 followed by a 0xCC hotpatch pad is still a valid 5-byte VISE jump.
+        let mut padded = [0xCCu8; 14];
+        padded[0] = 0xE9;
+        padded[1..5].copy_from_slice(&(-5i32).to_le_bytes());
+        assert_eq!(
+            super::parse_pure_trampoline(target, &padded),
+            Some((5, target))
+        );
+    }
+
+    #[test]
+    fn external_stub_page_is_executable_code() {
+        let page = unsafe {
+            super::VirtualAlloc(
+                std::ptr::null_mut(),
+                0x1000,
+                super::MEM_COMMIT | super::MEM_RESERVE,
+                super::PAGE_EXECUTE_READWRITE,
+            )
+        } as usize;
+        assert_ne!(page, 0);
+        assert!(unsafe { super::is_executable_code(page) });
+        assert!(unsafe { super::is_executable_code(page + 0x20) });
+        assert!(!unsafe { super::is_executable_code(&0u8 as *const u8 as usize) });
+        unsafe { super::VirtualFree(page as *mut _, 0, super::MEM_RELEASE) };
+    }
+
+    #[test]
+    fn with_writable_code_never_writes_when_protect_fails() {
+        let mut ran = false;
+        let result = unsafe { with_writable_code(0, 4, || ran = true) };
+        assert_eq!(result, Err(ProtectFailure::Unprotect));
+        assert!(!ran);
+    }
+
+    #[test]
+    fn owns_chained_entry_only_accepts_our_jump() {
+        let target = 0x1400_1000usize;
+        let hook = 0x1425_0000usize;
+        let entry = ChainedHook {
+            target,
+            hook,
+            saved: [0x90; 14],
+            saved_len: 5,
+            trampoline: 0x1430_0000,
+        };
+        let mut ours = [0x90u8; 5];
+        let rel = (hook as isize - (target + 5) as isize) as i32;
+        ours[0] = 0xE9;
+        ours[1..5].copy_from_slice(&rel.to_le_bytes());
+        assert!(owns_chained_entry(&entry, &ours));
+
+        // A foreign plugin overwrote the entry with its own jump: never restore over it.
+        let mut foreign_ff25 = [0x90u8; 5];
+        foreign_ff25[0..2].copy_from_slice(&[0xFF, 0x25]);
+        assert!(!owns_chained_entry(&entry, &foreign_ff25));
+
+        let mut foreign_e9 = ours;
+        let foreign_rel = (0x1444_0000usize as isize - (target + 5) as isize) as i32;
+        foreign_e9[1..5].copy_from_slice(&foreign_rel.to_le_bytes());
+        assert!(!owns_chained_entry(&entry, &foreign_e9));
+        assert!(!owns_chained_entry(&entry, &[0x90u8; 5]));
+    }
+
+    #[test]
+    fn trampoline_shape_reports_the_foreign_jump_format() {
+        let mut ff25 = [0x90u8; 14];
+        ff25[0..2].copy_from_slice(&[0xFF, 0x25]);
+        assert_eq!(trampoline_shape(&ff25, 14), "FF25 abs64");
+
+        let mut movabs = [0x90u8; 14];
+        movabs[0..2].copy_from_slice(&[0x48, 0xB8]);
+        assert_eq!(trampoline_shape(&movabs, 12), "movabs/jmp rax");
+
+        let mut e9 = [0x90u8; 14];
+        e9[0] = 0xE9;
+        assert_eq!(trampoline_shape(&e9, 5), "E9 rel32");
+        assert_eq!(trampoline_shape(&[0x90; 14], 14), "unknown");
     }
 
     #[test]

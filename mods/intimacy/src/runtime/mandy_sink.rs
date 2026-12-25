@@ -925,11 +925,10 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
                 "intimacy: paused full mission engine (sm_Threads active={active}, active_convs={active_convs}, froze block vehs={frozen_vehs} npcs={frozen_npcs})"
             );
         }
-        // Pipework remains frozen, but VISF-owned entity/outfit or safe tid0 dance work must
-        // continue draining; skip the lock/pump entirely when those queues are idle.
-        if crate::undress::has_work() || crate::escort::has_tid0_work() {
-            crate::undress::pump_under_natives_lock();
-        }
+        // Pipework remains frozen, but VISF-owned entity/outfit and all script-thread queues
+        // must continue draining at this tid == 0 barrier; `pump_under_natives_lock` no-ops
+        // immediately when every queue is idle.
+        crate::undress::pump_under_natives_lock();
         crate::audio::tick_on_main_thread(crate::now_ms());
         return;
     }
@@ -991,11 +990,10 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
         orig(ins_count);
     }
 
-    // Always drain pending clothing restoration, toasts, and safe `tid == 0` dance task/transform
-    // operations at the main-thread `scrThread::UpdateAll` barrier (zero parallel ped-task workers).
-    if crate::undress::has_work() || crate::escort::has_tid0_work() {
-        crate::undress::pump_under_natives_lock();
-    }
+    // Always drain pending clothing restoration, toasts, and all script-thread pumps at the
+    // main-thread `scrThread::UpdateAll` barrier (zero parallel ped-task workers). This is the
+    // sole script-thread pump entry; `RVA_UNLOCK` is intentionally left unhooked for Modmee.
+    crate::undress::pump_under_natives_lock();
     if crate::audio::has_work() {
         crate::audio::tick_on_main_thread(crate::now_ms());
     }

@@ -59,7 +59,6 @@ const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 
-pub static ORIG_UNLOCK: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_EVERY_FRAME_STREAM: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_PED_SET_MATRIX: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_ENTITY_SET_POSITION: AtomicUsize = AtomicUsize::new(0);
@@ -125,7 +124,12 @@ static LAST_PRELOADED_MALE_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOADED_MALE_MS: AtomicU64 = AtomicU64::new(0);
 static PRELOAD_LOOK_PENDING: AtomicBool = AtomicBool::new(false);
 static NEXT_PRELOAD_LOOK_ID: AtomicU64 = AtomicU64::new(1);
-static PRELOAD_LOOK: Mutex<VecDeque<(u64, u32, [u8; 12])>> = Mutex::new(VecDeque::new());
+/// `(request_id, model_idx, look12, active_load)` — `active_load=true` submits `RVA_LOAD_LOOK`
+/// (async flag 1) from the frame-boundary stream hook when the look is not resident yet, instead
+/// of only polling `has_look_loaded`. Essential for freshly spawned street clients: the game only
+/// pins their default look when it is already resident, so a residency-only check times out and
+/// `CreatePedDirect` falls back to a stock look with no visible drawable.
+static PRELOAD_LOOK: Mutex<VecDeque<(u64, u32, [u8; 12], bool)>> = Mutex::new(VecDeque::new());
 static PRELOAD_LOOK_DONE: Mutex<VecDeque<(u64, u32, [u8; 12], bool)>> = Mutex::new(VecDeque::new());
 static LAST_STEP_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_KEEP_MS: AtomicU64 = AtomicU64::new(0);
@@ -155,6 +159,12 @@ static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
 static OUTFIT_LOCKED_PEDS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static BLOCKED_OUTFIT_APPLIES: AtomicU64 = AtomicU64::new(0);
 static OUR_CLOTH_REQS: Mutex<Vec<(usize, u32, u64)>> = Mutex::new(Vec::new());
+static DEGRADED_GUARD_LOGGED: AtomicBool = AtomicBool::new(false);
+/// In coexistence mode a foreign dress gate (Modmee) may apply its look/body/skin to a stripped
+/// actor. Let that through, then force an immediate keep-stripped re-assertion so the actor's
+/// Modmee body/skin survive while clothing pieces are removed again.
+static COEXIST_LOOK_APPLIES: AtomicU64 = AtomicU64::new(0);
+static COEXIST_REDRESS_PED: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static IN_HOOK: Cell<bool> = const { Cell::new(false) };
@@ -340,6 +350,14 @@ fn clear_outfit_locked_ped(ped: usize) {
 fn clear_all_outfit_locked_peds() {
     for slot in &OUTFIT_LOCKED_PEDS { slot.store(0, Ordering::Release); }
     BLOCKED_OUTFIT_APPLIES.store(0, Ordering::Relaxed);
+    COEXIST_REDRESS_PED.store(0, Ordering::Release);
+}
+
+/// Standalone: reject every foreign re-dress. Coexistence: allow a foreign dress gate's look
+/// through and rely on immediate keep-stripped re-assertion instead.
+#[inline]
+fn outfit_apply_coexist_allow(locked: bool, ours: bool, coexist: bool) -> bool {
+    locked && !ours && coexist
 }
 
 #[inline]
@@ -976,6 +994,11 @@ enum EntityCmd {
     UnlockVehicle {
         veh: usize,
     },
+    /// Force `MOTIONSTATE_IDLE` after a scripted dance animation ends so the actor returns to a
+    /// standing idle instead of retaining the last seated pose.
+    ForceIdleMotion {
+        ped: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1179,6 +1202,8 @@ struct WornBefore {
     said_unloaded: bool,
     /// First time a restore request was held back for this ped (0 = not waiting).
     restore_wait_ms: u64,
+    /// Last time the "holding restore" warning was emitted (throttled to 1 Hz).
+    last_hold_log_ms: Option<u64>,
 }
 
 impl WornBefore {
@@ -1206,6 +1231,102 @@ fn is_vital_worn(p: &Piece) -> bool {
 }
 
 static WORN_BEFORE: Mutex<Vec<WornBefore>> = Mutex::new(Vec::new());
+
+pub(crate) use crate::modmee_outfit::modmee_loaded;
+
+fn clear_restore_stuck(ped: usize) {
+    crate::modmee_outfit::clear_ped_state(ped);
+}
+
+fn drop_external_garments_from_snapshot(ped: usize, items: &[u32]) {
+    if items.is_empty() {
+        return;
+    }
+    if let Ok(mut st) = STATE.lock() {
+        if let Some((_, snap)) = st.restore_targets.iter_mut().find(|(p, _)| *p == ped) {
+            snap.retain(|piece| !items.contains(&piece.item));
+        }
+        st.atomic_batches.retain(|b| b.ped != ped || b.label != "restore_snapshot");
+    }
+    if let Ok(mut worn) = WORN_BEFORE.lock() {
+        if let Some(entry) = worn.iter_mut().find(|w| w.ped == ped) {
+            entry.pieces.retain(|piece| !items.contains(&piece.item));
+        }
+    }
+}
+
+/// Replays the exact `APPLY_OUTFIT` token Modmee handed to the game before we stripped this ped.
+/// This restores Modmee's complete modified look (including custom layered garments `REQ_ADD`
+/// cannot create) in one atomic call, with zero `restore_snapshot` ping-pong.
+fn try_replay_modmee_look(ped: usize, snapshot: &[Piece], now_ms: u64) -> bool {
+    let Some(look) = crate::modmee_outfit::take_look_replay(ped, now_ms) else {
+        return false;
+    };
+    let orig_addr = ORIG_APPLY_OUTFIT.load(Ordering::Acquire);
+    if orig_addr == 0 || !is_ped_live(ped) {
+        return false;
+    }
+    // A missing/invalid outfit-record token (`-1`) or a corrupted descriptor made the game's
+    // APPLY_OUTFIT read `0xFFFFFFFFFFFFFFFF`, faulting our VISE tick and causing VISE to
+    // quarantine the plugin.
+    if !crate::modmee_outfit::replay_token_valid(&look) {
+        return false;
+    }
+    let words = look.words;
+    let ptr = words.as_ptr() as usize;
+    // Replay the two 32-byte outfit descriptors by value from our own stack: the caller's
+    // stack buffers that held them at capture time are long gone.
+    let desc_a7 = look.desc_a7.unwrap_or([0; 4]);
+    let desc_a8 = look.desc_a8.unwrap_or([0; 4]);
+    let orig: extern "win64" fn(
+        usize, usize, usize, usize, usize, usize, usize, usize,
+    ) -> u8 = unsafe { std::mem::transmute(orig_addr) };
+    clear_outfit_locked_ped(ped);
+    let result = with_allowed_outfit_apply(|| {
+        orig(
+            ped,
+            ptr,
+            look.mode,
+            look.a4,
+            look.token,
+            look.change_list,
+            desc_a7.as_ptr() as usize,
+            desc_a8.as_ptr() as usize,
+        )
+    });
+    if result == 0 {
+        return false;
+    }
+    let current = worn_pieces(ped);
+    let missing: Vec<u32> = snapshot
+        .iter()
+        .filter(|piece| {
+            !current.iter().any(|worn| {
+                worn.item == piece.item && wear_variant(worn.variant) == wear_variant(piece.variant)
+            })
+        })
+        .map(|piece| piece.item)
+        .collect();
+    tracing::info!(
+        "intimacy: replayed Modmee look token for ped={ped:#x}: {} snapshot piece(s), {} still missing",
+        snapshot.len(),
+        missing.len()
+    );
+    if missing.is_empty() {
+        if let Ok(mut st) = STATE.lock() {
+            st.restore_targets.retain(|(p, _)| *p != ped);
+            st.atomic_batches.retain(|b| b.ped != ped);
+            st.targets.retain(|t| t.ped != ped);
+        }
+        if let Ok(mut diagnostics) = RESTORE_DIAGNOSTICS.lock() {
+            diagnostics.retain(|(target, _)| *target != ped);
+        }
+        remove_worn_before(ped);
+        clear_restore_stuck(ped);
+        return true;
+    }
+    false
+}
 
 /// Records everything `ped` wears before the first strip so streamed-out look pieces can be
 /// reloaded and checked before an atomic restore rebuilds the ped.
@@ -1237,6 +1358,7 @@ fn note_worn_before(ped: usize, pieces: &[Piece]) {
         next_ms: 0,
         said_unloaded: false,
         restore_wait_ms: 0,
+        last_hold_log_ms: None,
     });
 }
 
@@ -1299,10 +1421,19 @@ fn restore_blocked_by_unloaded(ped: usize, now_ms: u64) -> bool {
     }
     let blocked = now_ms.saturating_sub(w.restore_wait_ms) < DRESS_RESTORE_WAIT_MAX_MS;
     if blocked {
-        tracing::warn!(
-            "intimacy/dress: holding restore for ped={ped:#x}: {} vital worn piece(s) still unloaded",
-            vital.len()
-        );
+        // This gate is polled on every script tick (2x/frame). Throttle the warning to once
+        // per second so an 8-second streaming wait does not flood visf.log with 400+ lines
+        // of disk I/O on the game thread.
+        let should_log = w
+            .last_hold_log_ms
+            .map_or(true, |last| now_ms.saturating_sub(last) >= 1_000);
+        if should_log {
+            w.last_hold_log_ms = Some(now_ms);
+            tracing::warn!(
+                "intimacy/dress: holding restore for ped={ped:#x}: {} vital worn piece(s) still unloaded",
+                vital.len()
+            );
+        }
     }
     blocked
 }
@@ -1759,14 +1890,25 @@ pub fn request_preload_stage_lingerie(ped: usize) {
 }
 
 /// Queues a residency check for a specific 12-byte look descriptor at the frame-boundary callback.
-/// `RVA_LOAD_LOOK` is intentionally never invoked there because it can deadlock title-main.
+/// Passive (no `RVA_LOAD_LOOK`) — used by saved-look scans that walk up to 40 looks per actor.
 pub fn request_preload_look(model_idx: u32, look12: [u8; 12]) -> u64 {
+    queue_preload_look(model_idx, look12, false)
+}
+
+/// Queues an active look load for a specific ped model, submitted on the next frame-boundary
+/// stream hook with the proven asynchronous flag (`1`). Used before spawning a ped whose exact
+/// look must be resident so `CreatePedDirect` never creates an invisible stock-look shell.
+pub fn request_load_look(model_idx: u32, look12: [u8; 12]) -> u64 {
+    queue_preload_look(model_idx, look12, true)
+}
+
+fn queue_preload_look(model_idx: u32, look12: [u8; 12], active_load: bool) -> u64 {
     let id = NEXT_PRELOAD_LOOK_ID.fetch_add(1, Ordering::Relaxed);
     let Ok(mut queue) = PRELOAD_LOOK.lock() else {
         tracing::error!("intimacy[stream]: preload look queue mutex poisoned");
         return 0;
     };
-    queue.push_back((id, model_idx, look12));
+    queue.push_back((id, model_idx, look12, active_load));
     if queue.len() > 64 {
         let dropped = queue.pop_front();
         tracing::warn!("intimacy[stream]: dropped stale preload look request {dropped:?}");
@@ -1832,11 +1974,6 @@ fn take_pending_preload_requests() -> [(usize, bool); 2] {
     } else {
         [(0, false); 2]
     }
-}
-
-/// Returns true if any entity, prop, modal, toast, or clothing-restore command is pending.
-pub(crate) fn has_work() -> bool {
-    HAS_WORK.load(Ordering::Acquire)
 }
 
 pub fn outfit_transition_busy(ped: usize) -> bool {
@@ -2063,6 +2200,17 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
         clear_tasks: false,
         not_before_ms: 0,
     });
+    HAS_WORK.store(true, Ordering::Release);
+}
+
+/// Forces `ped` back to `MOTIONSTATE_IDLE` at the `tid == 0` barrier after a paired lap dance,
+/// clearing any residual `CTaskScriptedAnimation` pose that survived `STOP_ANIM_TASK`.
+pub fn request_force_idle_motion(ped: usize) {
+    if ped == 0 {
+        return;
+    }
+    let Ok(mut st) = STATE.lock() else { return };
+    st.entity_cmds.push_back(EntityCmd::ForceIdleMotion { ped });
     HAS_WORK.store(true, Ordering::Release);
 }
 
@@ -2773,8 +2921,19 @@ pub fn log_worn_summary(label: &str, ped: usize) {
 /// Re-checks active targets every ~450 ms so streamed Vicki/Lucia nude pieces attach promptly
 /// via ONE atomic composed batch (`put_pieces_atomic_locked`) and mission scripts cannot re-dress
 /// Mandy mid-scene (capped at 6 retries; never stacks raw `RVA_PUT_PIECE` layers).
-fn enforce_keep_stripped(now_ms: u64) {
-    if now_ms.saturating_sub(LAST_KEEP_MS.load(Ordering::Relaxed)) < 450 {
+fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
+    // Without the APPLY_OUTFIT guard (Modmee dress_gate owns 0x02778520), a foreign dress gate
+    // can re-dress stripped actors between our polls. Poll faster and lift the retry cap so the
+    // atomic ReqApply path continuously re-asserts the stripped state instead.
+    let guard_degraded = !crate::hook_policy::feature_active(crate::hook_policy::Feature::OutfitGuard);
+    if guard_degraded && !DEGRADED_GUARD_LOGGED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "intimacy: APPLY_OUTFIT guard unavailable (coexistence mode); enforcing keep-stripped via ReqApply polling"
+        );
+    }
+    let forced_ped = COEXIST_REDRESS_PED.swap(0, Ordering::AcqRel);
+    let interval = if guard_degraded || forced_ped != 0 { 150 } else { 450 };
+    if forced_ped == 0 && now_ms.saturating_sub(LAST_KEEP_MS.load(Ordering::Relaxed)) < interval {
         return;
     }
     LAST_KEEP_MS.store(now_ms, Ordering::Relaxed);
@@ -2786,8 +2945,9 @@ fn enforce_keep_stripped(now_ms: u64) {
         }
         (st.restore_targets.clone(), st.targets.clone())
     };
-    for (ped, snapshot) in restore_targets {
+    for (ped, mut snapshot) in restore_targets {
         if !is_ped_live(ped) {
+            clear_restore_stuck(ped);
             if let Ok(mut diagnostics) = RESTORE_DIAGNOSTICS.lock() {
                 diagnostics.retain(|(target, _)| *target != ped);
             }
@@ -2800,6 +2960,21 @@ fn enforce_keep_stripped(now_ms: u64) {
         if has_pending_our_cloth_req(ped) {
             continue;
         }
+        // Preferred coexistence restore: replay the exact Modmee Look12 token recorded before we
+        // stripped this ped (one atomic APPLY_OUTFIT, including custom layered garments that
+        // REQ_ADD cannot create). If it restores the whole snapshot we are done with zero flicker.
+        if allow_modmee_look_replay && modmee_loaded() && try_replay_modmee_look(ped, &snapshot, now_ms) {
+            continue;
+        }
+        let coexist = modmee_loaded();
+        let quarantined = if coexist {
+            crate::modmee_outfit::quarantined_items(ped)
+        } else {
+            Vec::new()
+        };
+        if !quarantined.is_empty() {
+            snapshot.retain(|piece| !quarantined.contains(&piece.item));
+        }
         let current = worn_pieces(ped);
         let managed_added = STATE
             .lock()
@@ -2811,8 +2986,28 @@ fn enforce_keep_stripped(now_ms: u64) {
                     .map(|(_, pieces)| pieces.clone())
             })
             .unwrap_or_default();
+        // Per-item arbitration: detects both "REQ_ADD can never attach this" and the Modmee wheel
+        // ping-pong (-6df76a12 +a285e721 +dfbf3156 <-> reverse) even when every poll's step set
+        // differs. Quarantined items are delegated to Modmee's dress gate and never re-requested.
+        let newly_quarantined = if coexist {
+            let snapshot_add_items: Vec<u32> = snapshot.iter().map(|piece| piece.item).collect();
+            let current_items: Vec<u32> = current.iter().map(|piece| piece.item).collect();
+            crate::modmee_outfit::observe_restore_poll(
+                ped,
+                &snapshot_add_items,
+                &current_items,
+                now_ms,
+            )
+        } else {
+            Vec::new()
+        };
+        if !newly_quarantined.is_empty() {
+            drop_external_garments_from_snapshot(ped, &newly_quarantined);
+            snapshot.retain(|piece| !newly_quarantined.contains(&piece.item));
+        }
         let steps = snapshot_restore_steps(&current, &snapshot, &managed_added);
         if steps.is_empty() {
+            clear_restore_stuck(ped);
             if let Ok(mut diagnostics) = RESTORE_DIAGNOSTICS.lock() {
                 diagnostics.retain(|(target, _)| *target != ped);
             }
@@ -2821,8 +3016,9 @@ fn enforce_keep_stripped(now_ms: u64) {
                     .retain(|(target_ped, _)| *target_ped != ped);
             }
             tracing::info!(
-                "intimacy: outfit restore completed for ped={ped:#x}: {} managed piece(s)",
-                snapshot.len()
+                "intimacy: outfit restore completed for ped={ped:#x}: {} managed piece(s), {} delegated to Modmee dress gate",
+                snapshot.len(),
+                quarantined.len() + newly_quarantined.len()
             );
             remove_worn_before(ped);
             continue;
@@ -2862,12 +3058,28 @@ fn enforce_keep_stripped(now_ms: u64) {
             );
         }
         if let Ok(mut st) = STATE.lock() {
-            st.atomic_batches.push_back(AtomicClothBatch {
-                ped,
-                steps,
-                retries: 0,
-                label: "restore_snapshot",
-            });
+            // `enforce_keep_stripped` runs on a 450 ms cadence. Re-queueing an identical
+            // `restore_snapshot` batch every tick while the previous atomic request is still
+            // held back by `restore_blocked_by_unloaded` (or streaming) floods the queue with
+            // duplicate full-ped rebuilds, stretching outfit restoration by many seconds.
+            // Keep one pending batch per ped and only update it when the required steps change.
+            if let Some(existing) = st
+                .atomic_batches
+                .iter_mut()
+                .find(|b| b.ped == ped && b.label == "restore_snapshot")
+            {
+                if existing.steps != steps {
+                    existing.steps = steps;
+                    existing.retries = 0;
+                }
+            } else {
+                st.atomic_batches.push_back(AtomicClothBatch {
+                    ped,
+                    steps,
+                    retries: 0,
+                    label: "restore_snapshot",
+                });
+            }
             HAS_WORK.store(true, Ordering::Release);
         }
     }
@@ -2886,7 +3098,9 @@ fn enforce_keep_stripped(now_ms: u64) {
             .collect();
         let mut re_add = Vec::new();
         let mut stage_complete = false;
-        let max_fem_retries = if t.level == StripLevel::StageLingerie {
+        let max_fem_retries: u8 = if guard_degraded {
+            u8::MAX
+        } else if t.level == StripLevel::StageLingerie {
             8
         } else {
             4
@@ -2918,7 +3132,10 @@ fn enforce_keep_stripped(now_ms: u64) {
                     }
                 }
             }
-        } else if !t.is_female && !t.male_profile.is_jason && t.nude_retries < 6 {
+        } else if !t.is_female
+            && !t.male_profile.is_jason
+            && (guard_degraded || t.nude_retries < 6)
+        {
             for np in required_male_pieces(t.male_profile, &cur, t.level) {
                 if !cur.iter().any(|w| w.item == np.item) && item_def_exists(np.item) {
                     re_add.push(np);
@@ -3073,9 +3290,8 @@ fn enforce_keep_locked(now_ms: u64) {
 ///
 /// `allow_entity_cmds` MUST only be `true` when called from `scrThread::UpdateAll` (where TLS
 /// `+0x1478` is NULL so `FREEZE_ENTITY_POSITION` always uses consistent `tid == 0` for both
-/// `InsertOverride` and `RemoveOverride`). Inside `hook_unlock` (`allow_entity_cmds == false`),
-/// an arbitrary `scrThread` owns TLS `+0x1478` (`tid != 0`), so entity freeze/unlock commands are
-/// deferred to the immediately following `hook_scr_update_all` tick (`tid == 0`).
+/// `InsertOverride` and `RemoveOverride`). All script-thread pumps now run exclusively at that
+/// `tid == 0` barrier via `pump_under_natives_lock`, so entity commands execute immediately.
 fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     // 1) Drain immediate entity freeze / collision / teleport, prop visibility, and native modal commands.
     let (cmds, prop_cmds) = {
@@ -3290,7 +3506,9 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                 if is_ped_live(ped) {
                     unsafe {
                         if clear_tasks {
-                            clear_ped_tasks_immediately_locked(ped);
+                            // Use the real CLEAR_PED_TASKS_IMMEDIATELY with force_idle_motion=1
+                            // so actors do not keep the last seated dance pose on scene exit.
+                            let _ = clear_ped_tasks_immediately_real_locked(ped, true);
                         }
                         if let Some((pos, yaw)) = restore_pos {
                             with_allowed_locked_move(|| set_entity_coords_locked(ped, pos, yaw));
@@ -3316,6 +3534,12 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                 unsafe { freeze_vehicle_locked(veh, false) };
                 tracing::info!("intimacy: unfroze parked car CVehicle={veh:#x} on scene exit");
             }
+            EntityCmd::ForceIdleMotion { ped } => {
+                if is_ped_live(ped) {
+                    let ok = unsafe { clear_ped_tasks_immediately_real_locked(ped, true) };
+                    tracing::info!("intimacy: forced standing idle motion on ped={ped:#x} ok={ok}");
+                }
+            }
         }
     }
 
@@ -3324,7 +3548,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         enforce_keep_locked(now_ms);
     }
 
-    enforce_keep_stripped(now_ms);
+    enforce_keep_stripped(now_ms, !allow_entity_cmds);
 
     // 4) Drain atomic clothing batches (strip, keep_stripped, and post-exit restore — 1 atomic
     //    `req_alloc -> req_submit` per ped, retrying cleanly while flags or request slots are busy;
@@ -3452,7 +3676,7 @@ pub(crate) fn pump_vise_toasts() {
 }
 
 /// Runs `f` on the main script thread (`tid == 0`) while holding `RVA_NATIVES_LOCK` safely
-/// (re-entrancy guarded via `IN_HOOK` and releasing via `ORIG_UNLOCK`).
+/// (re-entrancy guarded via `IN_HOOK`, releasing via the unhooked game `RVA_UNLOCK`).
 pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     let b = base();
     if b == 0 {
@@ -3471,14 +3695,8 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     }
     let lock_ptr = b + RVA_NATIVES_LOCK;
     let lock_fn: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(b + RVA_LOCK) };
-    let unlock_addr = ORIG_UNLOCK.load(Ordering::Acquire);
-    let unlock_fn: unsafe extern "win64" fn(usize) = unsafe {
-        std::mem::transmute(if unlock_addr != 0 {
-            unlock_addr
-        } else {
-            b + RVA_UNLOCK
-        })
-    };
+    let unlock_fn: unsafe extern "win64" fn(usize) =
+        unsafe { std::mem::transmute(b + RVA_UNLOCK) };
     unsafe {
         lock_fn(lock_ptr);
         f();
@@ -3487,13 +3705,21 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     IN_HOOK.with(|flag| flag.set(false));
 }
 
-/// Pumps the intimacy script-thread command queue (and safe `tid == 0` escort task/transform
-/// queue) directly from `scrThread::UpdateAll` while zero parallel ped-task workers are running.
-/// Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs both pumps, and releases via `ORIG_UNLOCK`.
+/// Pumps the photography queues at the `scrThread::UpdateAll` (`tid == 0`) barrier while zero
+/// parallel ped-task workers are running. Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs the
+/// `tid == 0` queues (which dispatch `TASK_SCRIPTED_ANIMATION` after `pump_script_handler_locked`
+/// has requested/loaded the anim dict), and releases via the unhooked `RVA_UNLOCK`.
+///
+/// Deliberately does NOT hook `RVA_UNLOCK` (`0x04D9_DAB0`): that entry is signature-checked by
+/// Modmee Character Editor and cannot be chained by VISE's 5-byte E9 detours. Running at the
+/// `tid == 0` barrier also lets `pump_one_locked` execute entity commands immediately instead of
+/// deferring them to the next frame.
 pub(crate) fn pump_under_natives_lock() {
     let undress_work = HAS_WORK.load(Ordering::Acquire);
     let escort_t0 = crate::escort::has_tid0_work();
-    if !undress_work && !escort_t0 {
+    let escort_work = crate::escort::has_script_work();
+    let bootycall_work = crate::bootycall::has_script_work();
+    if !undress_work && !escort_t0 && !escort_work && !bootycall_work {
         return;
     }
     with_natives_lock(|| {
@@ -3501,8 +3727,85 @@ pub(crate) fn pump_under_natives_lock() {
         if undress_work {
             pump_one_locked(now, true);
         }
+        // Companion follow / CPedGroup state machine needs no live CGameScriptHandler*, so also
+        // drive it here at the tid == 0 UpdateAll barrier: VISE's script tick scheduler can skip
+        // frames whose script has no resource container, and relying solely on on_vise_tick can
+        // stall indoor follow-through (e.g. walking into the safehouse bedroom).
+        if bootycall_work || crate::bootycall::has_script_work() {
+            unsafe { crate::bootycall::pump_script_thread_locked(now) };
+        }
+        // Street client AI / blip / prompt pumps share the same tick-skip risk: if a VISE script
+        // tick is skipped the client can stall in his car or lose blip updates. Commands are
+        // already throttled inside the pump, so this barrier is a safe fallback driver.
+        if escort_work || crate::escort::has_script_work() {
+            unsafe { crate::escort::pump_script_thread_locked(now) };
+        }
         if escort_t0 || crate::escort::has_tid0_work() {
             unsafe { crate::escort::pump_tid0_locked(now) };
+        }
+    });
+}
+
+/// Mirrors the former `RVA_UNLOCK` detour from VISE's script-thread tick callback (inside
+/// `scrThread_interp`, `TLS + 0x1478 != 0`), leaving `0x04D9_DAB0` untouched for Modmee
+/// coexistence. Drives the clothing/keep-stripped/atomic-batch queue (`allow_entity_cmds=false`),
+/// all other script-thread queues including `STREAMING::REQUEST_ANIM_DICT` / `HAS_ANIM_DICT_LOADED`
+/// for dance clips and PTFX assets, and the native prompt occupancy scan. Entity freeze/unlock
+/// commands stay deferred to the `tid == 0` `pump_under_natives_lock` barrier.
+pub fn pump_script_handler_locked() {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let undress_work = HAS_WORK.load(Ordering::Acquire);
+    let bootycall_work = crate::bootycall::has_script_work();
+    let escort_work = crate::escort::has_script_work();
+    let flirt_work = crate::flirt::has_script_work();
+    let strip_club_work = crate::strip_club::has_script_work();
+    let strangers_work = crate::strangers::has_script_work();
+    let capture_work = crate::person_capture::has_script_work();
+    if !(undress_work
+        || bootycall_work
+        || escort_work
+        || flirt_work
+        || strip_club_work
+        || strangers_work
+        || capture_work)
+    {
+        // Match the original `hook_unlock` idle path: zero lock acquisitions or prompt scans
+        // when no queue is pending (every VISE tick acquires the game's native lock otherwise).
+        return;
+    }
+    with_natives_lock(|| {
+        let now = crate::now_ms();
+        // Scan the native prompt manager every script tick, even without a native interaction
+        // *ped* target: vanilla hold prompts (vehicle entry, pickups) share `INPUT_CONTEXT_Y`'s
+        // physical key but have no ped target.
+        unsafe { crate::prompt::refresh_native_context_prompt_occupied(b) }
+        // Clothing / keep-stripped / atomic-batch queue: in the original build this ran on every
+        // `RVA_UNLOCK` native-lock release (`allow_entity_cmds == false`). Restoring it here keeps
+        // the 40 ms `LAST_STEP_MS` cadence and `Err(3|7)` retry drain independent of frame rate,
+        // while entity freeze/unlock commands stay deferred to the `tid == 0` UpdateAll barrier.
+        if undress_work {
+            pump_one_locked(now, false);
+        }
+        if bootycall_work {
+            unsafe { crate::bootycall::pump_script_thread_locked(now) };
+        }
+        if escort_work {
+            unsafe { crate::escort::pump_script_thread_locked(now) };
+        }
+        if flirt_work {
+            unsafe { crate::flirt::pump_script_thread_locked(now) };
+        }
+        if strip_club_work {
+            unsafe { crate::strip_club::pump_script_thread_locked(now) };
+        }
+        if strangers_work {
+            crate::strangers::pump_script_thread_locked(now);
+        }
+        if capture_work {
+            unsafe { crate::person_capture::pump_script_thread_locked(now) };
         }
     });
 }
@@ -3537,10 +3840,19 @@ pub extern "win64" fn hook_every_frame_stream() {
                     PRELOAD_LOOK_PENDING.store(!q.is_empty(), Ordering::Release);
                     job
                 });
-                if let Some((request_id, model_idx, look12)) = job {
-                    let loaded = crate::rva::has_look_loaded(model_idx, &look12);
+                if let Some((request_id, model_idx, look12, active_load)) = job {
+                    let mut resolved = look12;
+                    let mut loaded = crate::rva::has_look_loaded(model_idx, &resolved);
+                    if active_load && !loaded {
+                        resolved = crate::rva::load_look_on_stream_thread(model_idx, look12);
+                        loaded = crate::rva::has_look_loaded(model_idx, &resolved);
+                        tracing::info!(
+                            "intimacy[stream]: active look load model_idx={model_idx} look={:#010x} -> loaded={loaded}",
+                            u32::from_le_bytes([resolved[0], resolved[1], resolved[2], resolved[3]])
+                        );
+                    }
                     if let Ok(mut done) = PRELOAD_LOOK_DONE.lock() {
-                        done.push_back((request_id, model_idx, look12, loaded));
+                        done.push_back((request_id, model_idx, resolved, loaded));
                     }
                 }
                 if !PRELOAD_LOOK_PENDING.load(Ordering::Acquire) {
@@ -3618,7 +3930,21 @@ pub extern "win64" fn hook_ped_set_matrix(
     upd_bounds: u8,
     warp: u8,
 ) {
-    if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) {
+    // A paired private lap-dance clip can carry authored male root motion through
+    // `CPed::SetMatrix`. Allow small non-warp matrix updates (<= 0.35m from the current locked
+    // position) so the engine does not abort the clip, while still blocking large snap-backs.
+    // Scene locks are unaffected because `LAP_DANCING_FAST` is false outside lap dances.
+    let lap_root_motion_ok = crate::strip_club::is_lap_dancing_fast()
+        && warp == 0
+        && is_locked_pos_ped(this)
+        && entity_world_pos(this)
+            .zip(if is_valid_ptr(mat) {
+                unsafe { rd::<[u32; 4]>(mat + 0x30) }
+            } else {
+                None
+            })
+            .is_some_and(|(cur, raw)| cur.dist(unpack_world_pos(raw)) <= 0.35);
+    if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) && !lap_root_motion_ok {
         let n = BLOCKED_POS_WRITES.fetch_add(1, Ordering::Relaxed);
         if n < 6 {
             let pos = if is_valid_ptr(mat) {
@@ -3682,7 +4008,17 @@ pub extern "win64" fn hook_entity_set_position(
     upd_bounds: u8,
     warp: u8,
 ) {
-    if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) {
+    let lap_root_motion_ok = crate::strip_club::is_lap_dancing_fast()
+        && warp == 0
+        && is_locked_pos_ped(this)
+        && entity_world_pos(this)
+            .zip(if is_valid_ptr(pos_ptr) {
+                unsafe { rd::<[f32; 3]>(pos_ptr) }
+            } else {
+                None
+            })
+            .is_some_and(|(cur, v)| cur.dist(Vec3::new(v[0], v[1], v[2])) <= 0.35);
+    if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) && !lap_root_motion_ok {
         let n = BLOCKED_POS_WRITES.fetch_add(1, Ordering::Relaxed);
         if n < 6 {
             let v = if is_valid_ptr(pos_ptr) {
@@ -3849,17 +4185,36 @@ pub extern "win64" fn hook_req_apply(ped: usize, req_id: u32, cb_ok: usize, cb_f
 /// Rejects unauthorized external outfit overwrites on active stripped scene actors (returning `0`,
 /// which every one of the 6 callers handles cleanly by invoking `cb_fail` / freeing `req_id` /
 /// returning synchronously), eliminating the ~300 ms flashing-clothes fight on NPC Lucia/Jason.
+///
+/// Win64 ABI is eight arguments (four register + four stack at `entry_rsp+0x28..+0x40`):
+/// `a5` is the outfit-record token that Modmee's `dressgate.inc` validates against
+/// `record_of(look12)+0x3D8`, `a6` is the optional change list, and `a7`/`a8` point to two
+/// 32-byte outfit descriptors that the game copies and calls through (`0x01B880F0`,
+/// `call [desc+0x10]`). Declaring extra stack arguments makes us reject legitimate calls
+/// whose shadow/stack slots beyond `a8` contain stale data; declaring fewer makes the
+/// compiler re-materialize `a5..a8`, clobbering the descriptors and faulting on `-1`.
 pub extern "win64" fn hook_apply_outfit(
     ped: usize,
     appearance: usize,
-    mode: u8,
+    mode: usize,
     a4: usize,
     a5: usize,
     a6: usize,
     a7: usize,
     a8: usize,
 ) -> u8 {
-    if is_outfit_locked_ped(ped) && !ALLOW_OUTFIT_APPLY.with(|c| c.get()) {
+    let ours = ALLOW_OUTFIT_APPLY.with(|c| c.get());
+    let locked = is_outfit_locked_ped(ped);
+    // Coexistence mode: let Modmee's dress gate apply its look/body/skin to the stripped actor,
+    // then immediately re-assert our strip state on the next pump. The snapshot taken at scene
+    // start is the Modmee look, so restoring at clock-out returns to that look, not the game's
+    // native outfit. Standalone mode still blocks unauthorized re-dresses outright (0 flicker).
+    // Use runtime `modmee_loaded()`, NOT hook-install-time `coexist_mode_active()`: Modmee
+    // front-chains its dress gate lazily after our hooks are installed, so COEXIST_ACTIVE stays
+    // false and blocking its APPLY_OUTFIT made the game's original outfit flash through and
+    // prevented Modmee's look from being restored at clock-out.
+    let coexist_apply = outfit_apply_coexist_allow(locked, ours, modmee_loaded());
+    if locked && !ours && !coexist_apply {
         let n = BLOCKED_OUTFIT_APPLIES.fetch_add(1, Ordering::Relaxed);
         if n < 8 {
             let (id, filed, kind) = if is_valid_ptr(appearance) {
@@ -3874,91 +4229,90 @@ pub extern "win64" fn hook_apply_outfit(
                 (0, 0, 0)
             };
             tracing::info!(
-                "intimacy: blocked unauthorized APPLY_OUTFIT #{n} on stripped ped={ped:#x} (look id={id:#010x} filed={filed:#010x} kind={kind:#010x} mode={mode})"
+                "intimacy: blocked unauthorized APPLY_OUTFIT #{n} on stripped ped={ped:#x} (look id={id:#010x} filed={filed:#010x} kind={kind:#010x} mode={mode:#x})"
             );
         }
         return 0;
     }
     let orig_addr = ORIG_APPLY_OUTFIT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: extern "win64" fn(usize, usize, u8, usize, usize, usize, usize, usize) -> u8 =
-            unsafe { std::mem::transmute(orig_addr) };
+    // Never forward a call whose token or descriptor callback is `-1`/unreadable: the game's
+    // dress routine would fault at `0x01B8817E` (`call [desc+0x10]`) and VISE would quarantine
+    // our entire plugin.
+    if !crate::modmee_outfit::foreign_apply_args_sane(a5, a6, a7, a8) {
+        tracing::warn!(
+            "intimacy: refused APPLY_OUTFIT with invalid stack args on ped={ped:#x} (token={a5:#x} change_list={a6:#x} desc_a7={a7:#x} desc_a8={a8:#x})"
+        );
+        return 0;
+    }
+    let result = if orig_addr != 0 {
+        let orig: extern "win64" fn(
+            usize, usize, usize, usize, usize, usize, usize, usize,
+        ) -> u8 = unsafe { std::mem::transmute(orig_addr) };
         orig(ped, appearance, mode, a4, a5, a6, a7, a8)
     } else {
         0
+    };
+    if result != 0 && !ours {
+        // Record Modmee's exact Look12 token and both outfit descriptors so a later restore
+        // can replay it atomically without reading stale/garbage/`-1` stack slots.
+        crate::modmee_outfit::note_foreign_apply(
+            ped, appearance, mode, a4, a5, a6, a7, a8, crate::now_ms(),
+        );
     }
+    if coexist_apply && result != 0 {
+        COEXIST_LOOK_APPLIES.fetch_add(1, Ordering::Relaxed);
+        COEXIST_REDRESS_PED.store(ped, Ordering::Release);
+        refresh_restore_snapshot_from_look(ped);
+    }
+    result
 }
 
-/// Standalone detour of `RVA_UNLOCK` (`0x04D9_DAB0`).
-/// Runs our clothing/nude-piece queue on the game's script thread right before `RVA_NATIVES_LOCK` is released.
-/// Zero cost (single pointer compare + atomic load) when idle, and zero edits to `larp-mods/src/undress.rs`.
-pub extern "win64" fn hook_unlock(mtx: usize) {
-    let b = base();
-    if b != 0 && mtx == b + RVA_NATIVES_LOCK {
-        let undress_work = HAS_WORK.load(Ordering::Acquire);
-        let bootycall_work = crate::bootycall::has_script_work();
-        let escort_work = crate::escort::has_script_work();
-        let flirt_work = crate::flirt::has_script_work();
-        let strip_club_work = crate::strip_club::has_script_work();
-        let strangers_work = crate::strangers::has_script_work();
-        let capture_work = crate::person_capture::has_script_work();
-        if undress_work
-            || bootycall_work
-            || escort_work
-            || flirt_work
-            || strip_club_work
-            || strangers_work
-            || capture_work
-        {
-            let entered = IN_HOOK.with(|f| {
-                if f.get() {
-                    false
-                } else {
-                    f.set(true);
-                    true
-                }
-            });
-            if entered {
-                // Scan the native prompt manager every script tick, even without a native
-                // interaction *ped* target: vanilla hold prompts (vehicle entry, pickups) share
-                // `INPUT_CONTEXT_Y`'s physical key but have no ped target.
-                unsafe { crate::prompt::refresh_native_context_prompt_occupied(b) }
-                if undress_work {
-                    pump_one_locked(crate::now_ms(), false);
-                }
-                if bootycall_work {
-                    unsafe { crate::bootycall::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if escort_work {
-                    unsafe { crate::escort::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if flirt_work {
-                    unsafe { crate::flirt::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if strip_club_work {
-                    unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if strangers_work {
-                    crate::strangers::pump_script_thread_locked(crate::now_ms());
-                }
-                if capture_work {
-                    unsafe { crate::person_capture::pump_script_thread_locked(crate::now_ms()) };
-                }
-                IN_HOOK.with(|f| f.set(false));
+/// When Modmee's dress gate is allowed to apply its look to a stripped actor, adopt that look as
+/// our restore target so clock-out returns to the Modmee outfit rather than the pre-strip game kit.
+fn refresh_restore_snapshot_from_look(ped: usize) {
+    if !modmee_loaded() {
+        return;
+    }
+    clear_restore_stuck(ped);
+    let quarantined = crate::modmee_outfit::quarantined_items(ped);
+    let current = worn_pieces(ped);
+    let managed: Vec<Piece> = current
+        .iter()
+        .copied()
+        .filter(|p| is_snapshot_managed_piece(*p) && !quarantined.contains(&p.item))
+        .collect();
+    if managed.is_empty() {
+        return;
+    }
+    if let Ok(mut st) = STATE.lock() {
+        if let Some((_, snap)) = st.restore_targets.iter_mut().find(|(p, _)| *p == ped) {
+            if *snap != managed {
+                *snap = managed.clone();
+                st.atomic_batches
+                    .retain(|b| b.ped != ped || b.label != "restore_snapshot");
+                tracing::info!(
+                    "intimacy: adopted Modmee look as restore snapshot for ped={ped:#x} ({} managed piece(s))",
+                    managed.len()
+                );
             }
         }
     }
-
-    let orig_addr = ORIG_UNLOCK.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
-        orig(mtx);
-    }
+    note_worn_before(ped, &current);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outfit_apply_arbitration_preserves_standalone_and_enables_modmee_look() {
+        // Standalone: our own apply passes; foreign apply is always rejected.
+        assert!(!outfit_apply_coexist_allow(true, false, false));
+        assert!(!outfit_apply_coexist_allow(true, true, true));
+        assert!(!outfit_apply_coexist_allow(false, false, true));
+        // Coexistence: foreign dress gate is allowed only on stripped actors.
+        assert!(outfit_apply_coexist_allow(true, false, true));
+    }
 
     #[test]
     fn valeria_uses_her_own_body_and_tone_only_for_the_matching_contact() {
@@ -4480,5 +4834,21 @@ mod guest_look_tests {
         }
         assert_eq!(take_preloaded_look(second), Some(([3; 12], true)));
         assert_eq!(take_preloaded_look(first), Some(([1; 12], false)));
+    }
+
+    #[test]
+    fn active_look_loads_are_queued_with_explicit_flag() {
+        let passive = queue_preload_look(2992, [0x11; 12], false);
+        let active = queue_preload_look(2992, [0x22; 12], true);
+        assert_ne!(passive, active);
+        assert_eq!(
+            PRELOAD_LOOK.lock().unwrap().pop_front(),
+            Some((passive, 2992, [0x11; 12], false))
+        );
+        assert_eq!(
+            PRELOAD_LOOK.lock().unwrap().pop_front(),
+            Some((active, 2992, [0x22; 12], true))
+        );
+        PRELOAD_LOOK_PENDING.store(false, Ordering::Release);
     }
 }

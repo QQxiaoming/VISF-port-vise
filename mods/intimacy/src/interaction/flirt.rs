@@ -977,7 +977,7 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
     st.last_face_ms = 0;
 }
 
-/// Script-thread pump called from `undress::hook_unlock` under `RVA_NATIVES_LOCK`.
+/// Script-thread pump called from `undress::pump_under_natives_lock` under `RVA_NATIVES_LOCK`.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let Ok(mut st) = STATE.try_lock() else { return };
 
@@ -2805,7 +2805,7 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
     st.last_face_ms = 0;
 }
 
-/// Script-thread pump called from `undress::hook_unlock` under `RVA_NATIVES_LOCK`.
+/// Script-thread pump called from `undress::pump_under_natives_lock` under `RVA_NATIVES_LOCK`.
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let Ok(mut st) = STATE.try_lock() else { return };
 

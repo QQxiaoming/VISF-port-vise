@@ -1,5 +1,19 @@
 # VISF — VISE Port
 
+> [!NOTE]
+> **Candidate Modmee Coexistence Build (2026-12-25):** This VISE-port branch now implements compatible runtime coexistence with **Modmee Character Editor**. Modmee's edited body/face shapes and custom outfits are preserved and merged into VISE scenes, and the outfit/undress flow no longer fights Modmee's dress gate (including the three-choice undress/restore menu). This is a **candidate release**, not a general third-party-mod support guarantee: it has been verified in-game only with the exact stack listed below.
+
+**Tested stack for this candidate build:**
+
+| Component | Tested version |
+| --- | --- |
+| LarpCity (LARP) | `v1.3.1` Windows NVIDIA (FULL), `release/v1.3.1` (`01a5913`), game build `1.0.2.1` |
+| VISE | `0.9.8` (Host ABI `1.10`) |
+| Modmee Character Editor | `0.42.7` (loader `0.4.4`; defaults `hook_chain=1`, `pose_front=1`, `dress_gate=1`, `editor_key=F5`); `0.42.8` is installed but awaiting in-game verification |
+| VISF-VISE | `feature/vise-port` (`visf-vise.asi`, SHA-256 `EE283CD4EF8C4AE49E6CDC13AC5A52722C4F02E407C3A1F89FB1FA6FD7AFEBE4`, 25 animation packs) |
+
+See [the Modmee coexistence report](docs/modmee-character-editor-coexistence.md) for hook-level details and in-game validation notes. Other third-party mod combinations remain unsupported as stated below.
+
 > [!WARNING]
 > **WORK IN PROGRESS — NOT READY FOR PRODUCTION USE**
 >

@@ -66,6 +66,8 @@ mod strangers;
 mod person_capture;
 #[path = "people/strangers_photo.rs"]
 mod strangers_photo;
+#[path = "people/modmee_outfit.rs"]
+mod modmee_outfit;
 #[path = "people/undress.rs"]
 mod undress;
 
@@ -75,6 +77,8 @@ mod mandy_sink;
 mod model_outfit;
 #[path = "runtime/rva.rs"]
 mod rva;
+#[path = "runtime/hook_policy.rs"]
+mod hook_policy;
 
 #[path = "ui/fappages.rs"]
 mod fappages;
@@ -117,7 +121,7 @@ use crate::rva::{
     ENTRY_ANIM_SCENE_EVENTS_STAGE, ENTRY_ANIM_SCENE_MGR_UPDATE, ENTRY_ANIM_SCENE_UPDATE_STAGE, ENTRY_AUD_SPEECH_PLAY,
     ENTRY_AUDIO_UNPAUSE, ENTRY_CAN_PED_BE_DELETED, ENTRY_COMPUTE_SPEECH_TIMER_ID, ENTRY_CONV_DIR_UPDATE,
     ENTRY_ANIM_PLAY_CLIP, ENTRY_CLIP_LOOKUP, ENTRY_CR_EXPR_PROCESS_ALL, ENTRY_IS_PLAYING_ANIM_CORE,
-    ENTRY_CR_SKELETON_POSE_UPDATE, ENTRY_CR_SKELETON_UPDATE, ENTRY_DESTROY_PED, ENTRY_DESTROY_VEHICLE,
+    ENTRY_CR_SKELETON_POSE_UPDATE, ENTRY_DESTROY_PED, ENTRY_DESTROY_VEHICLE,
     ENTRY_ENTITY_SET_POSITION, ENTRY_EVERY_FRAME_STREAM,
     ENTRY_NATIVE_GET_GAME_TIMER_SECS, ENTRY_NATIVE_SIMPLE_TIMER, ENTRY_PED_SET_MATRIX, ENTRY_PROPAGATE_FRAME,
     ENTRY_QUEUE_DESTROY_ENTITY,
@@ -125,13 +129,13 @@ use crate::rva::{
     ENTRY_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_UPDATE_BBOX, ENTRY_STOP_LIVE_SPEECH,
     ENTRY_UI_DATAMODEL_PATH_CANONICALIZE,
     ENTRY_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
+    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
     ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
     RIP_REL_EVERY_FRAME_STREAM, RVA_AI_TASK_UPDATE, RVA_ANIM_DIR_UPDATE_MOTION, RVA_ANIM_SCENE_ENTITY_STAGE,
     RVA_ANIM_SCENE_EVENTS_STAGE, RVA_ANIM_SCENE_MGR_UPDATE, RVA_ANIM_SCENE_UPDATE_STAGE, RVA_AUD_SPEECH_PLAY,
     RVA_AUDIO_UNPAUSE, RVA_CAN_PED_BE_DELETED, RVA_COMPUTE_SPEECH_TIMER_ID, RVA_CONV_DIR_UPDATE,
     RVA_ANIM_PLAY_CLIP, RVA_CLIP_LOOKUP, RVA_CR_EXPR_PROCESS_ALL, RVA_IS_PLAYING_ANIM_CORE,
-    RVA_CR_SKELETON_POSE_UPDATE, RVA_CR_SKELETON_UPDATE, RVA_DESTROY_PED, RVA_DESTROY_VEHICLE,
+    RVA_CR_SKELETON_POSE_UPDATE, RVA_DESTROY_PED, RVA_DESTROY_VEHICLE,
     RVA_ENTITY_SET_POSITION, RVA_EVERY_FRAME_STREAM,
     RVA_NATIVE_GET_FRAME_COUNT, RVA_NATIVE_GET_GAME_TIMER, RVA_NATIVE_GET_GAME_TIMER_SECS,
     RVA_NATIVE_GET_UNSCALED_TIMER, RVA_PED_SET_MATRIX, RVA_PROPAGATE_FRAME, RVA_QUEUE_DESTROY_ENTITY,
@@ -139,10 +143,9 @@ use crate::rva::{
     RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
     RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE,
     RVA_UI_ITEM_CREATOR_COLL_CHANGED, RVA_UI_ITEM_CREATOR_FULL_REFRESH, RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
+    RVA_UI_SCRIPT_EVENT_PUSH, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
     RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
     entity_world_pos, entity_yaw, find_mandy_near, find_nearest_ped, is_mandy_ped, is_ped_live, local_player_ped,
-    verify_all_entries,
 };
 
 static START_INSTANT: OnceLock<Instant> = OnceLock::new();
@@ -3251,7 +3254,12 @@ fn register_switches() {
 pub struct InstallReport {
     pub placed: usize,
     pub total: usize,
+    /// Required hooks that failed; non-empty aborts plugin initialization.
     pub failures: Vec<String>,
+    /// Coexist hooks installed in front of a foreign plugin's pure jump trampoline.
+    pub chained: Vec<String>,
+    /// Coexist hooks that could not be installed; only the affected feature degrades.
+    pub degraded: Vec<String>,
     pub disabled: bool,
 }
 
@@ -3264,6 +3272,14 @@ fn initialize_vise() -> Result<(), &'static str> {
 /// this on the script tick to drive the game's `HUD_PauseMenu` background blur.
 pub fn choice_blur_desired() -> bool {
     vise_bridge::choice_blur_desired()
+}
+
+/// Called from VISE's script-thread tick callback (`scrThread_interp` context) to pump the
+/// queues that require a live `CGameScriptHandler*`, notably `REQUEST_ANIM_DICT` / PTFX loading
+/// for all dance clips. Kept separate from the `scrThread::UpdateAll` (`tid == 0`) pump so we
+/// neither hook `RVA_UNLOCK` nor break animation streaming.
+pub fn pump_script_handler_locked() {
+    undress::pump_script_handler_locked();
 }
 
 pub fn pump_model_outfits(invoke: impl FnMut(u64, &[u64]) -> Result<[u64; 4], i32>) {
@@ -3290,6 +3306,67 @@ pub fn pump_vise_game_ui() {
     }
 }
 
+/// Installs one detour under the coexistence policy.
+///
+/// `Required` hooks abort initialization on failure. `Coexist` hooks first try a clean detour,
+/// then a front-chain on top of a foreign plugin's pure jump trampoline, and finally degrade only
+/// the associated appearance/skeletal feature instead of taking down the whole plugin.
+fn install_hook(
+    base: usize,
+    name: &str,
+    rva: usize,
+    entry: &[u8],
+    rip_rel: &[usize],
+    hook_fn: usize,
+    orig: &AtomicUsize,
+    report: &mut InstallReport,
+) {
+    let target = base + rva;
+    let tier = hook_policy::tier_for_rva(rva);
+    let chainable = tier == hook_policy::HookTier::Coexist;
+    let pristine = rva::check_bytes(target, entry);
+
+    let mut result = if pristine {
+        bbc_mods::host::detour_rip(target, entry, rip_rel, hook_fn, orig)
+    } else if chainable && bbc_mods::host::chainable_detour_available() {
+        bbc_mods::host::detour_chainable(target, hook_fn, orig)
+    } else {
+        Err(format!("entry bytes changed at +{rva:#x}"))
+    };
+    if result.is_err() && pristine && chainable && bbc_mods::host::chainable_detour_available() {
+        result = bbc_mods::host::detour_chainable(target, hook_fn, orig);
+    }
+
+    match result {
+        Ok(()) => {
+            report.placed += 1;
+            if !pristine {
+                hook_policy::note_coexist_entry();
+                report.chained.push(format!("{name} (+{rva:#x})"));
+                tracing::info!(
+                    "intimacy: front-chained {name} (+{rva:#x}) ahead of foreign trampoline"
+                );
+            }
+        }
+        Err(e) => {
+            if tier == hook_policy::HookTier::Required {
+                tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}");
+                report.failures.push(format!("{name} (+{rva:#x}): {e}"));
+            } else {
+                hook_policy::note_coexist_entry();
+                hook_policy::note_hook_failed(rva);
+                let feature = hook_policy::Feature::from_rva(rva);
+                let hint = feature.map(hook_policy::remediation_hint).unwrap_or("");
+                let label = feature.map(|f| f.label()).unwrap_or("unknown");
+                tracing::warn!(
+                    "intimacy: coexistence feature '{label}' degraded — {name} (+{rva:#x}): {e}; {hint}"
+                );
+                report.degraded.push(format!("{label} ({name} +{rva:#x}): {e}"));
+            }
+        }
+    }
+}
+
 pub fn install(base: usize) -> InstallReport {
     let _ = START_INSTANT.set(Instant::now());
     if let Err(error) = initialize_vise() {
@@ -3298,18 +3375,18 @@ pub fn install(base: usize) -> InstallReport {
             placed: 0,
             total: 0,
             failures: vec![format!("VISE Game UI bridge unavailable: {error}")],
+            chained: Vec::new(),
+            degraded: Vec::new(),
             disabled: false,
         };
     }
     keybinds::init();
+    // Note: 0x04DA4DB0 (crSkeleton::Update / C3) is intentionally left untouched.
+    // Modmee 0.42.7's `st_hook_plan` and Kerosene's bodyshape both gate on that entry's
+    // 16-byte native prologue; even a pass-through detour there makes them refuse to
+    // install their sculpt/fit/bounce pose hook. Our C4 PoseAndUpdateFused hook is the
+    // real scene-pose entry and needs no C3 hook.
     let hooks: &[(&str, usize, &[u8], usize, &AtomicUsize)] = &[
-        (
-            "crSkeleton::Update",
-            RVA_CR_SKELETON_UPDATE,
-            ENTRY_CR_SKELETON_UPDATE,
-            skeleton::hook_skel_update as *const () as usize,
-            &skeleton::ORIG_SKEL_UPDATE,
-        ),
         (
             "crSkeleton::PoseAndUpdateFused",
             RVA_CR_SKELETON_POSE_UPDATE,
@@ -3563,13 +3640,6 @@ pub fn install(base: usize) -> InstallReport {
             &undress::ORIG_APPLY_OUTFIT,
         ),
         (
-            "RVA_UNLOCK (standalone script pump)",
-            RVA_UNLOCK,
-            ENTRY_UNLOCK,
-            undress::hook_unlock as *const () as usize,
-            &undress::ORIG_UNLOCK,
-        ),
-        (
             "UIItemCreator::OnFullRefresh (native Contacts & WhatUp! Mandy injection)",
             RVA_UI_ITEM_CREATOR_FULL_REFRESH,
             ENTRY_UI_ITEM_CREATOR_FULL_REFRESH,
@@ -3622,7 +3692,8 @@ pub fn install(base: usize) -> InstallReport {
 
     let total_hooks = hooks.len() + 2;
     BASE.store(base, Ordering::Release);
-    if let Err(e) = verify_all_entries(base) {
+    hook_policy::reset_for_install();
+    if let Err(e) = rva::verify_all_entries_excluding(base, hook_policy::CONFLICT_RVAS) {
         tracing::warn!(
             "intimacy: entry-byte check failed ({e}) — 0/{total_hooks} hooks placed (different game build?)"
         );
@@ -3630,60 +3701,43 @@ pub fn install(base: usize) -> InstallReport {
             placed: 0,
             total: total_hooks,
             failures: vec![format!("entry-byte check failed: {e}")],
+            chained: Vec::new(),
+            degraded: Vec::new(),
             disabled: false,
         };
     }
 
-    let mut placed = 0usize;
-    let mut failures = Vec::new();
+    let mut report = InstallReport {
+        placed: 0,
+        total: total_hooks,
+        failures: Vec::new(),
+        chained: Vec::new(),
+        degraded: Vec::new(),
+        disabled: false,
+    };
     for &(name, rva, entry, hook_fn, orig) in hooks {
-        match bbc_mods::host::detour(base + rva, entry, hook_fn, orig) {
-            Ok(()) => placed += 1,
-            Err(e) => {
-                tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}");
-                failures.push(format!("{name} (+{rva:#x}): {e}"));
-            }
-        }
+        install_hook(base, name, rva, entry, &[], hook_fn, orig, &mut report);
     }
-    let push_was_hooked = !rva::check_bytes(base + RVA_UI_SCRIPT_EVENT_PUSH, ENTRY_UI_SCRIPT_EVENT_PUSH);
-    match bbc_mods::host::detour(
-        base + RVA_UI_SCRIPT_EVENT_PUSH,
+    install_hook(
+        base,
+        "UIScriptEventMgr::PushEvent",
+        RVA_UI_SCRIPT_EVENT_PUSH,
         ENTRY_UI_SCRIPT_EVENT_PUSH,
+        &[],
         phone::hook_ui_script_event_push as *const () as usize,
         &phone::ORIG_UI_SCRIPT_EVENT_PUSH,
-    ) {
-        Ok(()) => {
-            placed += 1;
-            if push_was_hooked {
-                tracing::info!("intimacy: chained UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}) cleanly ahead of existing detour");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(
-                "intimacy: failed to hook UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}): {e}"
-            );
-            failures.push(format!(
-                "UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}): {e}"
-            ));
-        }
-    }
-    match bbc_mods::host::detour_rip(
-        base + RVA_EVERY_FRAME_STREAM,
+        &mut report,
+    );
+    install_hook(
+        base,
+        "EveryFrameStreamTick",
+        RVA_EVERY_FRAME_STREAM,
         ENTRY_EVERY_FRAME_STREAM,
         RIP_REL_EVERY_FRAME_STREAM,
         undress::hook_every_frame_stream as *const () as usize,
         &undress::ORIG_EVERY_FRAME_STREAM,
-    ) {
-        Ok(()) => placed += 1,
-        Err(e) => {
-            tracing::warn!(
-                "intimacy: failed to hook EveryFrameStreamTick (+{RVA_EVERY_FRAME_STREAM:#x}): {e}"
-            );
-            failures.push(format!(
-                "EveryFrameStreamTick (+{RVA_EVERY_FRAME_STREAM:#x}): {e}"
-            ));
-        }
-    }
+        &mut report,
+    );
 
     phone::register_labels();
     fappages::register_labels();
@@ -3693,12 +3747,12 @@ pub fn install(base: usize) -> InstallReport {
     // Vtable slots are a process-wide side effect: never install them when a required
     // inline hook failed and init is about to abort (abort_plugin_init -> shutdown restores
     // them anyway, but avoiding the write removes the window entirely).
-    let (pad_ok, ds_trig_ok) = if failures.is_empty() {
+    let (pad_ok, ds_trig_ok) = if report.failures.is_empty() {
         dualsense::install_pad_hooks(base)
     } else {
         tracing::warn!(
             "intimacy: skipping DualSense vtable hooks after {} required hook failure(s)",
-            failures.len()
+            report.failures.len()
         );
         (false, false)
     };
@@ -3709,8 +3763,17 @@ pub fn install(base: usize) -> InstallReport {
     let ini_display = bbc_mods::switches::resolved_ini_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "<none>".into());
+    let placed = report.placed;
+    let total_hooks = report.total;
+    let chained = report.chained.len();
+    let degraded = report.degraded.len();
+    let degraded_names: Vec<&str> = hook_policy::degraded_features()
+        .into_iter()
+        .map(|f| f.label())
+        .collect();
     tracing::info!(
-        "intimacy: {placed}/{total_hooks} hooks placed + pad={pad_ok} ds_trig={ds_trig_ok} ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ds_haptics={}, ds_triggers={}, ini={ini_display})",
+        "intimacy: {placed}/{total_hooks} hooks placed ({chained} front-chained, {degraded} coexist-degraded=[{}]) + pad={pad_ok} ds_trig={ds_trig_ok} ({pack_count} animation pack(s) ready, enabled={}, phone={}, fappages={}, pester={}, ds_haptics={}, ds_triggers={}, ini={ini_display})",
+        degraded_names.join(", "),
         is_enabled(),
         phone::enabled(),
         fappages::is_enabled(),
@@ -3718,12 +3781,7 @@ pub fn install(base: usize) -> InstallReport {
         HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
         DS_TRIGGERS_ON.load(Ordering::Acquire),
     );
-    InstallReport {
-        placed,
-        total: total_hooks,
-        failures,
-        disabled: false,
-    }
+    report
 }
 
 /// Stops process-owned input resources before a managed plugin module unloads.

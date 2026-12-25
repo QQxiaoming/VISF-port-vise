@@ -243,7 +243,7 @@
 
 | INI Action | 默认键鼠 | 默认手柄 | 功能 |
 |---|---|---|---|
-| `open_modal` | F5 | 未绑定 | 附近伙伴打开选择框/开发入口 |
+| `open_modal` | F11 | 未绑定 | 附近伙伴打开选择框/开发入口（避开 Modmee 的 F5 与 LARP/VODKA 的 F5–F10） |
 | `quick_start` | F8 | LB + D-Pad Up | 附近伙伴直接开始/重放场景 |
 | `spend_time` | 未绑定（原生 Y/F） | 未绑定（原生 Y） | 自定义覆盖/补充原生提示 |
 | `send_home` | 未绑定（原生 X/Space） | B / Circle | 自定义覆盖/补充原生提示；组合键可随时送走 |

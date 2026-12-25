@@ -517,7 +517,9 @@ impl Bindings {
     pub fn for_preset(preset: Preset) -> Self {
         let mut keys = [KeyPair::NONE; Action::ALL.len()];
         // Core actions (Default)
-        keys[Action::OpenModal.idx()] = KeyPair::single(0x74); // F5
+        // F11 avoids Modmee's F5 editor key, LARP/VODKA's F5-F10 emulator keys, Kerosene's F4
+        // menu, and VODKA-Safe's F7/F10 exclusion.
+        keys[Action::OpenModal.idx()] = KeyPair::single(0x7A); // F11
         keys[Action::QuickStart.idx()] = KeyPair::single(0x77); // F8
         keys[Action::EndScene.idx()] = KeyPair::single(0x08); // Backspace
         // Bootycall hangout prompts: None = use the Xbox title native CUiPrompt button ([Y/F] and [X/R]);
@@ -627,14 +629,18 @@ impl Bindings {
     }
 
     fn migrate_legacy_conflicting_defaults(&mut self) -> bool {
-        let mut legacy = Self::for_preset(Preset::Default);
-        legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
-        legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
-        if self.keys != legacy.keys {
+        // Old default (F5) collided with Modmee's F5 editor key; the pre-F5 legacy default
+        // (F7 + Backspace/F10) collided with LARP's first-person key and VODKA-Safe's exclusion.
+        let mut old_default = Self::for_preset(Preset::Default);
+        old_default.keys[Action::OpenModal.idx()] = KeyPair::single(0x74); // F5
+        let mut older_legacy = Self::for_preset(Preset::Default);
+        older_legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
+        older_legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
+        if self.keys != old_default.keys && self.keys != older_legacy.keys {
             return false;
         }
-        self.keys[Action::OpenModal.idx()] = KeyPair::single(0x74);
-        self.keys[Action::EndScene.idx()] = KeyPair::single(0x08);
+        self.keys[Action::OpenModal.idx()] = KeyPair::single(0x7A); // F11
+        self.keys[Action::EndScene.idx()] = KeyPair::single(0x08); // Backspace
         self.preset = Preset::Default;
         true
     }
@@ -1618,12 +1624,12 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x7A),                    // F11
     ];
     const OPEN_MODAL: &[KeyPair] = &[
-        KeyPair::single(0x76),                    // F7
-        KeyPair::single(0x74),                    // F5
-        KeyPair::combo(VK_MENU, b'M' as i32),     // Alt+M
-        KeyPair::combo(VK_CONTROL, b'M' as i32),  // Ctrl+M
         KeyPair::single(0x7A),                    // F11
         KeyPair::single(0x7B),                    // F12
+        KeyPair::combo(VK_MENU, b'M' as i32),     // Alt+M
+        KeyPair::combo(VK_CONTROL, b'M' as i32),  // Ctrl+M
+        KeyPair::single(0x76),                    // F7
+        KeyPair::single(0x74),                    // F5
         KeyPair::single(0x2D),                    // Insert
         KeyPair::NONE,
     ];
@@ -2222,10 +2228,15 @@ mod tests {
             Bindings::for_preset(Preset::Tkl).keys
         );
 
-        let mut legacy = Bindings::for_preset(Preset::Default);
-        legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76);
-        legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79);
-        let migrated = Bindings::parse_ini(&legacy.to_ini());
+        let mut old_default = Bindings::for_preset(Preset::Default);
+        old_default.keys[Action::OpenModal.idx()] = KeyPair::single(0x74); // F5
+        let migrated = Bindings::parse_ini(&old_default.to_ini());
+        assert_eq!(migrated, Bindings::for_preset(Preset::Default));
+
+        let mut older_legacy = Bindings::for_preset(Preset::Default);
+        older_legacy.keys[Action::OpenModal.idx()] = KeyPair::single(0x76); // F7
+        older_legacy.keys[Action::EndScene.idx()] = KeyPair::dual(0x08, 0x79); // Backspace, F10
+        let migrated = Bindings::parse_ini(&older_legacy.to_ini());
         assert_eq!(migrated, Bindings::for_preset(Preset::Default));
 
         // TKL preset has zero Numpad keys.
@@ -2271,6 +2282,18 @@ mod tests {
         // PlayStation aliases parse cleanly too.
         assert_eq!(PadBind::parse_ini("L1+Triangle"), Some(PadBind::combo(gamepad::BTN_LB, gamepad::BTN_Y)));
         assert_eq!(PadBind::parse_ini("R2+Circle"), Some(PadBind::combo(gamepad::BTN_RT, gamepad::BTN_B)));
+    }
+
+    #[test]
+    fn default_modal_key_avoids_modmee_and_runner_hotkeys() {
+        for p in [Preset::Default, Preset::Tkl, Preset::VodkaSafe, Preset::VodkaTkl] {
+            let b = Bindings::for_preset(p);
+            assert_eq!(b.get(Action::OpenModal), KeyPair::single(0x7A), "preset {p:?}");
+            assert_ne!(b.get(Action::OpenModal).0.key, 0x74, "preset {p:?} bound F5 (Modmee)");
+            assert_ne!(b.get(Action::OpenModal).0.key, 0x76, "preset {p:?} bound F7 (LARP/VODKA)");
+            assert_ne!(b.get(Action::OpenModal).0.key, 0x79, "preset {p:?} bound F10 (LARP/VODKA)");
+        }
+        assert_eq!(Bindings::pad_defaults(false)[PadAction::OpenModal.idx()], PadBind::NONE);
     }
 
     #[test]

@@ -782,8 +782,12 @@ struct PairedAnimReq {
     dispatched: bool,
     lock_warning_reported: bool,
     playback_check_at_ms: u64,
+    retry_at_ms: u64,
     playback_retries_remaining: u8,
     attempts_remaining: usize,
+    /// Once the first playback check confirmed both actors, `playback_check_at_ms` becomes a
+    /// periodic watchdog so any mid-dance dropout is re-dispatched immediately.
+    confirmed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -802,6 +806,20 @@ fn lap_playback_result(female: Option<bool>, male: Option<bool>, retries: u8) ->
     } else {
         LapPlaybackResult::Unknown
     }
+}
+
+/// Periodic watchdog check: a confirmed paired clip is healthy only while BOTH actors are still
+/// playing it. A `None` state (task interrupted / animation ended) counts as a dropout.
+fn lap_watchdog_ok(female: Option<bool>, male: Option<bool>) -> bool {
+    female == Some(true) && male == Some(true)
+}
+
+/// Picks a known-good paired move to fall back to when one actor cannot confirm a clip.
+fn lap_fallback_move_idx(last_confirmed: Option<usize>, current: usize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    last_confirmed.unwrap_or_else(|| current + 1) % len
 }
 
 #[derive(Clone, Copy)]
@@ -936,6 +954,8 @@ struct StripClubState {
     pending_force_fade_in: bool,
     clock_out_after_booth_exit: bool,
     lap_move_idx: usize,
+    lap_last_confirmed_idx: Option<usize>,
+    lap_fallback_tries: u8,
     lap_strip: LapStripStage,
     lap_started_ms: u64,
     lap_nudge_pos: Vec3,
@@ -1041,6 +1061,8 @@ impl StripClubState {
             pending_force_fade_in: false,
             clock_out_after_booth_exit: false,
             lap_move_idx: 0,
+            lap_last_confirmed_idx: None,
+            lap_fallback_tries: 0,
             lap_strip: LapStripStage::ShiftOutfit,
             lap_started_ms: 0,
             lap_nudge_pos: Vec3::ZERO,
@@ -1891,6 +1913,8 @@ pub fn start_apartment_lap_dance(
     st.booth_return_backup = None;
     st.booth_fade_stage = BoothFadeStage::Done;
     st.lap_move_idx = 0;
+    st.lap_last_confirmed_idx = None;
+    st.lap_fallback_tries = 0;
     st.lap_strip = LapStripStage::ShiftOutfit;
     st.lap_started_ms = now;
     st.lap_nudge_pos = Vec3::ZERO;
@@ -2315,8 +2339,10 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
         dispatched: false,
         lock_warning_reported: false,
         playback_check_at_ms: 0,
-        playback_retries_remaining: 1,
+        retry_at_ms: 0,
+        playback_retries_remaining: 2,
         attempts_remaining: LAP_DANCE_MOVES.len(),
+        confirmed: false,
     });
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
@@ -2438,6 +2464,11 @@ fn stop_lap_dance_locks_inner(st: &mut StripClubState, player: usize, teleport_t
                 let cpos = entity_world_pos(client).unwrap_or(ppos);
                 undress::request_pole_unlock(client, cpos, entity_yaw(client));
             }
+        }
+        // STOP_ANIM_TASK blends out the paired clip but can leave the male customer in the last
+        // seated pose; force MOTIONSTATE_IDLE at the same tid==0 barrier so he stands back up.
+        if client != 0 {
+            undress::request_force_idle_motion(client);
         }
     } else {
         // Seamless VISF handoff: clear position locks cleanly without teleporting away so
@@ -4193,7 +4224,7 @@ pub fn tick_frame(
 }
 
 // ============================================================================
-// Script-Thread Pump (Called Under `RVA_NATIVES_LOCK` Inside `undress::hook_unlock`)
+// Script-Thread Pump (Called Under `RVA_NATIVES_LOCK` Inside `undress::pump_under_natives_lock`)
 // ============================================================================
 
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
@@ -5115,7 +5146,42 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 8) Stream & dispatch synchronized paired `1m_1f` native VIP lap dance clips on BOTH peds!
     if let Some(mut req) = st.lap_anim_req {
-        if !req.dispatched {
+        if req.retry_at_ms != 0 {
+            // Give the engine time to flush the previous clip's task tree before re-dispatching;
+            // a 22ms immediate retry cannot clear a seated male root-motion task.
+            if now_ms < req.retry_at_ms {
+                st.lap_anim_req = Some(req);
+            } else {
+                req.retry_at_ms = 0;
+                req.dispatched = false;
+                req.requested_ms = now_ms;
+                let player = local_player_ped().unwrap_or(0);
+                let client = st.client_ped;
+                if let Some(seat) = st.active_vip_seat {
+                    let ((m_pos, m_yaw), (f_pos, f_yaw)) = compute_lap_pair_transforms(
+                        &seat,
+                        st.lap_move_idx,
+                        st.lap_nudge_pos,
+                        st.lap_nudge_yaw,
+                    );
+                    if client != 0 {
+                        undress::request_pole_move(client, m_pos, m_yaw);
+                    }
+                    if player != 0 {
+                        undress::request_pole_move(player, f_pos, f_yaw);
+                    }
+                }
+                unsafe {
+                    if is_ped_live(player) {
+                        let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                    }
+                    if is_ped_live(client) {
+                        let _ = clear_ped_tasks_primary_locked(client, true, true, true, true);
+                    }
+                }
+                st.lap_anim_req = Some(req);
+            }
+        } else if !req.dispatched {
             let player = local_player_ped().unwrap_or(0);
             let client = st.client_ped;
             let locks_ready =
@@ -5247,8 +5313,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         dispatched: false,
                         lock_warning_reported: false,
                         playback_check_at_ms: 0,
-                        playback_retries_remaining: 1,
+                        retry_at_ms: 0,
+                        playback_retries_remaining: 2,
                         attempts_remaining: rem,
+                        confirmed: false,
                     });
                 } else {
                     tracing::warn!("intimacy[club]: no paired lap dance clip could be started");
@@ -5267,10 +5335,41 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 req.label, req.dict_hash, req.clip_f_hash, req.clip_m_hash, st.client_ped,
                 ped_model_key64(st.client_ped)
             );
-            match lap_playback_result(female_playing, male_playing, req.playback_retries_remaining) {
+            if req.confirmed {
+                // Watchdog: after a clip was confirmed, a clothing request, ambient task or
+                // physics tick can still interrupt one actor mid-move. Re-dispatch the same clip
+                // immediately rather than leaving the customer visibly fidgeting until the next move.
+                if lap_watchdog_ok(female_playing, male_playing) {
+                    req.playback_check_at_ms = now_ms.saturating_add(700);
+                    st.lap_anim_req = Some(req);
+                } else {
+                    tracing::info!(
+                        "intimacy[club-lap-diag]: mid-dance animation dropout on '{}' (female={female_playing:?}, male={male_playing:?}) -> re-dispatching",
+                        req.label
+                    );
+                    unsafe {
+                        if is_ped_live(player) {
+                            let _ = stop_anim_task_locked(player, req.dict_hash, req.clip_f_hash, -4.0);
+                        }
+                        if is_ped_live(st.client_ped) {
+                            let _ = stop_anim_task_locked(st.client_ped, req.dict_hash, req.clip_m_hash, -4.0);
+                        }
+                    }
+                    req.confirmed = false;
+                    req.playback_retries_remaining = 2;
+                    req.retry_at_ms = now_ms.saturating_add(350);
+                    req.dispatched = false;
+                    req.playback_check_at_ms = 0;
+                    st.lap_anim_req = Some(req);
+                }
+            } else {
+                match lap_playback_result(female_playing, male_playing, req.playback_retries_remaining) {
                 LapPlaybackResult::Confirmed => {
                     undress::request_toast("LAP DANCE", req.label, 2.5);
-                    req.playback_check_at_ms = 0;
+                    st.lap_last_confirmed_idx = Some(st.lap_move_idx);
+                    st.lap_fallback_tries = 0;
+                    req.confirmed = true;
+                    req.playback_check_at_ms = now_ms.saturating_add(700);
                     st.lap_anim_req = Some(req);
                 }
                 LapPlaybackResult::Retry | LapPlaybackResult::Failed => {
@@ -5285,11 +5384,44 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                     st.lap_active_anim = None;
                     if retry {
-                        tracing::warn!("intimacy[club]: paired lap animation missing on an actor; stopping both and retrying once");
+                        tracing::warn!(
+                            "intimacy[club]: paired lap animation missing on an actor; stopping both and scheduling retry ({} left)",
+                            req.playback_retries_remaining - 1
+                        );
                         req.playback_retries_remaining -= 1;
+                        req.retry_at_ms = now_ms.saturating_add(350);
                         req.dispatched = false;
                         req.playback_check_at_ms = 0;
                         st.lap_anim_req = Some(req);
+                    } else if st.lap_fallback_tries < 2 {
+                        // Never leave the customer un-animated mid-dance: fall back to the last
+                        // confirmed paired move (or skip the broken move) with a clean re-seat.
+                        let fallback = lap_fallback_move_idx(
+                            st.lap_last_confirmed_idx,
+                            st.lap_move_idx,
+                            LAP_DANCE_MOVES.len(),
+                        );
+                        tracing::warn!(
+                            "intimacy[club]: paired lap animation '{}' failed after retry; falling back to move #{}",
+                            req.label, fallback
+                        );
+                        st.lap_fallback_tries = st.lap_fallback_tries.saturating_add(1);
+                        st.lap_move_idx = fallback;
+                        if let Some(seat) = st.active_vip_seat {
+                            let ((m_pos, m_yaw), (f_pos, f_yaw)) = compute_lap_pair_transforms(
+                                &seat,
+                                fallback,
+                                st.lap_nudge_pos,
+                                st.lap_nudge_yaw,
+                            );
+                            if st.client_ped != 0 {
+                                undress::request_pole_move(st.client_ped, m_pos, m_yaw);
+                            }
+                            if player != 0 {
+                                undress::request_pole_move(player, f_pos, f_yaw);
+                            }
+                        }
+                        queue_lap_move_anim(&mut st, now_ms);
                     } else {
                         tracing::warn!("intimacy[club]: paired lap animation failed after retry; stopped both actors");
                         undress::request_toast("PRIVATE DANCE", "Private dance animation was not confirmed on both actors.", 4.5);
@@ -5301,6 +5433,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     undress::request_toast("PRIVATE DANCE", "Private dance animation was not confirmed on both actors.", 4.5);
                     req.playback_check_at_ms = 0;
                     st.lap_anim_req = Some(req);
+                }
                 }
             }
         }
@@ -5710,6 +5843,20 @@ mod tests {
         assert_eq!(lap_playback_result(Some(true), Some(false), 0), LapPlaybackResult::Failed);
         assert_eq!(lap_playback_result(None, Some(true), 1), LapPlaybackResult::Unknown);
         assert_eq!(lap_playback_result(None, Some(false), 1), LapPlaybackResult::Retry);
+        assert_eq!(
+            lap_fallback_move_idx(Some(0), 2, LAP_DANCE_MOVES.len()),
+            0,
+            "failed rear move falls back to the last confirmed front move"
+        );
+        assert_eq!(
+            lap_fallback_move_idx(None, 2, LAP_DANCE_MOVES.len()),
+            3,
+            "without a confirmed move, skip the broken one"
+        );
+        assert!(lap_watchdog_ok(Some(true), Some(true)));
+        assert!(!lap_watchdog_ok(Some(true), None));
+        assert!(!lap_watchdog_ok(None, Some(true)));
+        assert!(!lap_watchdog_ok(Some(false), Some(true)));
     }
 
     #[test]

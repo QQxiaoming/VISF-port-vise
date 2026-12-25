@@ -10,7 +10,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 /// trampoline to the original in `original`.
 pub type DetourFn = fn(target: usize, entry: &[u8], rip_rel: &[usize], hook: usize, original: &AtomicUsize) -> Result<(), String>;
 
+/// Optional chainable detour: like `DetourFn`, but only accepted when `target` already holds a
+/// pure jump trampoline installed by another plugin. The host must chain *in front* of that
+/// trampoline and point `original` at a trampoline reproducing the foreign jump, so both plugins
+/// observe the call. Used for coexistence with Modmee / Villain Wear / AnimPoseBridge, whose
+/// hook sites overlap ours and whose VISE `register_hook` API does not support chaining.
+pub type ChainableDetourFn =
+    fn(target: usize, hook: usize, original: &AtomicUsize) -> Result<(), String>;
+
 static DETOUR: OnceLock<DetourFn> = OnceLock::new();
+static CHAINABLE_DETOUR: OnceLock<ChainableDetourFn> = OnceLock::new();
 static TITLE_TLS_INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
 static VISE_MANAGED_HOOKS: AtomicBool = AtomicBool::new(false);
 
@@ -20,6 +29,16 @@ pub fn set_detour(detour: DetourFn) {
 }
 
 /// Marks hooks as owned by VISE, whose hook API deliberately does not support chaining.
+/// Stores the host's chainable detour helper, if it supports coexistence front-chaining.
+pub fn set_chainable_detour(detour: ChainableDetourFn) {
+    let _ = CHAINABLE_DETOUR.set(detour);
+}
+
+/// Returns whether the host can chain in front of a foreign jump trampoline.
+pub fn chainable_detour_available() -> bool {
+    CHAINABLE_DETOUR.get().is_some()
+}
+
 pub fn set_vise_managed_hooks(enabled: bool) {
     VISE_MANAGED_HOOKS.store(enabled, Ordering::Release);
 }
@@ -56,6 +75,15 @@ pub fn detour_rip(
     match DETOUR.get() {
         Some(d) => d(target, entry, rip_rel, hook, original),
         None => Err("no detour helper was given (bbc_mods::host::set_detour)".to_owned()),
+    }
+}
+
+/// Installs a chainable detour in front of a foreign plugin's pure jump trampoline.
+/// Fails cleanly when the host does not provide chainable support or the entry is not a trampoline.
+pub fn detour_chainable(target: usize, hook: usize, original: &AtomicUsize) -> Result<(), String> {
+    match CHAINABLE_DETOUR.get() {
+        Some(d) => d(target, hook, original),
+        None => Err("host has no chainable detour helper".to_owned()),
     }
 }
 

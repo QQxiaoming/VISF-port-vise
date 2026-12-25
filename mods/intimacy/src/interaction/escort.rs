@@ -66,8 +66,9 @@ use crate::rva::{
     is_ped_task_active,
     is_ped_task_active_in_primary_tree,
     is_script_task_active_locked, is_vehicle_live, local_player_ped, ped_current_vehicle,
-    ped_gender_debug, play_text_alert_sound, probe_world_ray, refresh_native_hud_cash_locked,
-    remove_native_blip_locked, remove_ped_from_group_locked, request_anim_dict_locked,
+    ped_gender_debug, play_text_alert_sound, probe_world_ray, queue_destroy_entity_locked,
+    refresh_native_hud_cash_locked, remove_native_blip_locked, remove_ped_from_group_locked,
+    request_anim_dict_locked,
     script_cam_configure_locked, script_cam_create_locked, script_cam_destroy_locked,
     script_cam_exists_locked, script_cam_render_locked, script_cam_set_active_locked,
     set_entity_coords_locked, set_group_formation_locked, set_group_separation_range_locked,
@@ -75,6 +76,7 @@ use crate::rva::{
     set_native_objective_text, set_ped_as_group_member_locked,
     set_ped_blocking_non_temp_events_locked, set_ped_config_flag_locked,
     set_ped_into_vehicle_locked, set_ped_never_leaves_group_locked, set_ped_passenger_opt_locked,
+    set_ped_visible_locked,
     set_vehicle_exclusive_driver_locked, set_vehicle_individual_door_lock_locked,
     set_vehicle_lock_flag_locked, snapshot_player_cash_locked, spawn_world_ped_stock_locked,
     stop_anim_task_locked, task_combat_ped_locked, task_enter_vehicle_locked,
@@ -129,6 +131,51 @@ fn client_entry_needs_abort(
     native_entering: bool,
 ) -> bool {
     must_stay_on_foot && !in_original_vehicle && (script_entering || native_entering)
+}
+
+/// True once a client vehicle has pulled up / parked close enough for him to step out.
+/// The 48 m stopped-car branch matches `scan_nearby_parked_client_car`'s spawn radius: a
+/// companion spawned into an already-parked car whose `TASK_VEHICLE_DRIVE_TO_COORD` never
+/// moves the car must still reach `ClientWalkingToPlayer` instead of timing out in-car.
+fn client_approaching_pulled_over(
+    d2: f32,
+    elapsed_ms: u64,
+    still_ms: u64,
+    now_ms: u64,
+) -> bool {
+    if d2 <= 15.0 || (d2 <= 32.0 && elapsed_ms >= 4_000) {
+        return true;
+    }
+    let stopped = still_ms != 0 && now_ms.saturating_sub(still_ms) >= 1_000;
+    d2 <= 48.0 && stopped && elapsed_ms >= 2_500
+}
+
+/// `TASK_LEAVE_VEHICLE` status 0/1 means pending/running. Only honor it as an in-flight
+/// exit for a short grace window after our own command: a stuck leave task must never
+/// permanently suppress retries and trap the client inside his car.
+fn client_leave_should_retry(
+    elapsed_ms: u64,
+    since_last_cmd_ms: u64,
+    cmd_sent: bool,
+    leaving_task_active: bool,
+) -> bool {
+    if !cmd_sent {
+        return true;
+    }
+    if leaving_task_active && since_last_cmd_ms < 2_500 {
+        return false;
+    }
+    let min_interval = if elapsed_ms >= 3_000 { 1_800 } else { 2_800 };
+    since_last_cmd_ms >= min_interval
+}
+
+/// Escalate to the warp exit flag quickly if the normal door exit hangs.
+fn client_leave_warp_flag(elapsed_ms: u64) -> u32 {
+    if elapsed_ms >= 3_000 {
+        CLIENT_LEAVE_VEHICLE_WARP_FLAG
+    } else {
+        0
+    }
 }
 
 fn client_boarding_seat(
@@ -2059,6 +2106,8 @@ struct EscortState {
     street_client_binding: Option<StreetClientBinding>,
     client_configured: bool,
     client_exited_car_cmd_sent: bool,
+    /// One-shot last-resort unstuck exit when repeated `TASK_LEAVE_VEHICLE` fail.
+    client_force_exit_done: bool,
     taxi_ride_flags_applied: bool,
     driver_door_locked: bool,
     client_enter_task_active: bool,
@@ -2172,6 +2221,7 @@ impl EscortState {
             street_client_binding: None,
             client_configured: false,
             client_exited_car_cmd_sent: false,
+            client_force_exit_done: false,
             taxi_ride_flags_applied: false,
             driver_door_locked: false,
             client_enter_task_active: false,
@@ -3809,6 +3859,7 @@ fn client_is_pre_negotiation(phase: SolicitPhase) -> bool {
 fn bind_street_client(st: &mut EscortState, player: usize, ped: usize, vehicle: usize) {
     st.client_ped = ped;
     st.client_veh = vehicle;
+    st.client_force_exit_done = false;
     st.street_client_binding = Some(StreetClientBinding {
         player,
         ped,
@@ -5200,10 +5251,12 @@ pub fn tick_frame(
                         st.car_still_since_ms = 0;
                     }
                 }
-                let already_stopped_nearby = d2 <= 32.0
-                    && st.car_still_since_ms != 0
-                    && now.saturating_sub(st.car_still_since_ms) >= 1_200
-                    && elapsed >= 2_500;
+                let already_stopped_nearby = client_approaching_pulled_over(
+                    d2,
+                    elapsed,
+                    st.car_still_since_ms,
+                    now,
+                );
                 let client_on_foot = ped_current_vehicle(st.client_ped).is_none();
                 let exited_early = client_on_foot
                     && elapsed >= 2_500
@@ -5227,11 +5280,7 @@ pub fn tick_frame(
                     return;
                 }
 
-                if d2 <= 15.0
-                    || (d2 <= 32.0 && elapsed >= 5_500)
-                    || already_stopped_nearby
-                    || exited_early
-                {
+                if already_stopped_nearby || exited_early {
                     let cpos = entity_world_pos(st.client_ped).unwrap_or(vpos);
                     let (wpos, wyaw) = compute_client_walk_approach(ppos, cpos);
                     st.walk_target_pos = wpos;
@@ -5259,8 +5308,10 @@ pub fn tick_frame(
                     );
                     HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 } else if elapsed >= 24_000 || d2 > 115.0 {
-                    tracing::info!(
-                        "intimacy[escort]: approaching client timed out/left at dist={d2:.1}m -> releasing"
+                    tracing::warn!(
+                        "intimacy[escort]: approaching client timed out/left at dist={d2:.1}m elapsed={elapsed}ms still_since={} on_foot={} -> releasing",
+                        st.car_still_since_ms,
+                        ped_current_vehicle(st.client_ped).is_none()
                     );
                     release_client_inner(&mut st, true, now);
                     st.solicit = if st.dance_mode == DanceMode::StreetTwerk {
@@ -6168,7 +6219,7 @@ fn compute_desired_prompts(
 }
 
 // ============================================================================
-// Script-Thread Pump (Runs Inside `undress::hook_unlock` Under `RVA_NATIVES_LOCK`)
+// Script-Thread Pump (Runs Inside `undress::pump_under_natives_lock` Under `RVA_NATIVES_LOCK`)
 // ============================================================================
 
 /// Executes all the Xbox title script-thread operations (anim dict streaming, `TASK_SCRIPTED_ANIMATION`,
@@ -6303,8 +6354,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         if has_look_loaded(model_idx, &l) {
                             look_ready = true;
                         } else {
+                            // Actively stream the exact look on the frame-boundary hook. A
+                            // residency-only check never loads it, so `CreatePedDirect` fell back
+                            // to an unloaded stock look (`mode=0x06`) and spawned an invisible ped.
                             st.spawn_look_request_id =
-                                undress::request_preload_look(model_idx, l);
+                                undress::request_load_look(model_idx, l);
                             st.spawn_look_wait_ms = 0;
                         }
                     } else {
@@ -6324,9 +6378,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         }
                     } else if has_look_loaded(model_idx, &l) {
                         look_ready = true;
-                    } else if now_ms.saturating_sub(st.spawn_look_wait_ms) >= 1_500 {
+                    } else if now_ms.saturating_sub(st.spawn_look_wait_ms) >= 4_000 {
                         tracing::warn!(
-                            "intimacy[escort]: exact look remained unloaded for 1.5s; using native stock look"
+                            "intimacy[escort]: exact look {:#010x} remained unloaded for 4s on model_idx={model_idx}; using native stock look",
+                            u32::from_le_bytes([l[0], l[1], l[2], l[3]])
                         );
                         st.spawn_look12 = None;
                         look_ready = true;
@@ -6343,11 +6398,44 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             spawn_world_ped_stock_locked(model_idx, spawn_pt, vyaw, st.spawn_look12)
                         } {
                             let unlocked = unsafe { unlock_vehicle_doors_locked(target_veh) };
-                            let seated =
+                            let mut seated =
                                 unsafe { set_ped_into_vehicle_locked(ped, target_veh, -1) };
+                            if !seated {
+                                seated = ped_current_vehicle(ped) == Some(target_veh)
+                                    || unsafe {
+                                        task_enter_vehicle_locked(
+                                            ped,
+                                            target_veh,
+                                            8_000,
+                                            -1,
+                                            1.0,
+                                            0x1000,
+                                        )
+                                    };
+                            }
+                            if !seated {
+                                // A ped left standing outside the car can never drive to the
+                                // curb or be recognized as the client -> decline this car.
+                                unsafe { queue_destroy_entity_locked(ped) };
+                                st.declined_vehs
+                                    .push((target_veh, now_ms.saturating_add(12_000)));
+                                st.spawn_target_veh = 0;
+                                st.spawn_roster_idx = st.spawn_roster_idx.wrapping_add(1);
+                                st.solicit = SolicitPhase::Soliciting;
+                                st.client_entered_phase_ms = now_ms;
+                                tracing::warn!(
+                                    "intimacy[escort]: spawned companion '{}' could not enter veh={target_veh:#x} -> declining car and rescanning",
+                                    arch.name
+                                );
+                                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                                return;
+                            }
                             let (rb, ra, blk) =
                                 unsafe { configure_escort_client_ped_locked(ped, true) };
                             unsafe {
+                                // Clear any stale module-15 hide bit left on a recycled CPed slot
+                                // (e.g. a previously stashed club dancer) so the client renders.
+                                set_ped_visible_locked(ped, true);
                                 let _ = set_ped_config_flag_locked(ped, 180, false);
                             }
                             undress::set_protected_escort_entities(ped, target_veh);
@@ -6915,8 +7003,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     .map(|pp| pp.dist_2d(vp))
             });
             tracing::info!(
-                "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} native_enter={native_enter} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
+                "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} client_visible={} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} native_enter={native_enter} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
                 st.solicit,
+                entity_is_visible(c_ped),
                 now_ms.saturating_sub(st.client_entered_phase_ms),
                 st.client_on_foot_hold_until_ms,
                 st.last_drive_cmd_ms,
@@ -7047,30 +7136,61 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         let car_slow = st.car_still_since_ms != 0
                             && now_ms.saturating_sub(st.car_still_since_ms) >= 350;
                         let elapsed = now_ms.saturating_sub(st.client_entered_phase_ms);
-                        let ready_to_exit = car_slow || elapsed >= 1_600;
+                        let ready_to_exit = car_slow || elapsed >= 1_200;
+                        let since_last_cmd = now_ms.saturating_sub(st.last_drive_cmd_ms);
                         if ready_to_exit
-                            && !leaving_vehicle
-                            && (!st.client_exited_car_cmd_sent
-                                || now_ms.saturating_sub(st.last_drive_cmd_ms) >= 2_800)
+                            && client_leave_should_retry(
+                                elapsed,
+                                since_last_cmd,
+                                st.client_exited_car_cmd_sent,
+                                leaving_vehicle,
+                            )
                         {
-                            let flags = if elapsed >= 7_000 {
-                                CLIENT_LEAVE_VEHICLE_WARP_FLAG
-                            } else {
-                                0
-                            };
+                            let flags = client_leave_warp_flag(elapsed);
                             st.client_exited_car_cmd_sent = true;
                             st.last_drive_cmd_ms = now_ms;
                             let ok = unsafe {
                                 let _ = unlock_vehicle_doors_locked(c_veh);
                                 let _ = set_vehicle_lock_flag_locked(c_veh, 44, false);
                                 let _ = set_vehicle_exclusive_driver_locked(c_veh, None, 0);
-                                let _ =
-                                    clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
+                                if flags != 0 {
+                                    let _ = clear_ped_tasks_real_locked(c_ped);
+                                } else {
+                                    let _ =
+                                        clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
+                                }
                                 task_leave_vehicle_locked(c_ped, c_veh, flags)
                             };
                             tracing::info!(
-                                "intimacy[escort]: TASK_LEAVE_VEHICLE client={c_ped:#x} veh={c_veh:#x} flags={flags:#x} elapsed={elapsed}ms ok={ok}"
+                                "intimacy[escort]: TASK_LEAVE_VEHICLE client={c_ped:#x} veh={c_veh:#x} flags={flags:#x} elapsed={elapsed}ms leave_task={leaving_vehicle} ok={ok}"
                             );
+                        }
+                        // Last-resort unstuck: a ped whose leave task is wedged (locked door,
+                        // moving car, blocked navmesh) must not stall the encounter.
+                        if elapsed >= 8_000
+                            && !st.client_force_exit_done
+                            && ped_current_vehicle(c_ped) == Some(c_veh)
+                        {
+                            st.client_force_exit_done = true;
+                            if let Some((_, right, _, vpos)) = entity_basis_and_pos(c_veh) {
+                                let exit_pos = Vec3::new(
+                                    vpos.x - right.x * 1.6,
+                                    vpos.y - right.y * 1.6,
+                                    vpos.z + PED_STANDING_HALF_HEIGHT,
+                                );
+                                unsafe {
+                                    let _ = clear_ped_tasks_real_locked(c_ped);
+                                    let _ = unlock_vehicle_doors_locked(c_veh);
+                                    set_entity_coords_locked(c_ped, exit_pos, entity_yaw(c_veh));
+                                }
+                                st.last_drive_cmd_ms = 0;
+                                tracing::warn!(
+                                    "intimacy[escort]: forced stuck client out of vehicle ped={c_ped:#x} veh={c_veh:#x} elapsed={elapsed}ms -> ({:.1},{:.1},{:.1})",
+                                    exit_pos.x,
+                                    exit_pos.y,
+                                    exit_pos.z
+                                );
+                            }
                         }
                     }
                 } else {
@@ -7525,7 +7645,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // Clear HAS_SCRIPT_WORK only when completely idle and all hook_unlock queues drained.
+    // Clear HAS_SCRIPT_WORK only when completely idle and all pump_under_natives_lock queues drained.
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
     let still_busy = st.prompts_dirty
@@ -7798,6 +7918,27 @@ mod tests {
             dance_outfit_recovery(false, true, false),
             DanceOutfitRecovery::None
         );
+    }
+
+    #[test]
+    fn parked_client_car_within_spawn_radius_reaches_exit_phase() {
+        // A companion spawned into an empty parked car 40m away whose drive-to-curb task
+        // never moves the car must still be allowed to step out.
+        assert!(client_approaching_pulled_over(40.0, 3_000, 2_000, 3_500));
+        assert!(!client_approaching_pulled_over(40.0, 1_000, 0, 1_000));
+        assert!(!client_approaching_pulled_over(52.0, 10_000, 9_000, 10_000));
+        assert!(client_approaching_pulled_over(30.0, 4_000, 0, 4_000));
+    }
+
+    #[test]
+    fn stuck_leave_vehicle_task_never_blocks_retries() {
+        // First command sent, leave task fresh -> honor it briefly.
+        assert!(!client_leave_should_retry(1_200, 400, true, true));
+        // Same task stuck past the grace window -> retry with warp flag.
+        assert!(client_leave_should_retry(3_500, 2_600, true, true));
+        assert_eq!(client_leave_warp_flag(2_999), 0);
+        assert_eq!(client_leave_warp_flag(3_000), CLIENT_LEAVE_VEHICLE_WARP_FLAG);
+        assert!(client_leave_should_retry(0, 0, false, false));
     }
 
     #[test]
@@ -9059,8 +9200,9 @@ use crate::rva::{
     has_look_loaded, is_cellphone_active, is_first_person_view_active, is_lucia_ped,
     is_ped_dead_or_dying, is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
     is_script_task_active_locked, is_vehicle_live, local_player_ped, ped_current_vehicle,
-    ped_gender_debug, play_text_alert_sound, probe_world_ray, refresh_native_hud_cash_locked,
-    remove_native_blip_locked, remove_ped_from_group_locked, request_anim_dict_locked,
+    ped_gender_debug, play_text_alert_sound, probe_world_ray, queue_destroy_entity_locked,
+    refresh_native_hud_cash_locked, remove_native_blip_locked, remove_ped_from_group_locked,
+    request_anim_dict_locked,
     script_cam_configure_locked, script_cam_create_locked, script_cam_destroy_locked,
     script_cam_exists_locked, script_cam_render_locked, script_cam_set_active_locked,
     set_entity_coords_locked,
@@ -12894,7 +13036,7 @@ fn compute_desired_prompts(
 }
 
 // ============================================================================
-// Script-Thread Pump (Runs Inside `undress::hook_unlock` Under `RVA_NATIVES_LOCK`)
+// Script-Thread Pump (Runs Inside `undress::pump_under_natives_lock` Under `RVA_NATIVES_LOCK`)
 // ============================================================================
 
 /// Executes all the Xbox title script-thread operations (anim dict streaming, `TASK_SCRIPTED_ANIMATION`,
@@ -13583,7 +13725,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                 } else {
                     // Client is on foot -> walk directly up to Lucia facing her (strictly throttled so
-                    // `hook_unlock` never spams `TASK_FOLLOW_NAV_MESH_TO_COORD` multiple times per frame!).
+                    // `pump_under_natives_lock` never spams `TASK_FOLLOW_NAV_MESH_TO_COORD` multiple times per frame!).
                     let since = now_ms.saturating_sub(st.last_drive_cmd_ms);
                     let moving = is_ped_task_active(c_ped, TASK_ID_CONTROL_MOVEMENT);
                     if st.last_drive_cmd_ms == 0
@@ -13905,7 +14047,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // Clear HAS_SCRIPT_WORK only when completely idle and all hook_unlock queues drained.
+    // Clear HAS_SCRIPT_WORK only when completely idle and all pump_under_natives_lock queues drained.
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
     let still_busy = st.prompts_dirty

@@ -30,7 +30,6 @@ use crate::rva::{
 #[path = "../guest_fit.rs"]
 mod guest_fit;
 
-pub static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SMH_UPDATE_BBOX: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
@@ -7177,9 +7176,18 @@ fn active_slot(skel: usize) -> Option<usize> {
 
 /// Detour of `crSkeleton::PoseAndUpdateFused(crSkeleton*, crFrameData*, u16*)` (`0x144DA5740`).
 /// This is the actual per-frame ped animation worker path (`0x142BB4390` & `0x1448AB3F0`).
-/// Lets RAGE populate all 560/596+ bones (preserving facial `FB_*`, hair, and `bodygenitalsgen_mr1`
-/// bind poses), overrides our 60 body tracks + 6 penis bones in local space, runs our exact
-/// `0x144DA5740`-matching object-matrix rebuild pass, and applies real-time spring-damper breast physics.
+/// Lets RAGE (and, when front-chained, Modmee's pose stub) populate all 560/596+ bones first,
+/// preserving Modmee's sculpt/fit/bounce offsets in `capture_live_base_for_actor`, then overrides
+/// our 60 body tracks + 6 penis bones in local space, runs our exact `0x144DA5740`-matching
+/// object-matrix rebuild pass, and applies real-time spring-damper breast physics.
+///
+/// Coexistence order with Modmee 0.42.7 (`hook_chain=1`, `pose_front=1`): our chain head calls
+/// `ORIG_POSE_UPDATE` -> trampoline -> Modmee's `st_hook_build` stub (calls the game's original
+/// pose routine, then writes body/bounce offsets and returns). Only after that returns do we
+/// capture the live base and apply our scene pose, so Modmee's body morph and our animation
+/// compose instead of fighting. When C4 cannot be chained, scene pose degrades to the
+/// game's own skeleton update (C3 `0x04DA4DB0` is left native so Modmee 0.42.7 and
+/// Kerosene can keep their sculpt/fit/bounce signature checks and pose hooks alive).
 pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
     if ACTIVE.load(Ordering::Acquire) {
         let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
@@ -7206,26 +7214,6 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
             }
             unsafe { rebuild_skeleton_with_physics(skel, idx) };
         }
-    }
-}
-
-/// Detour of `crSkeleton::Update(crSkeleton*)` (`0x144DA4DB0`).
-pub extern "C" fn hook_skel_update(skel: usize) {
-    if ACTIVE.load(Ordering::Acquire) {
-        if let Some(idx) = active_slot(skel) {
-            UPDATE_HITS[idx].fetch_add(1, Ordering::Relaxed);
-            if let Ok(st) = DRIVER.lock() {
-                unsafe { apply_pose_to_skeleton(skel, &st, idx, false) };
-            }
-            unsafe { rebuild_skeleton_with_physics(skel, idx) };
-            return;
-        }
-    }
-
-    let orig_addr = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
-        orig(skel);
     }
 }
 

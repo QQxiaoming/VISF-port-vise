@@ -2227,7 +2227,7 @@ pub fn tick_frame(
 }
 
 // ============================================================================
-// Script-Thread Pump (Runs Exclusively Inside `undress::hook_unlock` Under `RVA_NATIVES_LOCK`)
+// Script-Thread Pump (Runs Inside `undress::pump_under_natives_lock` Under `RVA_NATIVES_LOCK`)
 // ============================================================================
 
 unsafe fn create_companion_pickup_blip_locked(pos: Vec3, display_name: &str, focused: bool) -> i32 {
@@ -4083,6 +4083,37 @@ unsafe fn pump_guest_locked(
                         spec.display_name
                     );
                 }
+            } else if in_group
+                && !scene_active
+                && !apt_activity_busy
+                && jason_veh.is_none()
+                && mandy_veh.is_none()
+                && !should_defer_group_rejoin(mandy)
+                && dist > if at_safehouse { 5.5 } else { 8.0 }
+                && now_ms.saturating_sub(st.last_follow_recover_ms) >= 2_000
+            {
+                // Native CPedGroup follower AI can stall indoors (doorways / navmesh seams in the
+                // safehouse bedroom), leaving the companion frozen at one spot while `in_group`
+                // stays true — so neither the `!in_group` navmesh branch nor `is_companion_fleeing_away`
+                // (which requires the companion to have moved >= 1.5 m) ever kicks in. Issue a
+                // direct follow-to-player navmesh task to close the gap without calling
+                // CLEAR_PED_TASKS (which would break group membership or a paired clip).
+                let _ = unsafe {
+                    task_follow_nav_mesh_to_coord_locked(
+                        mandy,
+                        ppos,
+                        1.55,
+                        -1,
+                        1.5,
+                        DEFAULT_NAVMESH_FINAL_HEADING,
+                    )
+                };
+                st.last_follow_recover_ms = now_ms;
+                tracing::info!(
+                    "intimacy/bootycall: in-group catch-up for '{}' (dist={:.1}m, in_safe={at_safehouse}) -> navmesh follow to player",
+                    spec.display_name,
+                    dist
+                );
             } else if !in_group
                 && !scene_active
                 && !apt_activity_busy
