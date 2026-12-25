@@ -4728,6 +4728,11 @@ pub fn tick_frame(
             tracing::warn!(
                 "intimacy[escort]: start_escort_scene failed -> staying at secluded spot"
             );
+            // Roll back the scope ownership taken just before the failed launch.
+            if let Some(player) = local_player_ped() {
+                crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+            }
+            crate::outfit_scope::exit(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
         }
     }
 

@@ -548,3 +548,17 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - 俱乐部工作流程：`strip_club.rs` 上班（`ON_SHIFT_FLAG` / `reapply_shift_outfit` / 舞台装重申）进入；`clock_out_inner()` 下班退出。
 - 新增 2 个 scope 转换纯函数单测，**391 + 12 + 10** 单测通过，release 0 警告。
 - 验证要点：`visf.log` 的 `intimacy[outfit-scope]: entered` / `exited` 在各流程首末点成对出现；流程内 `modmee.log` 不再出现 `dress gate: wheel ... changes` 改写我方已剥离衣物；退出时出现 `replayed Modmee look token` 与完整基线恢复。
+
+## 27. 男性顾客场景结束后衣物未恢复（2026-12-26 01:15）
+
+- 日志证据（`visf.log` 16:08–16:09 UTC，`ped=0x26268f1c0`）：
+  - `start actor0`：6 件 `clothing_pieces`；场景只 `strip` 掉其中 1 件（`0x1d4c528a:0x51a014bc`），其余 5 件全程穿着。
+  - `scene STOPPED` 时 `request_restore_all()` 走旧 `original_outfit_snapshot()`：因为 `saved` 只有 1 件，把 `current` 中另外 4 件位于 `TOP_SLOTS` / `FULL_EXTRA_SLOTS` 的**原有衣物**误判为我方注入件并发起 `REQ_REMOVE`；随后 `restore_snapshot` 又尝试 `REQ_ADD` 这 4 件（`def=false`，PRD0 未流式加载 / 不在 REQ_ADD catalog），2 次 poll 后被 `observe_restore_poll()` 永久 quarantine。
+  - `16:09:18.715574 intimacy: delegated 4 external-editor garment item(s) on ped=0x26268f1c0 to Modmee dress gate (unrestorable via REQ_ADD)`；`modmee.log` 中没有任何该男性 ped 的记录——Modmee 只管 Lucia，永远不会帮他穿回，于是 4 件衣服永久丢失。
+- 修复：
+  - `modmee_outfit.rs` 新增 `is_managed_ped(ped)`：仅当该 ped 存在有效 Look12 记录时才参与 Modmee look 重放与 quarantine 仲裁；没有 external-editor Look12 的街头/约会 NPC 不再把衣物"委托"给根本不管他的 dress gate。
+  - `undress.rs::enforce_keep_stripped()`：`allow_modmee_look_replay` 与 `coexist` 仲裁开关由 `modmee_loaded()` 收窄为 `modmee_outfit::is_managed_ped(ped)`。
+  - `undress.rs::request_restore_all_inner()`：对 `outfit_scope::is_scoped(ped)` 的 ped 跳过基于 `saved` 的旧快照重建，交由流程退出时的完整进入基线独占恢复（避免剥离流程前已穿着的衣物）。
+  - `outfit_scope.rs::exit()`：无对应 `enter` 时静默返回，不再输出误导性的 `outer scope still owns baseline`；`escort.rs` 在 `start_escort_scene` 失败时回滚刚进入的 scope。
+- 新增 2 个回归单测（完整基线恢复只补回被剥离件、未进入 scope 退出为空操作），**393 + 12 + 10** 单测通过，release 0 警告。
+- 验证要点：男性顾客结束场景时 `visf.log` 出现 `intimacy[outfit-scope]: deferring global restore` 与 `exited StreetEscort ... -> restoring N baseline piece(s)`，不再出现 `delegated ... external-editor garment item(s)` 或 `holding restore ... vital worn piece(s) still unloaded`。

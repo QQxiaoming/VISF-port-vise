@@ -2626,6 +2626,16 @@ fn request_restore_all_inner(preserve_ped: Option<usize>) {
         }
     }
     for ped in peds {
+        if crate::outfit_scope::is_scoped(ped) {
+            // The flow-level ownership boundary captured this ped's complete entry outfit.
+            // Rebuilding from `saved` here would treat still-worn pre-flow garments in managed
+            // slots as if we had injected them, strip them, and then fail to re-add items whose
+            // wardrobe definitions are not in REQ_ADD's catalog (observed on male street clients).
+            tracing::info!(
+                "intimacy[outfit-scope]: deferring global restore for scoped ped={ped:#x}; flow exit restores full baseline"
+            );
+            continue;
+        }
         let added_for_ped = added
             .iter()
             .find(|(target_ped, _)| *target_ped == ped)
@@ -2973,12 +2983,15 @@ fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
         // REQ_ADD cannot create). If it restores the whole snapshot we are done with zero flicker.
         if allow_modmee_look_replay
             && !crate::outfit_scope::is_scoped(ped)
-            && modmee_loaded()
+            && crate::modmee_outfit::is_managed_ped(ped)
             && try_replay_modmee_look(ped, &snapshot, now_ms)
         {
             continue;
         }
-        let coexist = modmee_loaded();
+        // Only peds with an actual external-editor Look12 participate in Modmee quarantine
+        // arbitration. Street/date NPCs have no dress gate to hand garments back to, so their
+        // snapshot must be rebuilt in full from the flow-entry baseline.
+        let coexist = crate::modmee_outfit::is_managed_ped(ped);
         let quarantined = if coexist {
             crate::modmee_outfit::quarantined_items(ped)
         } else {
@@ -4433,6 +4446,37 @@ mod tests {
                 (ITEM_STAGE_BIKINI_TOP, BASE_VARIANT, true),
                 (ITEM_STAGE_GSTRING, BASE_VARIANT, true),
             ]
+        );
+    }
+
+    #[test]
+    fn full_scope_baseline_restores_male_client_without_stripping_preexisting_clothes() {
+        // Male street client with six managed-slot garments, only one of which was stripped.
+        // The flow-entry baseline contains all six: restoring from it must only re-add the
+        // missing piece, never remove the five garments that were already worn before our flow.
+        let piece = |item: u32, slot: u32| Piece {
+            item,
+            variant: BASE_VARIANT,
+            slot,
+        };
+        let baseline = [
+            piece(0x6CC9_2564, 0x3F50_F104),
+            piece(0x3E68_4426, 0x284F_1925),
+            piece(0x51A0_14BC, 0x1D4C_528A),
+            piece(0x91F2_8054, 0xD7C6_BADD),
+            piece(0xE655_D83D, 0x7FE8_4E9E),
+            piece(0x436F_3612, 0x7939_AA29),
+        ];
+        let current = [
+            baseline[0],
+            baseline[1],
+            baseline[3],
+            baseline[4],
+            baseline[5],
+        ];
+        assert_eq!(
+            snapshot_restore_steps(&current, &baseline, &[]),
+            vec![(baseline[2].item, BASE_VARIANT, true)]
         );
     }
 

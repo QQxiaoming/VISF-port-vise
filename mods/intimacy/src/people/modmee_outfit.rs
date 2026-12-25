@@ -166,6 +166,18 @@ pub(crate) fn current_look(ped: usize) -> Option<ModmeeLook> {
     }).copied()
 }
 
+/// True when an external editor actually owns `ped`'s Look12 wardrobe.
+///
+/// Modmee's dress gate only manages peds whose `APPLY_OUTFIT` it has driven (in practice Lucia).
+/// Street-client / date-companion NPCs have no recorded Look12; quarantining their garments and
+/// "delegating" them to Modmee would silently drop those items forever, because Modmee never
+/// re-dresses those peds. Only ped-level look arbitration (replay + quarantine) when a valid look
+/// exists for that exact ped.
+#[inline]
+pub(crate) fn is_managed_ped(ped: usize) -> bool {
+    ped != 0 && modmee_loaded() && current_look(ped).is_some()
+}
+
 /// Re-arms the exact Modmee look recorded at flow entry so the restore poll replays it once
 /// atomically when the flow exits.
 pub(crate) fn arm_look_replay(look: ModmeeLook) {

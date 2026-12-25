@@ -110,8 +110,12 @@ pub(crate) fn exit(ped: usize, kind: OutfitScopeKind) -> bool {
     let Ok(mut scopes) = ACTIVE_SCOPES.lock() else {
         return false;
     };
+    let had_scope = scopes.iter().any(|&(p, k)| p == ped && k == kind);
     let last_scope = should_restore_after_exit(&scopes, ped, kind);
     scopes.retain(|&(p, k)| p != ped || k != kind);
+    if !had_scope {
+        return false;
+    }
     if !last_scope {
         tracing::info!(
             "intimacy[outfit-scope]: exited {:?} for ped={ped:#x}; outer scope still owns baseline",
@@ -167,6 +171,14 @@ pub(crate) fn is_scoped(ped: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_without_enter_is_a_noop() {
+        let ped = 0x9ABC;
+        assert!(!exit(ped, OutfitScopeKind::StreetEscort));
+        assert!(ACTIVE_SCOPES.lock().is_ok_and(|s| s.is_empty()));
+        assert!(!is_scoped(ped));
+    }
 
     #[test]
     fn only_first_scope_captures_the_baseline() {
