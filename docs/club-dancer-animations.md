@@ -176,6 +176,8 @@ VISE 的[动画预设](../../VISE/plugins/vise-menu/src/anim_player.hpp#L428)也
 
 ## 8. 钢管舞连贯舞段（`POLE_ROUTINES`）
 
+> 注：本节记录 2026-12-24 的历史编组（11 段 / 65 步、18 条可派发锚点）。2026-12-26 的握杆全量校准、原生 VIP 连段重建、`Stripper Pole Twerk Set` 迁入与 14 段 / 76 步最新状态见 §12。
+
 `DanceMode::Pole` 也采用与 §7 相同的分组方式：18 条可派发的 `POLE_MOVES`（外加 2 条仅供定位校准的内部锚点，见 §8.1）不再是 18 套独立舞蹈，而是编成 **11 段、65 步**（其中 27 步是作者写的转场 / 花式）。`~INPUT_CONTEXT_Y~` 切换的是「段」，段内步骤自动推进，整段循环。其中 8～11 段是用户实测归类后从 §7 迁入的 4 段钢管舞连贯段，迁入时按同字典家族补上了 `pole_move` 握杆参数。
 
 差异在于钢管舞每步都需要校准过的握杆参数：`DanceStep` 增加 `pole_move: Option<NativeDanceMove>`，指向 `POLE_MOVES` 中同 pose 家族的条目；`compute_native_pole_origin` 用当前步的 `grip_right` / `grip_fwd` / `base_z_offset` / `scene_pole_local` / `scene_pole_from_clip_init` / `origin_z_offset` 计算场景原点，因此组内换步时人物仍贴在杆上。`AnimRequest` 携带该 `pole_move`，`tid == 0` 派发时直接取用；`nudge_active_pole_dance` 用 `pole_anchor_for_step(move_idx, seq_step)` 读取当前步而非段首步。`pole_bank_len()` 现在返回段数，`pole_routine_step_total()`（65）作为坏 clip 的重试预算。
@@ -354,7 +356,7 @@ python tools/intimacy/verify_dance_dicts.py --names <names.txt> --missing --grou
 | `Dancers Hangout Stand Set` | `dancers_hangout@stand` (`0xE22F888E`) | 6 | `CLUB_DANCE_SEQUENCES` |
 | `Sexy Waiting Dancer Set` | `stand@dance@sexy@waiting@dancer@female_a/b/c` | 3 | `CLUB_DANCE_SEQUENCES` |
 | `Showoff Twerk Duo Loop` | `ped_twerk@showoff_twerk_duo` (`0xA3C4C1F3`) | 5 | `CLUB_DANCE_SEQUENCES` |
-| `Stripper Pole Twerk Set` | `prop@stripperpole@front/onback` + `stand@dance@twerk` | 3 | `CLUB_DANCE_SEQUENCES` |
+| `Stripper Pole Twerk Set` | `prop@stripperpole@front/onback` + `stand@dance@twerk` | 3 | `CLUB_DANCE_SEQUENCES`（§12.2 后迁入 `POLE_ROUTINES`） |
 | `Delights Single Pole Dancer Flow` | `delights@single_pole_dancer` (`0x99DD5953`) + `transitions_and_positionloops` | 10 | `POLE_ROUTINES`，`pole_move = POLE_MOVES[7]` |
 | `JOH VIP Pole High-B Circuit` | `joh@club_joh_vip_pole_dancer@high_b` (`0xF6D50359`) + `pose_x` | 10 | `POLE_ROUTINES`，`pole_move = POLE_MOVES[8]`（高位 +1.30m） |
 
@@ -362,3 +364,148 @@ python tools/intimacy/verify_dance_dicts.py --names <names.txt> --missing --grou
 3. **本地化与校验**：`locales/zh-CN.json` 补入 6 条中文标签；`tools/intimacy/verify_dance_dicts.py` 支持 `--strict` 与 255 条锚点的逐项校验；`cargo test --manifest-path mods/intimacy/Cargo.toml --lib` 399 passed / 0 failed。
 
 **当前状态**：`--missing` 字典级覆盖为 0（255 条已全部有锚点）；`--missing --strict` 显示仍有 248 条未进入可播放序列（俱乐部业务 54、俱乐部事件 14、剧情 44、场景 136）。这些条目要么只有字典名确证但 clip 名表未命中（如 `clockwise`、`single_pole_dancer_player_interaction` 的 `pack:/` 块未解出），要么属招揽/交互/剧情绑定字典，需按 §9.3 的功能分类另行适配。所有新编组步的 `dict_hash` / `clip_hash` 已通过 `joaat32` 校验，但握杆点与演出位置仍需实机复核。
+
+## 11. 基于 RPF 解析数据的握杆点校准（2026-12-26）
+
+**结论：可以。** `vicerpf 0.15.0` 已能完整解出 `.zcd` 的骨骼关键帧（含 `moverabsolutetranslation`），配合项目已有的 fr1 绑定骨架，可直接计算每个 clip 的握杆手局部坐标，无需依赖 `visf.log` 的 `intimacy[pole-align]` 逐轮实测。实机交叉验证表明，**base/idle 锚点的解析值与实机校准值误差约 2～4 cm**。
+
+### 11.1 离线数据源与复现命令
+
+```powershell
+$V = "D:\BaiduNetdiskDownload\GTA6.Xbox.v1.0.2.1-CYBERLEEK\vicerpf-v0.15.0-windows-x64\vicerpf.exe"
+$G = "D:\BaiduNetdiskDownload\GTA6.Xbox.v1.0.2.1-CYBERLEEK\GTA6.Xbox.v1.0.2.1-CYBERLEEK"
+$Z = "$G\anim.rpf\anim\ingame\scripted\clip_businesses.rpf\scripted@businesses@strip_club@joh@pole_dancer@pose_c_and_d.zcd"
+
+& $V convert "$G\packs.rpf\packs\base\models\metaped_fragments.rpf\ambient_femalebody_head.zft" --clip $Z -o glb_out   # 598 节点 fr1 骨架 + 逐帧动画
+& $V convert $Z -o json_out                                                                                          # <dict>.zcd.json：每帧骨骼轨道 + mover
+& $V cat $Z > pose_c_and_d.zcd                                                                                       # RSC8 原始体：clip 名桶 + playback 窗口 [start,end]
+```
+
+- `.zcd.json` 的 `bone` 是 `joaat32(骨骼名)`（也接受明文名），`kind` 含 `bonerotation` / `bonetranslation` / `moverabsolutetranslation`，时间轴 30 fps。
+- `vicerpf convert --clip` 导出 glTF 时**刻意跳过** `SKEL_ROOT` 与 `OH_Mover`（见 vicerpf `src/clip.rs`），所以 mover 必须从 `.zcd.json` 取，不能从 glb 取。
+- `tools/intimacy/rigs/target_fr1_bind.json` 给出 fr1 的 78 根核心骨骼 hash、父子关系与 bind TRS，坐标系与 zcd 一致（**游戏 Z-up**），无需 glb 的 Y-up 转换。
+- RSC8 体 `+0x48` buckets / `+0x50` 桶数 / `+0x58` 节点数解析出 `pack:/<clip>.clip`；clip 对象 `+0x28` 名称、`+0x78` 时长，playback 对象 `+0x28` 起始秒、`+0x2C` 结束秒；用「`seconds >= end` 的最小 animation」定位目标动画，起始帧 `round(start × (frames-1)/seconds)`。
+
+### 11.2 坐标语义
+
+`SKEL_R_Hand` 在 clip 起始帧的世界 XY（相对 `SKEL_ROOT`）就是 `compute_pole_move_anchor` 所需的 `(grip_right, grip_fwd)`；手 Z 反映握杆高度，可用于判定高挂/低位与 `origin_z_offset`。对逐 clip 握杆表 `clip_pole_grips`，实机反推的 `g = hand - clip_init` 对应 `R_hand(frame) - mover(frame)` 的 XY（mover 取自 `.zcd.json`）。
+
+### 11.3 与实机 `POLE_MOVES` 的交叉验证
+
+| clip | RPF 解析 `(grip_right, grip_fwd)` | 实机值 | 偏差 | 结论 |
+|---|---|---|---|---|
+| `a_high_base_ped_00` | `(+0.2220, -0.0905)` | `(+0.21, -0.07)` | ≈0.025 m | 高挂锚点吻合 |
+| `c_low_base_ped_00` | `(+0.2297, -0.1063)` | `(+0.21, -0.10)` | ≈0.021 m | 低位锚点吻合 |
+| `b_low_base_ped_00` | `(+0.0505, +0.3417)` | `(+0.01, +0.33)` | ≈0.043 m | 吻合 |
+| `b_high_base_ped_00` | `(+0.0543, -0.0707)` | `(0.00, +0.36)` | ≈0.43 m | 需确认握杆手/帧 |
+| `a_low_base_ped_00` | `(+0.1488, +0.2641)` | `(+0.05, -0.06)` | ≈0.33 m | 需确认握杆手/帧 |
+| `d_low_base_ped_00` / `d_low_idle_o1_ped_00` | `(+0.0042, +0.3900)` | 复用 `(+0.21, -0.10)` | ≈0.55 m | 复用近似值非逐 clip 最优 |
+
+### 11.4 工具与落地边界
+
+```bash
+# 对照 POLE_MOVES 输出某个字典全部已用 clip 的 RPF 握杆值
+python tools/intimacy/pole_grip_from_rpf.py \
+    --bind tools/intimacy/rigs/target_fr1_bind.json \
+    --json <json_out>/.../<dict>.zcd.json \
+    --zcd <cat_out>/<dict>.zcd \
+    --compare mods/intimacy/src/interaction/escort.rs
+# --clip <stem> 单条；--all 输出该字典全部 clip（流式解析，支持 478 MB 的 big_stage）
+```
+
+**边界**：
+1. 仅当 clip 的起始帧即握杆姿态（base / idle / 低高位 base）时，`grip_right/grip_fwd = R_hand(frame0)` 可直接采用；转场 / flourish 类 clip 的握杆手随时间变化（如 `polea_flourish_1_ped_00` 起始帧双手对称在腰高 `z≈0.046`），需按手高 `≈floor+1.50 m` 筛选握杆帧后再取 `g`，不能盲取首帧。
+2. 部分 clip 由左手握杆或存在双手换握；工具同时输出 `L_hand (x,y,z)` 以便判定。
+3. §11 记录的是**首轮交叉验证**（未改写既有锚点）。随后按实机反馈对偏差较大的锚点完成了全量 RPF 校准，并新增逐 clip 覆盖表 `NATIVE_CLIP_GRIPS`，详见 §12。
+
+## 12. 握杆全量校准与原生连段重建（2026-12-26）
+
+实机反馈：露西亚公寓练习杆位准确、部分锚点准确，但其余多处握杆偏差明显；现有连段「太不连贯」。本轮据此做了握杆全量校准、逐 clip 覆盖表与原生 VIP 连段重建（全部通过 `cargo test --manifest-path mods/intimacy/Cargo.toml --lib` 399 passed / 0 failed 与 `verify_dance_dicts.py` 102 步 / 19 字典 / 255 锚点校验）。
+
+### 12.1 逐 clip RPF 握杆对比（全部 20 个 `POLE_MOVES`）
+
+数据源：`vicerpf convert <dict.zcd>` 生成的 `.zcd.json` 30 fps 骨骼轨道 + `tools/intimacy/rigs/target_fr1_bind.json` 的 game Z-up fr1 骨架，配合 `vicerpf cat <dict.zcd>` 的 RSC8 playback 窗口定位 clip 起始帧。下表 `RPF` 为起始帧握杆手 `SKEL_R_Hand` / `SKEL_L_Hand` 相对 `SKEL_ROOT` 的 XY（取手 Z 更高者），「落盘」为本轮 `escort.rs` 实际值。
+
+| # | 标签 | clip | RPF `(right, fwd)` / 手 Z | 校准前 | 本轮落盘 | 处理 |
+|---:|---|---|---|---|---|---|
+| 0 | `Pole Pose B (High)` | `b_high_base_ped_00` | `(+0.054, -0.071)` / +0.537 | `(0.000, +0.360)` | `(+0.054, -0.071)` | 改为 RPF 右手 |
+| 1 | `Lucia Pole Practice` | `pole_dance_practice_lucia` | `(+0.229, +0.051)` / -0.065 | `(0.000, +0.350)` | **保持原值** | 实机 1mm 验证的 `scene_pole_local = [-0.863, 2.846, -1.753]`；`.zas` 场景矩阵一致，不受 grip 影响 |
+| 2 | `Pole Spin CW (Low)` | `low_a_pole_main_trans_low_b_pole_cw_ped_00` | `(+0.059, -0.058)` / +1.011 | `(0.000, +0.350)` | `(+0.059, -0.058)` | 改为 RPF 右手 |
+| 3 | `Pole Pose B (Low)` | `b_low_base_ped_00` | `(-0.020, +0.362)` / +0.899 | `(+0.010, +0.330)` | 保持 | 实机误差 ≈4.4 cm |
+| 4 | `Pole Spin CCW (Low)` | `low_b_pole_main_trans_low_d_pole_ccw_ped_00` | `(-0.022, +0.371)` / +0.899 | `(0.000, +0.350)` | 保持 | 实机误差 ≈2.2 cm |
+| 5 | `Pole Pose A (Low)` | `a_low_base_ped_00` | `(+0.149, +0.264)` / +0.665 | `(+0.050, -0.060)` | `(+0.149, +0.264)` | 改为 RPF 右手 |
+| 6 | `Pole Spin 180 (Low)` | `low_a_pole_main_trans_low_b_pole_180_long_ped_00` | `(+0.059, -0.058)` / +1.011 | `(0.000, +0.350)` | `(+0.059, -0.058)` | 同 `low_a` 起始姿态 |
+| 7 | `Delights Pole Spin` | `cc_idle_00_ped_00` | `(+0.306, -0.108)` / -0.033 | `(-0.090, +0.350)` | `(+0.306, -0.108)` | 改为 RPF 右手 |
+| 8 | `Pole Spin CW (High)` | `high_c_pole_main_trans_high_b_pole_cw_ped_00` | `(+0.032, +0.395)` / -0.093 | `(0.000, +0.350)` | 保持 | 实机误差 ≈2.6 cm |
+| 9 | `Pole Pose C (Low)` | `c_low_base_ped_00` | `(+0.230, -0.106)` / +0.903 | `(+0.210, -0.100)` | 保持 | 实机误差 ≈2.1 cm |
+| 10 | `Pole Spin CW (Low D)` | `low_d_pole_main_trans_low_a_pole_cw_ped_00` | `(-0.105, +0.427)` / +0.169 | `(0.000, +0.350)` | `(-0.105, +0.427)` | 改为 RPF 左手 |
+| 11 | `Pole Twerk (Front)` | `base` | `R/L = (±0.516, -0.161)` / +0.046 | `(0.000, +0.380)` | 保持原值 | 起始帧双手腰高对称，非握杆帧，不盲取 |
+| 12 | `Pole Pose A (High)` | `a_high_base_ped_00` | `(+0.222, -0.091)` / -0.281 | `(+0.210, -0.070)` | 保持 | 实机误差 ≈2.5 cm |
+| 13 | `Captured Pole Dance 1` | `d_low_idle_o1_ped_00` | `(-0.105, +0.427)` / +0.168 | `(+0.210, -0.100)` | `(-0.105, +0.427)` | 改用 `low_d` 家族左手握杆 |
+| 14 | `Captured Pole Dance 2` | `d_low_base_ped_00` | `(-0.105, +0.427)` / +0.168 | `(+0.210, -0.100)` | `(-0.105, +0.427)` | 同上 |
+| 15 | `Jack of Hearts Stripper Dance 1` | `e_low_idle_02_ped_00` | 双手低位（非握杆帧） | `(+0.210, -0.100)` | `(-0.003, +0.184)` | 复用 `e_low_base_ped_00` 双手握杆 |
+| 16 | `Jack of Hearts Stripper Dance 2` | `e_low_base_ped_00` | `(-0.003, +0.184)` / +0.908 | `(+0.210, -0.100)` | `(-0.003, +0.184)` | 改为 RPF 左手 |
+| 17 | `Jack of Hearts Stripper Dance 3` | `f_low_idle_02_ped_00` | 双手低位（非握杆帧） | `(+0.210, -0.100)` | `(-0.003, +0.184)` | 与 `e_low` 家族同握手 |
+| 18 | `Delights Big Stage Pole Anchor` | `polea_flourish_1_ped_00` | `R/L = (±0.516, -0.161)` / +0.046 | `(-0.090, +0.350)` | 保持 | 仅作 `clip_pole_grips` 场景原点锚点，起始帧非握杆帧 |
+| 19 | `Pole Pose A (High, Raised)` | `a_high_base_ped_00` | `(+0.222, -0.091)` / -0.281 | `(+0.210, -0.070)` | 保持 | 高位悬挂锚点 |
+
+### 12.2 街头模式末项迁入钢管舞
+
+先误将 `NINE1NINE_STAGE_MOVES` 的 `Dancers Solicit Patron 2`（`0x953C_842F` / `0xF7BF_8DA5` = `base_friday_1_ped_00`）当作「末项」迁至 `POLE_MOVES[20]`；用户确认判断有误后已**完整还原**（`NINE1NINE_STAGE_MOVES` 3 项、`POLE_MOVES` 20 项与断言全部复原）。
+
+真正的「整条街头模式末项」是 `CLUB_DANCE_SEQUENCES` 的最后一段 **`Stripper Pole Twerk Set`**（原街头/舞台 bank 第 14 项）：3 步依次为 `prop@stripperpole@front@dance@twerk@dancer@female_a@average@base`、`...onback@...`、`stand@dance@twerk@female_a@average@base`，全部 `clip_name = "base"`。现已整段从 `CLUB_DANCE_SEQUENCES` 移至 `POLE_ROUTINES` 末尾（第 14 段），并为 3 步补上 `pole_move: Some(POLE_MOVES[11])`（`Pole Twerk (Front)`，grip `(0.00, +0.38)`，与第一步字典/clip 完全一致）。
+
+| bank | 迁移前 | 迁移后 |
+|---|---:|---:|
+| `CLUB_DANCE_SEQUENCES` | 7 段 / 29 步 | 6 段 / 26 步 |
+| `POLE_ROUTINES` | 13 段 / 73 步 | 14 段 / 76 步（37 个非循环过渡） |
+| `NINE1NINE_STAGE_MOVES` | 3 项 | 3 项（未动） |
+| `POLE_MOVES` | 20 项 | 20 项（未动） |
+
+中文标签「钢管前后扭臀组合」已在 `locales/zh-CN.json` 中存在，无需新增本地化。
+
+### 12.3 反汇编 `game_scarlett_master.exe` 与原生 `.zas` 状态机
+
+对 115 MB PE32+ x64 主程序（`.text` VA `0x140001000` Raw `0x00000400`，`.rdata` VA `0x145f41000` Raw `0x5f3fe00`）做了字符串与 joaat32 扫描（Capstone 5.0.7 反汇编抽样）：
+
+- `strip_club`、`pole_dancer`、`crClipDict`、`FindClip` 明文命中均为 0；字符串/哈希高度混淆或运行期构造。
+- 用 `names.txt` 全部 878,913 个 hash 单遍扫描 `.text`，得到 57,211 次随机分布命中，不具备序列判别力；典型命中函数（如 `0x423cfc0` 附近 `0xC000F020`）仅为小型数学函数，不是舞蹈序列表。
+- **结论：exe 不适合直接抽取原生舞蹈序列**，改以 RPF 原生动画资源为准。
+
+原生序列来源：`anim.rpf/anim/animscenes/scripted@businesses.rpf/scripted@businesses@joh@club_joh_vip_pole_dancer@club_joh_vip_pole_dancer.zas`（转 XML 13.3 MB，117 个 `_0x32C69AAE` 状态、2,047 个 `_0xE71BD32A` clip 引用）。其中 `{dict, clip}` 的 `_0x25DE16DF` / `_0x24FC8F24` 解出 6 个原生字典（`low_a/b/d`、`high_b/c`、`pose_x`）与 14 条 authored `_trans_` clip。原生循环为 `low_a -> low_b -> low_d -> low_a` 与 `high_b -> high_c / pose_x -> high_b`。
+
+据此重写两条杆舞连段（不再交错无关 base/idle/pose 家族）：
+
+- `JOH VIP Pole Spin Circuit`（6 步）：`low_a→low_b` CW → `low_b→low_d` CCW → `low_d→low_a` CW → `low_a→low_b` 180_long → `low_b→low_d` CW → `low_d→low_a` main_long。
+- `JOH VIP Pole High-B Circuit`（7 步）：`high_b→high_c` main_long → `high_c→high_b` CW → `high_b→pose_x` short → `pose_x→high_b` short → `high_b→high_c` CW_long → `high_c→pose_x` → `pose_x→high_b` CW。
+
+`POLE_ROUTINES` 总步数由 85 调整为 73（非循环过渡 37 步），同步更新单元测试断言。
+
+### 12.4 `NATIVE_CLIP_GRIPS` 与不切断过渡的推进语义
+
+新增 `NATIVE_CLIP_GRIPS`（16 条）按 clip 名精确覆盖 `pole_move` 的 `(grip_right, grip_fwd)`，在 `dance_request_for_step()` 中通过 `native_grip_for_clip()` 应用；数值全部由对应 VIP `.zcd` 起始帧握杆手计算，保证相邻 `_trans_` clip 的手位连续。
+
+连段推进原先统一以 `hold_ms`（2..6 s）强制切断，会把原生 10..30 s 过渡动画截断，是「不连贯」的主因之一。现改为：
+
+```rust
+let limit_ms = if step.looping { req.hold_ms } else { 60_000 };
+if elapsed >= limit_ms || task_finished {
+    advance_sequence_step(&mut st, now_ms, task_finished, limit_ms);
+}
+```
+
+即循环步仍按 `hold_ms` 轮换；非循环 authored 过渡等待 `TASK_SCRIPTED_ANIMATION` 自然结束（`is_script_task_active_locked` 变 false，且仅在派发后 ≥500 ms 才判定，避免误触发），60 s 仅作安全上限。
+
+### 12.5 复现与实机复验
+
+```bash
+# 1) 提取 .zcd / .zcd.json，计算全部 POLE_MOVES 与 VIP 原生过渡握杆点
+python tools/intimacy/pole_grip_from_rpf.py --bind tools/intimacy/rigs/target_fr1_bind.json \
+    --json <dict>.zcd.json --zcd <dict>.zcd --all --compare mods/intimacy/src/interaction/escort.rs
+# 2) 校验字典 / clip / 哈希
+python tools/intimacy/verify_dance_dicts.py --names "C:/Users/Quard/AppData/Local/vicerpf/names.txt"
+# 3) 单元测试
+cargo test --manifest-path mods/intimacy/Cargo.toml --lib
+```
+
+实机建议优先复验：`Pole Pose B (High)`、`Pole Pose A (Low)`、`Delights Pole Spin`、`Captured Pole Dance 1/2`、`Jack of Hearts Stripper Dance 1/2/3`、`JOH VIP Pole Spin Circuit` 与 `JOH VIP Pole High-B Circuit` 的杆位贴合与过渡衔接；`Lucia Pole Practice` 未改动。

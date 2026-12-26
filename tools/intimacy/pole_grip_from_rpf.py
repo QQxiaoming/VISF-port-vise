@@ -129,12 +129,13 @@ class Zcd:
                 obj = self.ptr(p + 8)
                 name = Path(self.cstr(self.ptr(obj + 0x28))).stem
                 ap = self.ptr(obj + 0x68)
+                aobj = self.ptr(ap) if ap else None
                 out.append(dict(
                     key=self.u32(p),
                     name=name,
                     dur=self.f32(obj + 0x78),
-                    start=self.f32(ap + 0x28) if ap else 0.0,
-                    end=self.f32(ap + 0x2C) if ap else 0.0,
+                    start=self.f32(aobj + 0x28) if aobj else 0.0,
+                    end=self.f32(aobj + 0x2C) if aobj else 0.0,
                 ))
                 p = self.ptr(p + 0x10)
         return out
@@ -168,6 +169,27 @@ def index_animation(a):
     return rots, trans, movers
 
 
+def iter_animations(path: Path):
+    """Stream the `animations` objects of a `vicerpf convert <dict.zcd>` JSON.
+
+    Large dictionaries (e.g. `delights@big_stage`) decode to ~500 MB; loading the whole
+    document at once would take several GB of RAM. Every animation starts at a 6-space
+    indented `{"name": ...` line, so accumulating between those boundaries suffices.
+    """
+    dec = json.JSONDecoder()
+    buf = None
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            if line.startswith('      {"name":'):
+                if buf is not None:
+                    yield dec.raw_decode(buf.lstrip())[0]
+                buf = line
+            elif buf is not None:
+                buf += line
+    if buf is not None:
+        yield dec.raw_decode(buf.lstrip())[0]
+
+
 def load_pole_moves(escort_rs: Path):
     """Parse `label`, `clip`, `grip_right`, `grip_fwd` from POLE_MOVES."""
     src = escort_rs.read_text(encoding="utf-8").splitlines()
@@ -199,8 +221,7 @@ def main() -> int:
     args = ap.parse_args()
 
     skel = Skeleton(args.bind)
-    data = json.loads(args.json.read_text(encoding="utf-8"))
-    anims = [a for dd in data["dictionaries"] for a in dd["animations"]]
+    anims = list(iter_animations(args.json))
     clips = Zcd(args.zcd).clips()
     moves = load_pole_moves(args.compare) if args.compare else {}
 
@@ -214,7 +235,7 @@ def main() -> int:
         return 1
 
     print(f"anims={len(anims)} clips={len(clips)} fps=30 (zcd timeline)")
-    print(f"{'clip':42s} {'anim(s)':7.2f} {'frame':>5s} {'grip_R':>18s} {'hand_L':>18s} {'mover(x,y)':>17s} {'RPF(gr,gf)':>16s} {'POLE_MOVES':>16s}")
+    print(f"{'clip':42s} {'anim(s)':>7s} {'frame':>5s} {'R hand (x,y,z)':>26s} {'L hand (x,y,z)':>26s} {'mover(x,y)':>17s} {'RPF(gr,gf)':>17s} {'POLE_MOVES':>17s}")
     for c in clips:
         cand = [a for a in anims if a["seconds"] >= c["end"] - 0.02]
         if not cand:
@@ -233,10 +254,11 @@ def main() -> int:
         rpf = f"({rh[0]:+.4f},{rh[1]:+.4f})"
         mv_ref = moves.get(c["name"])
         cmp_txt = f"({float(mv_ref['gr']):+.4f},{float(mv_ref['gf']):+.4f})" if mv_ref else "-"
+        rh_s = f"({rh[0]:+.4f},{rh[1]:+.4f},{rh[2]:+.4f})"
+        lh_s = f"({lh[0]:+.4f},{lh[1]:+.4f},{lh[2]:+.4f})"
         print(f"{c['name']:42s} {a['seconds']:7.2f} {f:5d} "
-              f"({rh[0]:+.4f},{rh[1]:+.4f},{rh[2]:+.4f}) "
-              f"({lh[0]:+.4f},{lh[1]:+.4f},{lh[2]:+.4f}) "
-              f"{mv_txt:>17s} {rpf:>16s} {cmp_txt:>16s}")
+              f"{rh_s:>26s} {lh_s:>26s} "
+              f"{mv_txt:>17s} {rpf:>17s} {cmp_txt:>17s}")
     return 0
 
 
