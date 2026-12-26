@@ -813,6 +813,277 @@ const DELIGHTS_DANCE_DICT_ANCHORS: &[&str] = &[
     "scripted@non_interactive_events@club@delights@pole_dancer@counterclockwise",
 ];
 
+/// Full decoded-name-table expansion of club / stage / scene / story dance dictionaries that
+/// are not yet wired into a routine. All 255 names come from the 1.0.2.1 `names.txt` and carry
+/// `joaat32`-verified dict hashes; `clip_hash = 0` dictionary-only anchors let
+/// `findclip_candidates()` surface their real `pack:/<clip>.clip` names during live capture so
+/// future routines can be authored from confirmed clip hashes instead of guesses.
+const EXPANDED_CLUB_DANCE_DICT_ANCHORS: &[&str] = &[
+    "ambient@scenarios@lean@bar@front@dance@rock@med@female_a@average@base",
+    "ambient@scenarios@lean@bar@front@dance@rock@med@male_a@average@base",
+    "ambient@scenarios@lean@bar@onback@dance@drink@rock@med@female_a@average@base",
+    "ambient@scenarios@lean@bar@onback@dance@drink@rock@med@male_a@average@base",
+    "ambient@scenarios@lean@railing@dance@twerk@female_a@average@base",
+    "ambient@scenarios@lean@railing@dance@twerk@female_b@average@base",
+    "ambient@scenarios@lean@railing@front@dance@hiphop@med@female_a@average@base",
+    "ambient@scenarios@lean@railing@front@dance@hiphop@med@male_a@average@base",
+    "ambient@scenarios@lean@railing@front@dance@hiphop@withproprhand@low@female_a@average@base",
+    "ambient@scenarios@lean@railing@front@dance@sexy@female_a@average@base",
+    "ambient@scenarios@lean@railing@front@dance@techno@med@female_a@average@base",
+    "ambient@scenarios@lean@railing@front@dance@techno@med@male_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@drink@rock@med@female_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@drink@rock@med@male_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@hiphop@withproprhand@low@female_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@hiphop@withproprhand@low@male_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@techno@low@female_a@average@base",
+    "ambient@scenarios@lean@railing@onback@dance@techno@low@male_a@average@base",
+    "ambient@scenarios@lean@railing@onright@dance@hiphop@med@female_a@average@base",
+    "ambient@scenarios@lite@lean@railing@front@joh@makeitrain@far@female_a@average@base",
+    "ambient@scenarios@lite@lean@railing@front@joh@makeitrain@far@male_a@average@base",
+    "ambient@scenarios@lite@lean@railing@front@joh@makeitrain@far@male_b@average@base",
+    "ambient@scenarios@lite@lean@railing@front@joh@makeitrain@near@smoke@weed@female_a@average@base",
+    "ambient@scenarios@lite@lean@railing@onback@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@lean@railing@onback@joh@makeitrain@near@male_a@average@base",
+    "ambient@scenarios@lite@lean@railing@onback@joh@makeitrain@near@male_b@average@base",
+    "ambient@scenarios@lite@lean@railing@onleft@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@drink@female_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@female_b@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@male_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@male_b@average@base",
+    "ambient@scenarios@lite@sit@chair@leanback@joh@makeitrain@near@smoke@weed@male_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanforward@joh@makeitrain@far@female_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanforward@joh@makeitrain@far@male_a@average@base",
+    "ambient@scenarios@lite@sit@chair@leanforward@joh@makeitrain@far@male_b@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanback@joh@makeitrain@near@drink@male_a@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanback@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanback@joh@makeitrain@near@female_b@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanback@joh@makeitrain@near@male_a@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanback@joh@makeitrain@near@male_b@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanforward@joh@makeitrain@near@cellphone@female_a@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanforward@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@sit@sofa@leanforward@joh@makeitrain@near@male_a@average@base",
+    "ambient@scenarios@lite@sit@stage@joh@makeitrain@near@male_a@average@base",
+    "ambient@scenarios@lite@sit@stage@joh@makeitrain@near@male_b@average@base",
+    "ambient@scenarios@lite@stand@joh@makeitrain@far@female_a@average@base",
+    "ambient@scenarios@lite@stand@joh@makeitrain@far@male_a@average@base",
+    "ambient@scenarios@lite@stand@joh@makeitrain@far@male_b@average@base",
+    "ambient@scenarios@lite@stand@joh@makeitrain@near@drink@champagne@male_a@average@base",
+    "ambient@scenarios@lite@stand@joh@makeitrain@near@female_a@average@base",
+    "ambient@scenarios@lite@stand@railing@onback@joh@makeitrain@near@cellphone@male_a@average@base",
+    "ambient@scenarios@prop@stripperpole@onback@dance@twerk@dancer@female_a@average@base",
+    "ambient@scenarios@stand@dance@drunk@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@cringe@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@sexy@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@sexy@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@sexy@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@sexy@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@sexy@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@smoke@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@smoke@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@withproprhand@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@withproprhand@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@withproprhand@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@hiphop@withproprhand@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@latin@cellphone@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@drink@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@drink@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@latin@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@cellphone@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@cellphone@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@drink@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@handsinair@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@latin@sexy@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@drink@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@rock@sexy@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_a@average@base",
+    "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_b@average@base",
+    "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_c@average@base",
+    "ambient@scenarios@stand@dance@techno@cringe@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@cringe@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@cringe@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@handsinair@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@high@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@max@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@med@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@med@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@sexy@high@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@sexy@low@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@sexy@low@male_a@average@base",
+    "ambient@scenarios@stand@dance@techno@sexy@max@female_a@average@base",
+    "ambient@scenarios@stand@dance@techno@sexy@med@female_a@average@base",
+    "scripted@businesses@strip_club@delights@big_stage@clothing_removal",
+    "scripted@businesses@strip_club@delights@big_stage@player_interaction",
+    "scripted@businesses@strip_club@delights@big_stage@player_interaction@rev2_placemoney",
+    "scripted@businesses@strip_club@delights@big_stage@player_interaction@sitting",
+    "scripted@businesses@strip_club@delights@big_stage@vikki",
+    "scripted@businesses@strip_club@delights@dancer_solicit@cage_dance",
+    "scripted@businesses@strip_club@delights@small_stage@player_interaction@placemoney_sitting",
+    "scripted@businesses@strip_club@delights@small_stage@player_interaction@rev2_placemoney",
+    "scripted@businesses@strip_club@delights@small_stage@pole_dancer@club_del_pole_dancer_small_stage_enters",
+    "scripted@businesses@strip_club@joh@club_joh_dancer_solicit_private_dance_bar@jason",
+    "scripted@businesses@strip_club@joh@club_joh_dancer_solicit_private_dance_bar@lucia",
+    "scripted@businesses@strip_club@joh@club_joh_floor_dancer_player_interaction_exit",
+    "scripted@businesses@strip_club@joh@club_joh_pole_dancer_pose_b",
+    "scripted@businesses@strip_club@joh@club_joh_vip_entrance",
+    "scripted@businesses@strip_club@joh@club_joh_vip_entrance@club_joh_vip_entrance",
+    "scripted@businesses@strip_club@joh@club_joh_vip_entrance_buddy@club_joh_vip_entrance_buddy",
+    "scripted@businesses@strip_club@joh@club_joh_vip_exit",
+    "scripted@businesses@strip_club@joh@club_joh_vip_exit@club_joh_vip_exit",
+    "scripted@businesses@strip_club@joh@club_joh_vip_exit@club_joh_vip_player_interaction_exit",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_a_high",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_a_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_b_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_bottle",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_c_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_front",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@jason_rear",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_a_high",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_a_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_b_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_bottle",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_c_low",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_front",
+    "scripted@businesses@strip_club@joh@club_joh_vip_floor_to_private_trans@lucia_rear",
+    "scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@jason",
+    "scripted@businesses@strip_club@joh@club_joh_vip_player_private_dance@lucia",
+    "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@club_joh_vip_pole_dancer",
+    "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+    "scripted@businesses@strip_club@joh@club_joh_vip_stage_to_floor_trans",
+    "scripted@businesses@strip_club@joh@floor_dancers@floor",
+    "scripted@businesses@strip_club@joh@pole_dancer@club_joh_pole_dancer_enters_exits",
+    "scripted@businesses@strip_club@joh@solicit_private_dance@jason@p1",
+    "scripted@businesses@strip_club@joh@solicit_private_dance@lucia@p1",
+    "scripted@businesses@strip_club@joh@solicit_private_dance@lucia@p2",
+    "scripted@businesses@strip_club@n1n@player_private_dance",
+    "scripted@businesses@strip_club@player_private_dance@delights@club_del_dancer_player_private_dance_accept@jason",
+    "scripted@businesses@strip_club@player_private_dance@delights@club_del_dancer_player_private_dance_accept@lucia",
+    "scripted@businesses@strip_club@player_private_dance@delights@club_del_dancer_player_private_dance_enter_buddy",
+    "scripted@businesses@strip_club@player_private_dance@delights@jason@exit_room",
+    "scripted@businesses@strip_club@player_private_dance@delights@jason@pose_stand",
+    "scripted@businesses@strip_club@player_private_dance@delights@jason@pose_straddle",
+    "scripted@businesses@strip_club@player_private_dance@delights@jason@pose_twerk",
+    "scripted@businesses@strip_club@player_private_dance@delights@lucia@exit_room",
+    "scripted@businesses@strip_club@player_private_dance@delights@lucia@pose_sit",
+    "scripted@businesses@strip_club@player_private_dance@delights@lucia@pose_stand",
+    "scripted@businesses@strip_club@player_private_dance@delights@lucia@pose_straddle",
+    "scripted@interactive_events@ie_viscow@ig7_happy_cow_dance",
+    "scripted@interactive_events@ie_viscow@ig7_happy_cow_dance@ig7_happy_cow_dance",
+    "scripted@non_interactive_events@club@dance_table_interaction",
+    "scripted@non_interactive_events@club@dancers_hangout@stand",
+    "scripted@non_interactive_events@club@delights@dance_interactions@high",
+    "scripted@non_interactive_events@club@delights@dance_interactions@low",
+    "scripted@non_interactive_events@club@delights@dance_interactions@mid",
+    "scripted@non_interactive_events@club@delights@pole_dancer@clockwise",
+    "scripted@non_interactive_events@club@delights@single_pole_dancer",
+    "scripted@non_interactive_events@club@delights@single_pole_dancer_player_interaction",
+    "scripted@non_interactive_events@club@delights@table_interaction",
+    "scripted@non_interactive_events@club@vip@dancer_give_massage",
+    "scripted@non_interactive_events@club@vip@hangout@engaged",
+    "scripted@non_interactive_events@club@vip@money_cleanup@2f",
+    "scripted@non_interactive_events@club@vip@money_flexin@1m_1f",
+    "scripted@non_interactive_events@club@vip@reactions",
+    "scripted@non_interactive_events@club@vip@share_drinks@2m_2f",
+    "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+    "scripted@non_interactive_events@ped_twerk@showoff_twerk_group",
+    "scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction@ig1_stripper_pole_interaction",
+    "scripted@story@ant_intro@ig1_retrieve_statue_igsc@ant_intro_ig1_retrieve_statue_igsc_stripper_apartment",
+    "scripted@story@ant_intro@ig1_retrieve_statue_igsc@ant_intro_ig1_retrieve_statue_igsc_stripper_apartment_min",
+    "scripted@story@bil_fun@ig15_club_dj_and_gogo_dancers",
+    "scripted@story@bil_fun@ig15_club_dj_and_gogo_dancers@ig15_club_dj_and_gogo_dancers",
+    "scripted@story@clb_meet@ig4_stripper_chat",
+    "scripted@story@clb_meet@ig4_stripper_chat@ig4_stripper_chat",
+    "scripted@story@clb_scuff@clb_scuff_ig6_twerk",
+    "scripted@story@clb_video@clb_video_ig1_artists_dance_on_cars",
+    "scripted@story@clb_video@ig3_group_dance",
+    "scripted@story@clb_video@ig3_group_dance@ig3_group_dance_p1",
+    "scripted@story@clb_video@ig3_group_dance@ig3_group_dance_p2",
+    "scripted@story@int_priso@ig62_group_enters_dance_floor",
+    "scripted@story@int_priso@ig62_group_enters_dance_floor@ig62_group_enters_dance_floor",
+    "scripted@story@mny_escort@ig44_vip_down_dancefloor",
+    "scripted@story@mtl_cont@ig10_choreographed_dance",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@ig10_choreographed_dance",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@ig10_choreographed_dance_p1bl1",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@ig10_choreographed_dance_p1bl2",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@ig10_choreographed_dance_p1bl3",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@ig10_choreographed_dance_p1bl4",
+    "scripted@story@mtl_cont@ig10_choreographed_dance@mario_and_audience",
+    "scripted@story@mtl_cont@ig11_dance_moves",
+    "scripted@story@mtl_cont@ig12_lap_dance",
+    "scripted@story@mtl_cont@ig12_lap_dance@ig12_lap_dance",
+    "scripted@story@mtl_cont@ig14_backup_performer_dance",
+    "scripted@story@mtl_cont@ig14_backup_performer_dance@ig14_backup_performer_dance",
+    "scripted@story@mtl_cont@ig15_bachelorette_dance",
+    "scripted@story@mtl_cont@ig15_bachelorette_dance@ig15_bachelorette_dance",
+    "scripted@story@mtl_cont@ig16_dance_on_stage",
+    "scripted@story@mtl_cont@ig16_dance_on_stage@ig16_dance_on_stage",
+    "scripted@story@mtl_cont@ig16_dance_on_stage@ig16_dance_on_stage_p1l1",
+    "scripted@story@mtl_cont@ig16_dance_on_stage@ig16_dance_on_stage_p1l2",
+    "scripted@story@mtl_cont@ig16_dance_on_stage@ig16_dance_on_stage_p1l3",
+    "scripted@story@mtl_cont@ig16_dance_on_stage@ig16_dance_on_stage_p1l4",
+    "scripted@story@mtl_cont@ig2_stripper_moves",
+    "scripted@story@mtl_cont@ig8_start_show@choreographed_dance_p1bl1",
+    "scripted@story@mtl_cont@ig8_start_show@choreographed_dance_p1bl2",
+    "scripted@story@mtl_cont@ig8_start_show@choreographed_dance_p1bl3",
+    "scripted@story@mtl_cont@ig8_start_show@choreographed_dance_p1bl4",
+    "scripted@story@sfh_taxi@ig10_dance_baby",
+    "scripted@story@sfh_taxi@ig10_dance_baby@ig10_dance_baby",
+];
+
+/// Stage-bank hash-only moves. Dictionary names verified against the decoded 1.0.2.1
+/// `vicerpf` name table (`names.txt`, 878,998 entries) with standard `joaat32`:
+/// - `0xCDF5_8064` = `scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance`
+/// - `0x953C_842F` = `scripted@non_interactive_events@club@dancers_solicit_patron`
+///
+/// Both are club interaction dictionaries, **not** NINE1NINE stage dictionaries; labels
+/// follow the resolved dictionary family. The two clip hashes on `dancers_solicit_patron`
+/// are still unresolved (the decoded name table contains dictionary names, not clip names).
 const NINE1NINE_STAGE_MOVES: &[FixedDanceMove] = &[
     FixedDanceMove {
         // `0xCDF5_8064` is joaat32("scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance"),
@@ -822,12 +1093,13 @@ const NINE1NINE_STAGE_MOVES: &[FixedDanceMove] = &[
         clip_hash: 0x643B_D9CC,
     },
     FixedDanceMove {
-        label: "NINE1NINE Stripper Dance 2",
+        // `0x953C_842F` = joaat32("scripted@non_interactive_events@club@dancers_solicit_patron")
+        label: "Dancers Solicit Patron 1",
         dict_hash: 0x953C_842F,
         clip_hash: 0xE97B_711D,
     },
     FixedDanceMove {
-        label: "NINE1NINE Stripper Dance 3",
+        label: "Dancers Solicit Patron 2",
         dict_hash: 0x953C_842F,
         clip_hash: 0xF7BF_8DA5,
     },
@@ -985,6 +1257,179 @@ const CLUB_DANCE_SEQUENCES: &[DanceSequence] = &[
                 clip_name: "pose_a_idle_v1_ped_00",
                 looping: true,
                 hold_ms: 3600,
+                pole_move: None,
+            },
+        ],
+    },
+    DanceSequence {
+        label: "Dancers Hangout Stand Set",
+        steps: &[
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x9BC1590C,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_idle_01_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x56179F64,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_loop_ped_00",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x639E61C2,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_idle_02_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x731EBA21,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_idle_03_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x56179F64,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_loop_ped_00",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xE22F888E,
+                clip_hash: 0x1F969FC3,
+                dict_name: "scripted@non_interactive_events@club@dancers_hangout@stand",
+                clip_name: "stand_idle_04_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+        ],
+    },
+    DanceSequence {
+        label: "Sexy Waiting Dancer Set",
+        steps: &[
+            DanceStep {
+                dict_hash: 0x3B33B1BF,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_a@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0x82CDB9ED,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_b@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0x71B424E3,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@stand@dance@sexy@waiting@dancer@female_c@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: None,
+            },
+        ],
+    },
+    DanceSequence {
+        label: "Showoff Twerk Duo Loop",
+        steps: &[
+            DanceStep {
+                dict_hash: 0xA3C4C1F3,
+                clip_hash: 0xA45AD9A3,
+                dict_name: "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+                clip_name: "loop_1m1f_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xA3C4C1F3,
+                clip_hash: 0xB1BDF469,
+                dict_name: "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+                clip_name: "loop_1m1f_ped_01",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xA3C4C1F3,
+                clip_hash: 0x16D2DA3E,
+                dict_name: "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+                clip_name: "loop_2m_ped_01",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xA3C4C1F3,
+                clip_hash: 0x27DD7C53,
+                dict_name: "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+                clip_name: "loop_2m_ped_02",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0xA3C4C1F3,
+                clip_hash: 0xA45AD9A3,
+                dict_name: "scripted@non_interactive_events@ped_twerk@showoff_twerk_duo",
+                clip_name: "loop_1m1f_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: None,
+            },
+        ],
+    },
+    DanceSequence {
+        label: "Stripper Pole Twerk Set",
+        steps: &[
+            DanceStep {
+                dict_hash: 0x1AF750EA,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 4200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0x9E467F4B,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@prop@stripperpole@onback@dance@twerk@dancer@female_a@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 4200,
+                pole_move: None,
+            },
+            DanceStep {
+                dict_hash: 0x2BAB5202,
+                clip_hash: 0x44E21C90,
+                dict_name: "ambient@scenarios@stand@dance@twerk@female_a@average@base",
+                clip_name: "base",
+                looping: true,
+                hold_ms: 3800,
                 pole_move: None,
             },
         ],
@@ -1639,6 +2084,196 @@ const POLE_ROUTINES: &[DanceSequence] = &[
             },
         ],
     },
+    DanceSequence {
+        label: "Delights Single Pole Dancer Flow",
+        steps: &[
+            DanceStep {
+                dict_hash: 0x99DD5953,
+                clip_hash: 0x64CBDF13,
+                dict_name: "scripted@non_interactive_events@club@delights@single_pole_dancer",
+                clip_name: "base_idle_00_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x99DD5953,
+                clip_hash: 0xC84A7E4C,
+                dict_name: "scripted@non_interactive_events@club@delights@single_pole_dancer",
+                clip_name: "base_to_p0_enter_a_ped_00",
+                looping: false,
+                hold_ms: 2400,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x12A9760F,
+                clip_hash: 0x095F918D,
+                dict_name: "scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops",
+                clip_name: "loop_p0_a_ped_00",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x12A9760F,
+                clip_hash: 0x4BE2E26E,
+                dict_name: "scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops",
+                clip_name: "p0_a_to_p1_b_ped_00",
+                looping: false,
+                hold_ms: 2400,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x12A9760F,
+                clip_hash: 0x256B241D,
+                dict_name: "scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops",
+                clip_name: "loop_p1_b_ped_00",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x12A9760F,
+                clip_hash: 0xC4BC5C26,
+                dict_name: "scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops",
+                clip_name: "p1_b_to_p2_a_ped_00",
+                looping: false,
+                hold_ms: 2400,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x12A9760F,
+                clip_hash: 0x2C9247E5,
+                dict_name: "scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops",
+                clip_name: "loop_p2_a_ped_00",
+                looping: true,
+                hold_ms: 3600,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x99DD5953,
+                clip_hash: 0x184940D1,
+                dict_name: "scripted@non_interactive_events@club@delights@single_pole_dancer",
+                clip_name: "base_cc_to_c_ped_00",
+                looping: false,
+                hold_ms: 2400,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x99DD5953,
+                clip_hash: 0x0378A1C6,
+                dict_name: "scripted@non_interactive_events@club@delights@single_pole_dancer",
+                clip_name: "cc_base_enter_ped_00",
+                looping: false,
+                hold_ms: 2400,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+            DanceStep {
+                dict_hash: 0x99DD5953,
+                clip_hash: 0xFD6CB65A,
+                dict_name: "scripted@non_interactive_events@club@delights@single_pole_dancer",
+                clip_name: "cc_idle_00_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: Some(POLE_MOVES[7]),
+            },
+        ],
+    },
+    DanceSequence {
+        label: "JOH VIP Pole High-B Circuit",
+        steps: &[
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x856D1737,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_high_c_pole_main_short_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x91049E9B,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_high_c_pole_main_long_ped_00",
+                looping: false,
+                hold_ms: 3000,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x6C082246,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_high_c_pole_cw_short_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0xB7C03348,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_high_c_pole_cw_long_ped_00",
+                looping: false,
+                hold_ms: 3000,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x51C10C1E,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_cw_trans_high_c_pole_main_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x61901A39,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_pose_x_pole_main_short_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x49CF5FFB,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_main_trans_pose_x_pole_main_long_ped_00",
+                looping: false,
+                hold_ms: 3000,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x093D826B,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_base_ped_00",
+                looping: true,
+                hold_ms: 3200,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x2F05B3D1,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_pole_main_trans_high_b_pole_main_short_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x217643FA,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_pole_main_trans_high_b_pole_cw_ped_00",
+                looping: false,
+                hold_ms: 2600,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+        ],
+    },
 ];
 
 /// Number of *routines* in `DanceMode::Pole`'s rotation. The 18 native `POLE_MOVES` are
@@ -1703,6 +2338,12 @@ pub(crate) fn capture_dance_candidates() -> impl Iterator<Item = crate::person_c
         // `clip_hash = 0` marks a dictionary-only anchor: `capture_locked` skips it for the
         // ped's `IS_ENTITY_PLAYING_ANIM` query, while `findclip_candidates` still uses the
         // dict hash as a known-dance dictionary anchor.
+        dict: Some(*dict),
+        clip: None,
+        dict_hash: joaat32(dict),
+        clip_hash: 0,
+    })).chain(EXPANDED_CLUB_DANCE_DICT_ANCHORS.iter().map(|dict| crate::person_capture::AnimCandidate {
+        // Dictionary-only capture anchor for the decoded dance dictionary expansion.
         dict: Some(*dict),
         clip: None,
         dict_hash: joaat32(dict),
@@ -8197,11 +8838,12 @@ mod tests {
             dance_move_label(DanceMode::Nine1NineStage, idx),
             "Delights Private Dance"
         );
-        assert_eq!(dance_move_count(DanceMode::Nine1NineStage), 10);
-        // Cycling from the opening style advances to 6/10, not back to 1/10.
+        let total = dance_move_count(DanceMode::Nine1NineStage);
+        assert_eq!(total, 14);
+        // Cycling from the opening style advances to 6/14, not back to 1/14.
         assert_eq!(
-            dance_move_label(DanceMode::Nine1NineStage, (idx + 1) % 10),
-            "NINE1NINE Stripper Dance 2"
+            dance_move_label(DanceMode::Nine1NineStage, (idx + 1) % total),
+            "Dancers Solicit Patron 1"
         );
         // The street-twerk bank is shared and must stay untouched.
         assert_eq!(dance_move_label(DanceMode::StreetTwerk, 0), "Standing Twerk");
@@ -9281,6 +9923,36 @@ mod tests {
             joaat32("scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance"),
             0xCDF5_8064
         );
+        // Decoded `vicerpf` name table resolves the previously unknown 0x953C_842F dict.
+        assert_eq!(
+            joaat32("scripted@non_interactive_events@club@dancers_solicit_patron"),
+            0x953C_842F
+        );
+        assert_eq!(
+            NINE1NINE_STAGE_MOVES
+                .iter()
+                .filter(|mv| mv.dict_hash == 0x953C_842F)
+                .map(|mv| mv.label)
+                .collect::<Vec<_>>(),
+            vec!["Dancers Solicit Patron 1", "Dancers Solicit Patron 2"]
+        );
+    }
+
+    #[test]
+    fn expanded_dance_dict_anchors_are_dictionary_only_and_unique() {
+        let candidates: Vec<_> = capture_dance_candidates().collect();
+        let mut seen = std::collections::HashSet::new();
+        for dict in EXPANDED_CLUB_DANCE_DICT_ANCHORS {
+            let hash = joaat32(dict);
+            assert!(seen.insert(hash), "duplicate expanded anchor: {dict}");
+            let entry = candidates
+                .iter()
+                .find(|c| c.dict_hash == hash && c.clip_hash == 0)
+                .unwrap_or_else(|| panic!("missing expanded capture anchor for {dict}"));
+            assert_eq!(entry.dict, Some(*dict));
+            assert_eq!(entry.clip, None);
+        }
+        assert_eq!(EXPANDED_CLUB_DANCE_DICT_ANCHORS.len(), 255);
     }
 
     #[test]
@@ -9307,8 +9979,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(CLUB_DANCE_SEQUENCES.len(), 3);
-        assert_eq!(steps, 12);
+        assert_eq!(CLUB_DANCE_SEQUENCES.len(), 7);
+        assert_eq!(steps, 29);
         assert_eq!(transitions, 2);
     }
 
@@ -9370,10 +10042,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(POLE_ROUTINES.len(), 11);
-        assert_eq!(steps, 65);
-        assert_eq!(transitions, 27);
-        assert_eq!(pole_routine_step_total(), 65);
+        assert_eq!(POLE_ROUTINES.len(), 13);
+        assert_eq!(steps, 85);
+        assert_eq!(transitions, 41);
+        assert_eq!(pole_routine_step_total(), 85);
     }
 
     #[test]

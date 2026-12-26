@@ -227,25 +227,41 @@ pub const JACK_OF_HEARTS_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     },
 ];
 
-/// Live-verified seated position; floor, surface height, and heading remain estimated.
+/// RPF9-calibrated Delights Cabaret private VIP sofa (`prop_am_sofa_18a_2s_batchlod` seat matrix
+/// at `(-6380.5664, 3557.4238, 6.68853)` in `tw10_metadata.rpf/868bea10f7b55504.zmap`).
+/// The room's physical floor is z=`6.68853`; the banquette cushion top is ~`+0.42 m` (`7.11`).
+/// The earlier `floor_z=7.12 / surface_z=7.62` mistook the cushion for the floor and the seated
+/// ped center for the cushion, lifting the scene anchor ~0.51 m above the sofa.
 pub const DELIGHTS_CABARET_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     ClubVipBoothSpec {
         label: "Private VIP Room",
-        seat_pos: Vec3::new(-6380.75, 3557.48, 7.62),
-        floor_z: 7.12,
-        surface_z: 7.62,
+        seat_pos: Vec3::new(-6380.75, 3557.48, 7.11),
+        floor_z: 6.689,
+        surface_z: 7.11,
         heading_rad: 0.0,
     },
 ];
 
-/// Live-verified seated position; floor, surface height, and heading remain estimated.
+/// RPF9-calibrated 919 2nd-floor VIP booth (`dn_metadata.rpf/5606d537c2b9bbe6.zmap` +
+/// `dn_03b_hd_3_60_60.zmap`): the 2nd-floor slab is z=`6.63248` (shared by `prop_am_sofa_21a_2s_batchlod`,
+/// `mint_door_39a`, `prop_am_chair_club_01a`), with wall sconces at z=`6.855` along the east wall
+/// x≈-670.4..-671.1, y≈499.7..507.8. The banquette cushion top is ~`+0.42 m` (`7.05`), while the
+/// live-captured `z=7.56` was the seated ped center, not the cushion. The earlier
+/// `floor_z=7.06 / surface_z=7.56` therefore placed the couch scene anchor ~0.51 m above the sofa.
+///
+/// The `_0x7EE6CC43` instance matrix of `prop_am_sofa_21a_2s_batchlod` is
+/// `(0.996189, 0.087222; -0.087222, 0.996189)` (+5.004 deg). Using the same "local -Y = forward"
+/// convention validated by Delights against live seated peds, `forward = -row1 = (0.087222, -0.996189)`,
+/// i.e. `heading_rad = -3.054` (SSE, ~175 deg away from the old +Y / `0.0` estimate). Live play
+/// confirmed the old `0.0` faced the wrong way, so the heading is now calibrated to the sofa normal.
+/// `seat_pos` XY remains the live-captured seat coordinate.
 pub const NINE_ONE_NINE_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     ClubVipBoothSpec {
         label: "VIP Booth",
-        seat_pos: Vec3::new(-671.88, 506.68, 7.56),
-        floor_z: 7.06,
-        surface_z: 7.56,
-        heading_rad: 0.0,
+        seat_pos: Vec3::new(-671.88, 506.68, 7.05),
+        floor_z: 6.632,
+        surface_z: 7.05,
+        heading_rad: -3.054,
     },
 ];
 
@@ -6430,6 +6446,32 @@ mod tests {
         // Tie-breaker picks closer Booth #1 when both are empty
         let (lbl_tie, _) = pick_best_venue_vip_booth(&cands, &[0, 0]).unwrap();
         assert_eq!(lbl_tie, "2F VIP Booth #1");
+    }
+
+    #[test]
+    fn nine_one_nine_vip_booth_heading_matches_rpf9_sofa_normal() {
+        // dn_metadata.rpf/5606d537c2b9bbe6.zmap: prop_am_sofa_21a_2s_batchlod
+        // `_0x7EE6CC43` = (0.996189, 0.087222; -0.087222, 0.996189), +5.004 deg.
+        // With "local -Y = forward" (validated by Delights live seated peds),
+        // forward = -row1 = (0.087222, -0.996189) -> heading = -3.054 rad.
+        let spec = &NINE_ONE_NINE_VIP_BOOTHS[0];
+        let sofa_forward = Vec3::new(0.087222, -0.996189, 0.0);
+        let expected_heading = (-sofa_forward.x).atan2(sofa_forward.y);
+        assert!((wrap_pi(spec.heading_rad - expected_heading)).abs() < 1e-3);
+
+        let (outward, anchor_pos, anchor_yaw) = furniture::compute_verified_club_booth_anchor(
+            spec.seat_pos,
+            spec.floor_z,
+            spec.surface_z,
+            spec.heading_rad,
+        );
+        assert!((outward.x - sofa_forward.x).abs() < 1e-3);
+        assert!((outward.y - sofa_forward.y).abs() < 1e-3);
+        assert!(outward.y < -0.99, "919 VIP booth must face south into the room, not north");
+        assert!((wrap_pi(anchor_yaw - furniture::yaw_for_local_neg_y(outward))).abs() < 1e-4);
+        assert!((anchor_pos.z - 7.555).abs() < 1e-3);
+        // Old +Y (0.0) estimate was ~175 deg off; guard against regression.
+        assert!(wrap_pi(spec.heading_rad).abs() > 3.0);
     }
 
     #[test]

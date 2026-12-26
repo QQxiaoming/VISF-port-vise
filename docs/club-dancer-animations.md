@@ -69,14 +69,14 @@
 [来源：`NINE1NINE_STAGE_MOVES`](../mods/intimacy/src/interaction/escort.rs#L579)。上游 VISF 只给出数值和标签，**场地归属并不准确**。用标准 `joaat32`（与 [`util/math.rs`](../mods/intimacy/src/util/math.rs#L213) 一致）对 `anim.rpf` / `story000.rpf` 的 zlib 名字表做反查后：
 
 - `0xCDF58064` = `joaat32("scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance")`，是**快感歌舞 Delights 私人舞字典**，不是 NINE1NINE 舞台字典；`0x643BD9CC` = `loop_front_2f_ped_00`。该动作在代码中已改名为 `Delights Private Dance`（快感歌舞私人舞）。
-- `0x953C842F` 与 `0xE97B711D` / `0xF7BF8DA5` 至今**未在任何本地资源名表中反查到明文名**，仍只能当数值使用，不要当作已解析名称。
+- `0x953C842F` = `joaat32("scripted@non_interactive_events@club@dancers_solicit_patron")`（2026-12-26 用完整解码名表 `names.txt` 反查并校验），是**俱乐部舞女招揽顾客字典**，同样不是 NINE1NINE 舞台字典；代码中两项已按字典族改名为 `Dancers Solicit Patron 1/2`（舞女招揽顾客 1/2）。两条 clip `0xE97B711D` / `0xF7BF8DA5` 仍未反查到明文名：**解码名表只含字典名，不含 YCD clip 名**，所以 clip 仍只能当数值使用，不要当作已解析名称。
 - 同一轮反查还解出了 5 条实采 joh 钢管舞 pose clip 名：`d_low_idle_o1_ped_00` (`0x792628C4`)、`d_low_base_ped_00` (`0xD045DEC3`)、`e_low_idle_02_ped_00` (`0x41C3B50A`)、`e_low_base_ped_00` (`0x881888B0`)、`f_low_idle_02_ped_00` (`0x53E5C9FA`)，均已写入 [`POLE_MOVES`](../mods/intimacy/src/interaction/escort.rs#L278)。
 
 | 现有标签 | 字典 hash `u32` | clip hash `u32` | 明文反查 | VISF 循环 |
 |---|---|---|---|---|
-| Delights Private Dance | `0xCDF58064` | `0x643BD9CC` | 已解析 | 是 |
-| NINE1NINE Stripper Dance 2 | `0x953C842F` | `0xE97B711D` | 未解析 | 是 |
-| NINE1NINE Stripper Dance 3 | `0x953C842F` | `0xF7BF8DA5` | 未解析 | 是 |
+| Delights Private Dance | `0xCDF58064` | `0x643BD9CC` | 字典已解析 | 是 |
+| Dancers Solicit Patron 1 | `0x953C842F` | `0xE97B711D` | 字典已解析 / clip 数值 | 是 |
+| Dancers Solicit Patron 2 | `0x953C842F` | `0xF7BF8DA5` | 字典已解析 / clip 数值 | 是 |
 
 VISF 的 NINE1NINE 模式按顺序组合 4 个通用地面舞和这 3 项。源码舞台参考位置为 `(-679.38, 497.18, 5.74)`，朝向 `-0.79761547` 弧度；是当前版本的场景定位线索，不是动画自身偏移。[模式选择](../mods/intimacy/src/interaction/escort.rs#L612)、[舞台位置](../mods/intimacy/src/interaction/strip_club.rs#L343)。
 
@@ -225,3 +225,140 @@ VISE 的[动画预设](../../VISE/plugins/vise-menu/src/anim_player.hpp#L428)也
 | `poled1_to_polea_ped_00` | `(0.3550, -0.3143)` |
 
 日志新增 `scene_pole=Some((px,py,pz))` 字段；下轮实测若某步仍偏，只需改该 clip 在 `clip_pole_grips` 里的两个数。另注：`poled1_*` 两步 `toe_above≈-0.02m` 属 clip 自身低位姿势，本轮未动垂直参数。
+
+## 9. 基于解码名表的编组规范（2026-12-26 校准）
+
+### 9.1 数据源与校验结果
+
+本次以 1.0.2.1 的完整解码资源名表 `C:\Users\Quard\AppData\Local\vicerpf\names.txt`（878,998 条明文名；同目录 `index/ee930fde4e65a9d1.tsv` 为 RPF 文件索引）为标准，用与 [`util/math.rs`](../mods/intimacy/src/util/math.rs#L213) 一致的小写 `joaat32` 逐项复核：
+
+| 校验范围 | 数量 | 结果 |
+|---|---|---|
+| `POLE_MOVES` + `TWERK_MOVES` 的字典 | 14 | 全部命中名表 |
+| `CLUB_DANCE_SEQUENCES` + `POLE_ROUTINES` 的 `(dict, clip)` 步 | 77 | `dict_hash` / `clip_hash` 与 `joaat32` 全部一致；字典全部命中名表 |
+| `DELIGHTS_DANCE_DICT_ANCHORS`、`NINE1NINE_STAGE_MOVES` 字典 | 3 + 2 | 全部命中名表；`0x953C842F` 本次新解析 |
+| `LAP_DANCE_MOVES` + `CROWD_RAIN_CLIPS` 字典 | 6 | 全部命中名表 |
+
+**边界**：`names.txt` 是跨归档的全局资源名表，包含动画字典名，但**不包含 YCD clip 名**。因此 §7/§8 中 clip 名的正确性来自此前 `anim.rpf` zlib 名表块的专项反查（生成脚本与 `reverse-lookup/*.tsv` 不在当前工作树中），而本次校准只保证字典名/字典 hash 层面的完备性；`0xE97B711D` / `0xF7BF8DA5` 仍保留数值。
+
+复核脚本：[`tools/intimacy/verify_dance_dicts.py`](../tools/intimacy/verify_dance_dicts.py)，传入 `--names <names.txt>` 可重复校验全部 77 个编组步与 20 个可派发字典；`--resolve 0x...` 可直接反查任意 `joaat32` 字典哈希。
+
+### 9.2 字典命名语法（编组的依据）
+
+1. `scripted@businesses@strip_club@{club}@{venue}@{role}[@{pose}]`：`club` 为 `joh`、`delights`、`n1n`；`venue` 为 `big_stage`、`small_stage`、`cage_dancers`、`vip` 等；`pose` 为 `pose_a_and_b`、`pose_c_and_d`、`pose_e_and_f`、`pose_x`、`low_a/b/d`、`high_b/c` 等。
+2. `scripted@non_interactive_events@club@{venue}@{role}[@{pose}]`：如 `delights@pole_dancer@counterclockwise`、`delights@pole_dancer@transitions_and_positionloops`、`floor_dancer@pose_h_and_g`、`dancers_solicit_patron`。
+3. `ambient@scenarios@{interaction}@{surface}@dance@{style}[@{prop|intensity}]@{gender}@{build}@{slot}`：如 `lean@stage@dance@twerk@female_a@average@base`。
+4. **关键区分**：`ambient@scenarios` 家族中的 `@base`、`@base@lod`、`@idles@idle_lo`、`@idles@idle_med`、`@react_look@active_look(@loop)`、`@active_look`、`@stand_enter*`、`@stand_exit*`、`@trans` 都是**独立字典名，不是 clip 名**；`@base` 字典内的 clip 名才是 `base`（`0x44E21C90`）。编组时不得把 `@idles@idle_lo` 当作 clip 拼到 `@base` 字典的 `clip_hash` 上。
+
+### 9.3 编组规则
+
+1. **同家族成段**：一段 `DanceSequence` 只串同一 pose 家族或同一场地家族的字典；允许跨字典的例外是作者共享的过渡家族（`@transitions_and_positionloops`、`@club_joh_vip_pole_dancer@low_a/b/d/high_c` 旋转转场、`@floor_to_private_trans@*`），且必须用 `*_to_*` / `*_trans_*` clip 衔接。
+2. **按 clip 角色决定循环**：`base` / `idle` / `loop_pN_*` 为循环步（`looping: true`，`hold_ms` 控制停留）；`*_to_*` / `*_trans_*` / `*_flourish_*` / `*_react_*` 为非循环步（`looping: false`，`hold_ms` 仅作任务结束的安全上限）。整段循环，`~INPUT_CONTEXT_Y~` 只切段。
+3. **场地与角色隔离**：JOH 与 Delights 的钢管字典不混排；`Lucia Apartment Pole Practice` 带 `scene_pole_local` 房间原点偏移、`Stripper Pole Front Twerk` 为杆前道具动画，二者各自单段；多杆 `delights@big_stage` 仅用 `clip_pole_grips` 逐 clip 对齐，不套用单杆握持参数。
+4. **定位校准随步携带**：钢管段每步的 `pole_move` 指向 `POLE_MOVES` 中同 pose 家族的校准条目；高位倒挂（`a_high_*`）用 `POLE_MOVES[19]` 的 `origin_z_offset = +1.30m`，落地步保持 `0.0`。
+5. **功能分类先行，避免误标**：`dancers_solicit_patron`、`delights@dance_interactions@high/mid/low`、`delights@dancer_solicit@cage_dance`、`joh@solicit_private_dance@*`、`player_private_dance@*`、`dance_table_interaction`、`table_interaction` 属**招揽/交互字典**；`dancer_private_dance`、`cage_dancers@dancer_a/b`、`floor_dancer@pose_h_and_g`、`pole_dancer@pose_*`、`big_stage`、`small_stage@pole_dancer` 才是**可循环表演字典**。`0x953C842F` 与 `0xCDF58064` 的旧标签误写成 NINE1NINE 舞台舞，现已按字典族改名。
+
+### 9.4 已校准字典家族速查（hash 均为 `joaat32(字典名)`）
+
+| 分类 | 字典名 | hash | 当前归属 |
+|---|---|---|---|
+| JOH 杆舞姿态 | `scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b` | `0xF606B268` | §8 段 1、段 2、段 8 |
+| JOH 杆舞姿态 | `scripted@businesses@strip_club@joh@pole_dancer@pose_c_and_d` | `0x3DD61ED6` | §8 段 2、段 3、段 8 |
+| JOH 杆舞姿态 | `scripted@businesses@strip_club@joh@pole_dancer@pose_e_and_f` | `0x66B95C0B` | §8 段 4 |
+| JOH 杆舞姿态 | `scripted@businesses@strip_club@joh@club_joh_pole_dancer_pose_b` | `0x54FE6837` | 候选，未编组 |
+| JOH 杆舞转场 | `scripted@businesses@strip_club@joh@pole_dancer@club_joh_pole_dancer_enters_exits` | `0xC9CBA566` | 进出场，不进循环段 |
+| JOH VIP 杆舞 | `...joh@club_joh_vip_pole_dancer@pose_x` | `0xC0C1305C` | §8 段 2、段 9 |
+| JOH VIP 杆舞 | `...joh@club_joh_vip_pole_dancer@low_a` / `low_b` / `low_d` / `high_c` | `0x4A231C56` / `0xB7D0F7B0` / `0x2A95DD1C` / `0x90AA7C4` | §8 段 2 |
+| JOH VIP 杆舞 | `...joh@club_joh_vip_pole_dancer@high_b` | `0xF6D50359` | 候选，未编组 |
+| Delights 大/小舞台 | `scripted@businesses@strip_club@delights@big_stage` | `0xDD9C7F84` | §8 段 10（逐 clip 握杆） |
+| Delights 大/小舞台 | `scripted@businesses@strip_club@delights@small_stage@pole_dancer` | `0x883AD28C` | §8 段 11 |
+| Delights 杆舞 | `scripted@non_interactive_events@club@delights@pole_dancer@counterclockwise` | `0x8F7878EE` | §8 段 5、`POLE_MOVES[7]` |
+| Delights 杆舞 | `scripted@non_interactive_events@club@delights@pole_dancer@clockwise` | `0xB59F6205` | 候选，未编组 |
+| Delights 杆舞 | `scripted@non_interactive_events@club@delights@pole_dancer@transitions_and_positionloops` | `0x12A9760F` | §8 段 5、段 11 共享过渡 |
+| Delights 杆舞 | `scripted@non_interactive_events@club@delights@single_pole_dancer` | `0x99DD5953` | 候选，未编组 |
+| Delights 笼中/地面 | `scripted@businesses@strip_club@delights@cage_dancers@dancer_a` / `dancer_b` | `0x19A0C51F` / `0x0B56A88B` | §7 段 3 |
+| 通用地面舞 | `scripted@non_interactive_events@club@floor_dancer@pose_h_and_g` | `0x4C4B0DE0` | §7 段 2 |
+| 通用地面舞 | `scripted@businesses@strip_club@joh@floor_dancers@floor` | `0x8154292` | 候选，未编组 |
+| 通用 Twerk 场景 | `ambient@scenarios@lean@stage/booth/railing@dance@twerk@female_a@average@base` | `0xAB3118E5` / `0xCDD5D05C` / `0x73E909B8` 等 | §7 段 1（stage/booth）；railing 候选 |
+| 通用 Twerk 场景 | `ambient@scenarios@stand@dance@twerk@female_a@average@base` / `female_b@average@base` | `0x2BAB5202` / `0x6E5A327A` | `TWERK_MOVES[2..3]` |
+| 杆前道具 Twerk | `ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base` | `0x1AF750EA` | §8 段 7；`@onback` (`0x9E467F4B`) 候选 |
+| 交互 / 私人舞 | `scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance` | `0xCDF58064` | §2 + `LAP_DANCE_MOVES` |
+| 交互 / 招揽 | `scripted@non_interactive_events@club@dancers_solicit_patron` | `0x953C842F` | §2（本次新解析） |
+| 交互 / 招揽 | `...delights@dance_interactions@high/mid/low` | `0xB8C64FBC` / `0x60CDEBF1` / `0xDFDF1B54` | 候选，仅交互 |
+| 交互 / 招揽 | `scripted@businesses@strip_club@delights@dancer_solicit@cage_dance` | `0x3089E764` | 候选，仅交互 |
+| VIP 双人 | `scripted@non_interactive_events@club@vip@hangout@handsy` | `0x64987784` | `LAP_DANCE_MOVES[6]` |
+| 公寓练习 | `scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction` | `0x30595318` | §8 段 6（单独定位） |
+
+上表中 `...` 为同前缀省略；`@high/mid/low` 等未编组字典只有**字典级确证**，加入 `POLE_ROUTINES` / `CLUB_DANCE_SEQUENCES` 前仍需先取得其 clip 名并实机验证骨架、握杆与演出位置。
+
+## 10. 基于 `names.txt` 的未编组舞蹈差距清单（2026-12-26）
+
+把 `names.txt` 里的舞蹈相关字典与 `mods/**/*.rs` 中实际引用的全部字典字面量做差集：
+
+| 分组 | 字典范围 | 总数 | 已引用 | 未编组 |
+|---|---|---:|---:|---:|
+| 俱乐部业务 | `scripted@businesses@strip_club@*` | 67 | 12 | **55** |
+| 俱乐部事件 | `scripted@non_interactive_events@club@*` / `ped_twerk@*` | 24 | 7 | **17** |
+| 剧情 / 任务 | `scripted@story@*` / `interactive_events@*` / `safehouse@*` / `open_world@*` | 45 | 1 | **44** |
+| 场景舞蹈主字典 | `ambient@scenarios@*` / `scenario@*` 中以 `@base` 结尾者 | 148 | 9 | **139** |
+| **合计** | | **284** | **29** | **255** |
+
+口径说明：
+- 排除 `@clusters@`（DJ 喊麦 / 配送语音群集，非舞蹈）与 `cin@` / `cine@` / `recordings@`（过场镜头名，非动画字典）。
+- 场景家族只统计 `@base` 主循环字典；`@base@lod`、`@idles@*`、`@react_look@*`、`@stand_enter*` / `@stand_exit*` 是独立附属字典（见 §9.2），全量约 1,240 条，加 `--all-variants` 可列出。
+
+### 10.1 高优先级缺口（与现有编组同场地、同家族）
+
+| 类别 | 未编组字典（`@` 前缀省略时同 `scripted@businesses@strip_club@`） | hash |
+|---|---|---|
+| 杆舞姿态 | `joh@club_joh_pole_dancer_pose_b` | `0x54FE6837` |
+| 杆舞姿态 | `joh@club_joh_vip_pole_dancer@high_b` | `0xF6D50359` |
+| 杆舞主字典 | `joh@club_joh_vip_pole_dancer@club_joh_vip_pole_dancer` | `0x27627F73` |
+| 杆舞进出场 | `joh@pole_dancer@club_joh_pole_dancer_enters_exits` | `0xC9CBA566` |
+| 小舞台进出场 | `delights@small_stage@pole_dancer@club_del_pole_dancer_small_stage_enters` | `0xAAE57D1B` |
+| 地面舞 | `joh@floor_dancers@floor` | `0x08154292` |
+| 旋转杆舞 | `scripted@non_interactive_events@club@delights@pole_dancer@clockwise` | `0xB59F6205` |
+| 单杆舞 | `scripted@non_interactive_events@club@delights@single_pole_dancer` | `0x99DD5953` |
+| 舞台→地面转场 | `joh@club_joh_vip_stage_to_floor_trans` | `0xEBBF7992` |
+| 舞台→私人舞转场 | `joh@club_joh_vip_floor_to_private_trans@{jason,lucia}@*`（14 条：`a_high` / `a_low` / `b_low` / `bottle` / `c_low` / `front` / `rear`） | `0x56F24F5D` … `0x27302003` |
+| 私人舞 | `joh@club_joh_vip_player_private_dance@{jason,lucia}` | `0x1293EDAE` / `0x428B7E58` |
+| 私人舞 | `n1n@player_private_dance` | `0xAC17001B` |
+| 私人舞姿势 | `player_private_dance@delights@{jason,lucia}@pose_{stand,straddle,twerk,sit}` 等 | `0xDB490A65` … `0xA062BAB1` |
+| 特殊 NPC 表演 | `delights@big_stage@vikki` / `delights@big_stage@clothing_removal` | `0x1D84F778` / `0x0D3D1582` |
+| 双人 / 群组电臀 | `scripted@non_interactive_events@ped_twerk@showoff_twerk_duo` / `_group` | `0xA3C4C1F3` / `0x9BADEE4E` |
+| 舞女待机 / 招揽 | `scripted@non_interactive_events@club@dancers_hangout@stand`、`delights@dancer_solicit@cage_dance`、`joh@solicit_private_dance@{jason,lucia}@*` | `0xE22F888E` / `0x3089E764` 等 |
+
+### 10.2 场景与剧情扩展缺口
+
+- **场景 `@base` 主字典（139 条未用）**：`ambient@scenarios@stand@dance@{techno,rock,hiphop,latin,sexy,drunk,twerk}` 共 88 条（含 `@sexy@high/med/low/max`、`@sexy@waiting@dancer@female_a/b/c`），以及 `lean@{stage,booth,railing}@dance@twerk`、`prop@stripperpole@onback@dance@twerk`、`lite@stand@joh@makeitrain@far/near`。其中 `lean@railing@dance@twerk@female_a/b`（`0x73E909B8` 等）与 `prop@stripperpole@onback`（`0x9E467F4B`）已在 §9.4 标为候选；其余多为夜店舞客通用动作，非舞女专属。
+- **剧情 / 任务编舞（44 条未用）**：`scripted@story@mtl_cont@ig10_choreographed_dance@*`（含 `p1bl1..4`、`mario_and_audience`）、`ig12_lap_dance`、`ig14_backup_performer_dance`、`ig15_bachelorette_dance`、`ig16_dance_on_stage@*`、`ig2_stripper_moves`、`ig8_start_show@choreographed_dance_p1bl1..4`、`scripted@story@bil_fun@ig15_club_dj_and_gogo_dancers`、`clb_video@ig3_group_dance` 等。多数为剧本绑定演出，需裁剪为独立循环段并补齐 clip 名才能复用。
+
+完整逐条清单（含每条 `joaat32` hash）由工具生成：
+```bash
+# 字典级覆盖缺口（含仅作采集锚点的字典）
+python tools/intimacy/verify_dance_dicts.py --names "C:/Users/Quard/AppData/Local/vicerpf/names.txt" --missing
+# 只看真正编入可播放序列的字典（忽略采集锚点）
+python tools/intimacy/verify_dance_dicts.py --names <names.txt> --missing --strict
+# 仅看核心俱乐部；加 --all-variants 列出 ambient 附属字典
+python tools/intimacy/verify_dance_dicts.py --names <names.txt> --missing --group club_business club_events
+```
+
+### 10.3 本轮扩充适配结果（2026-12-26）
+
+上表为**扩充前**差距快照。随后用 `anim.rpf` 的 16 对齐 zlib 名表块（含 `pack:/<clip>.clip` 条目）反查了这 255 个字典：命中 157 个字典、1,417 组经 `joaat32` 校验的 `(dict, clip)`（完整映射见 [`tools/intimacy/expanded-clip-names.tsv`](../tools/intimacy/expanded-clip-names.tsv)），据此完成三层适配：
+
+1. **新增可播放序列（6 段 / 37 步）**，全部进入 `~INPUT_CONTEXT_Y~` 轮换与 `capture_dance_candidates()`：
+
+| 序列 | 字典家族 | 步数 | 归属 |
+|---|---|---:|---|
+| `Dancers Hangout Stand Set` | `dancers_hangout@stand` (`0xE22F888E`) | 6 | `CLUB_DANCE_SEQUENCES` |
+| `Sexy Waiting Dancer Set` | `stand@dance@sexy@waiting@dancer@female_a/b/c` | 3 | `CLUB_DANCE_SEQUENCES` |
+| `Showoff Twerk Duo Loop` | `ped_twerk@showoff_twerk_duo` (`0xA3C4C1F3`) | 5 | `CLUB_DANCE_SEQUENCES` |
+| `Stripper Pole Twerk Set` | `prop@stripperpole@front/onback` + `stand@dance@twerk` | 3 | `CLUB_DANCE_SEQUENCES` |
+| `Delights Single Pole Dancer Flow` | `delights@single_pole_dancer` (`0x99DD5953`) + `transitions_and_positionloops` | 10 | `POLE_ROUTINES`，`pole_move = POLE_MOVES[7]` |
+| `JOH VIP Pole High-B Circuit` | `joh@club_joh_vip_pole_dancer@high_b` (`0xF6D50359`) + `pose_x` | 10 | `POLE_ROUTINES`，`pole_move = POLE_MOVES[8]`（高位 +1.30m） |
+
+2. **新增 `EXPANDED_CLUB_DANCE_DICT_ANCHORS`（255 条）**：全部缺失字典以 `clip_hash = 0` 的字典级锚点接入 `capture_dance_candidates()`，使实机采集能通过 `findclip_candidates()` 自动发现其余字典的真实 clip 名，形成「反查 → 编组 → 采集」闭环。
+3. **本地化与校验**：`locales/zh-CN.json` 补入 6 条中文标签；`tools/intimacy/verify_dance_dicts.py` 支持 `--strict` 与 255 条锚点的逐项校验；`cargo test --manifest-path mods/intimacy/Cargo.toml --lib` 399 passed / 0 failed。
+
+**当前状态**：`--missing` 字典级覆盖为 0（255 条已全部有锚点）；`--missing --strict` 显示仍有 248 条未进入可播放序列（俱乐部业务 54、俱乐部事件 14、剧情 44、场景 136）。这些条目要么只有字典名确证但 clip 名表未命中（如 `clockwise`、`single_pole_dancer_player_interaction` 的 `pack:/` 块未解出），要么属招揽/交互/剧情绑定字典，需按 §9.3 的功能分类另行适配。所有新编组步的 `dict_hash` / `clip_hash` 已通过 `joaat32` 校验，但握杆点与演出位置仍需实机复核。

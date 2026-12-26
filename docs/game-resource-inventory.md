@@ -174,6 +174,7 @@ VISE 将同一标识的提取资源记为 `000878_f1a2138fa194fa06.#mt`，页面
 | Delights 钢管 | `scripted@non_interactive_events@club@delights@pole_dancer@counterclockwise` / `cc_idle_00_ped_00` | [escort.rs](../mods/intimacy/src/interaction/escort.rs#L307) |
 | 原版站立 / 地面舞蹈 | `scripted@non_interactive_events@ped_twerk@showoff_twerk`；`ambient@scenarios@stand@dance@twerk@female_a@average@base` / `female_b@average@base` | [escort.rs](../mods/intimacy/src/interaction/escort.rs#L373) |
 | 双人私人舞蹈 | `scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance`；如 `loop_front_1m_1f_ped_00` / `_ped_01` | [strip_club.rs](../mods/intimacy/src/interaction/strip_club.rs#L383) |
+| 舞女招揽顾客（交互，非舞台舞） | `scripted@non_interactive_events@club@dancers_solicit_patron`（`0x953C842F`）；两条 clip 仍为数值 | [escort.rs](../mods/intimacy/src/interaction/escort.rs#L816) |
 | VIP 双人动作 | `scripted@non_interactive_events@club@vip@hangout@handsy` / `handsy_sitting_loop_ped_00`、`_ped_01` | [strip_club.rs](../mods/intimacy/src/interaction/strip_club.rs#L445) |
 | 表情字典来源 | `gen_female@moods@base`、`gen_female@moods@layering`、`gen_male@blinks`、`gen_male@moods@layering`、`jason@moods@layering`、`lucia@moods@layering` | 离线提取 DOF；运行时写 FaceEngine。[face.rs](../mods/intimacy/src/animation/face.rs#L1) |
 
