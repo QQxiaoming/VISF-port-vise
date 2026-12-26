@@ -760,6 +760,24 @@ const NATIVE_CLIP_GRIPS: &[(&str, f32, f32)] = &[
     ("pose_x_pole_main_trans_high_b_pole_cw_ped_00", -0.045, 0.617),
     ("pose_x_pole_main_trans_high_b_pole_main_short_ped_00", 0.006, 0.639),
     ("pose_x_pole_main_trans_low_d_pole_main_long_ped_00", -0.045, 0.616),
+    ("low_a_pole_main_trans_pose_x_pole_main_short_ped_00", 0.059, -0.058),
+    ("pose_x_pole_main_trans_low_b_pole_cw_ped_00", -0.045, 0.617),
+    ("low_b_pole_cw_trans_pose_x_pole_main_ped_00", -0.022, 0.371),
+    ("pose_x_pole_main_trans_low_a_pole_ccw_ped_00", -0.045, 0.616),
+    ("low_a_pole_ccw_trans_low_d_pole_main_ped_00", 0.059, -0.058),
+    ("low_d_pole_main_trans_low_a_pole_cw_ped_00", -0.105, 0.427),
+    ("low_a_pole_cw_trans_pose_x_pole_main_ped_00", 0.059, -0.058),
+    ("pose_x_no_contact_04_ped_00", -0.045, 0.616),
+    ("pose_x_pole_main_trans_low_d_pole_cw_ped_00", -0.045, 0.616),
+    ("low_d_pole_cw_trans_low_a_pole_main_ped_00", -0.105, 0.427),
+    ("high_b_pole_ccw_trans_pose_x_pole_main_ped_00", -0.068, 0.408),
+    ("pose_x_pole_main_trans_high_b_pole_ccw_ped_00", 0.006, 0.638),
+    ("high_b_pole_ccw_trans_high_c_pole_main_ped_00", -0.068, 0.408),
+    ("high_c_pole_180_trans_high_b_pole_main_ped_00", 0.140, 0.333),
+    ("high_b_pole_180_trans_high_c_pole_main_ped_00", -0.068, 0.408),
+    ("high_c_pole_main_trans_high_b_pole_ccw_ped_00", 0.140, 0.333),
+    ("pose_x_pole_main_trans_low_a_pole_main_long_ped_00", -0.045, 0.616),
+    ("pose_x_flourish_02_ped_00", -0.045, 0.617),
 ];
 
 fn native_grip_for_clip(mv: NativeDanceMove, clip_name: &str) -> NativeDanceMove {
@@ -1460,24 +1478,7 @@ const POLE_ROUTINES: &[DanceSequence] = &[
     DanceSequence {
         label: "JOH Pole Pose Flow",
         steps: &[
-            DanceStep {
-                dict_hash: 0xF606B268,
-                clip_hash: 0x3EAD0955,
-                dict_name: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
-                clip_name: "a_high_base_ped_00",
-                looping: true,
-                hold_ms: 4200,
-                pole_move: Some(POLE_MOVES[19]),
-            },
-            DanceStep {
-                dict_hash: 0xF606B268,
-                clip_hash: 0x3E92B83F,
-                dict_name: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
-                clip_name: "a_high_trans_a_low_ped_00",
-                looping: false,
-                hold_ms: 2400,
-                pole_move: Some(POLE_MOVES[19]),
-            },
+            // Grounded A/B pose flow: all steps share origin_z_offset = 0 and toe0 ~-0.84.
             DanceStep {
                 dict_hash: 0xF606B268,
                 clip_hash: 0x20867511,
@@ -1534,29 +1535,75 @@ const POLE_ROUTINES: &[DanceSequence] = &[
             },
         ],
     },
+    // Dedicated inverted-hang routine: `a_high_base_ped_00` is authored head-down (head z=-0.72,
+    // toe z=-0.24), so it needs `POLE_MOVES[19]`'s +1.30 m `origin_z_offset` to clear the deck.
+    // Keeping it separate from the grounded pose flow avoids the 1.30 m mid-routine height cliff
+    // that `a_high_trans_a_low_ped_00` caused when forced to a single fixed origin Z.
+    DanceSequence {
+        label: "JOH A-High Inverted Hang",
+        steps: &[
+            DanceStep {
+                dict_hash: 0xF606B268,
+                clip_hash: 0x3EAD0955,
+                dict_name: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
+                clip_name: "a_high_base_ped_00",
+                looping: true,
+                hold_ms: 2770,
+                pole_move: Some(POLE_MOVES[19]),
+            },
+        ],
+    },
     DanceSequence {
         label: "JOH VIP Pole Spin Circuit",
         steps: &[
-            // Native `club_joh_vip_pole_dancer.zas` state cycle: low_a -> low_b -> low_d -> low_a
-            // (twice). Every step is an authored `_trans_` clip whose destination state matches the
-            // next step's source; no unrelated pose-base/idle clips are interleaved.
+            // Endpoint-matched native cycle from `club_joh_vip_pole_dancer.zas` (117 authored
+            // states). Every transition's end hand + mover matches the next clip's frame 0 within
+            // 0.021 m (verified from `.zcd` bone tracks); mover.z stays ~0.90 and toe0 ~-0.85 on
+            // every step for uniform height. 10 clips / 64.8 s.
             DanceStep {
                 dict_hash: 0x4A231C56,
-                clip_hash: 0xF599E555,
+                clip_hash: 0xC1F0B890,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a",
-                clip_name: "low_a_pole_main_trans_low_b_pole_cw_ped_00",
+                clip_name: "low_a_pole_main_trans_pose_x_pole_main_short_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[2]),
             },
             DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x257880AA,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_pole_main_trans_low_b_pole_cw_ped_00",
+                looping: false,
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
                 dict_hash: 0xB7D0F7B0,
-                clip_hash: 0xFAD95CAF,
+                clip_hash: 0x03A67C52,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_b",
-                clip_name: "low_b_pole_main_trans_low_d_pole_ccw_ped_00",
+                clip_name: "low_b_pole_cw_trans_pose_x_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[4]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x206CDDFF,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_pole_main_trans_low_a_pole_ccw_ped_00",
+                looping: false,
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0x4A231C56,
+                clip_hash: 0x671066B1,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a",
+                clip_name: "low_a_pole_ccw_trans_low_d_pole_main_ped_00",
+                looping: false,
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[2]),
             },
             DanceStep {
                 dict_hash: 0x2A95DD1C,
@@ -1569,27 +1616,36 @@ const POLE_ROUTINES: &[DanceSequence] = &[
             },
             DanceStep {
                 dict_hash: 0x4A231C56,
-                clip_hash: 0x9A596CFF,
+                clip_hash: 0xC56D9EFC,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a",
-                clip_name: "low_a_pole_main_trans_low_b_pole_180_long_ped_00",
+                clip_name: "low_a_pole_cw_trans_pose_x_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[2]),
             },
             DanceStep {
-                dict_hash: 0xB7D0F7B0,
-                clip_hash: 0xDD088C64,
-                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_b",
-                clip_name: "low_b_pole_main_trans_low_d_pole_cw_ped_00",
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x6AEEFCED,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_no_contact_04_ped_00",
                 looping: false,
                 hold_ms: 4500,
-                pole_move: Some(POLE_MOVES[4]),
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0xE04BB461,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_pole_main_trans_low_d_pole_cw_ped_00",
+                looping: false,
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0x2A95DD1C,
-                clip_hash: 0x898DEC2A,
+                clip_hash: 0x0231CAB5,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_d",
-                clip_name: "low_d_pole_main_trans_low_a_pole_main_long_ped_00",
+                clip_name: "low_d_pole_cw_trans_low_a_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[10]),
@@ -1818,32 +1874,44 @@ const POLE_ROUTINES: &[DanceSequence] = &[
     DanceSequence {
         label: "JOH VIP Pose X Routine",
         steps: &[
+            // Exact pose_x-family loop from the native state graph: base -> low_a transition ->
+            // flourish_02 -> flourish_01 -> base, all transitions <= 0.002 m with a uniform
+            // grip (-0.045, +0.616) and grounded toe0 = -0.84.
             DanceStep {
                 dict_hash: 0xC0C1305C,
                 clip_hash: 0x093D826B,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
                 clip_name: "pose_x_base_ped_00",
                 looping: true,
-                hold_ms: 4200,
-                pole_move: Some(POLE_MOVES[2]),
+                hold_ms: 3600,
+                pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0xC0C1305C,
-                clip_hash: 0x6D3055B9,
+                clip_hash: 0x044DD276,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
-                clip_name: "pose_x_pole_main_trans_low_d_pole_main_long_ped_00",
+                clip_name: "pose_x_pole_main_trans_low_a_pole_main_long_ped_00",
                 looping: false,
-                hold_ms: 2600,
-                pole_move: Some(POLE_MOVES[2]),
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0xC0C1305C,
+                clip_hash: 0x5F5712F7,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
+                clip_name: "pose_x_flourish_02_ped_00",
+                looping: true,
+                hold_ms: 4000,
+                pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0xC0C1305C,
                 clip_hash: 0xD0A026A4,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
                 clip_name: "pose_x_flourish_01_ped_00",
-                looping: false,
-                hold_ms: 2600,
-                pole_move: Some(POLE_MOVES[2]),
+                looping: true,
+                hold_ms: 4000,
+                pole_move: Some(POLE_MOVES[8]),
             },
         ],
     },
@@ -2117,68 +2185,59 @@ const POLE_ROUTINES: &[DanceSequence] = &[
     DanceSequence {
         label: "JOH VIP Pole High-B Circuit",
         steps: &[
-            // Native `club_joh_vip_pole_dancer.zas` high state cycle: high_b -> high_c / pose_x
-            // -> high_b. Grips are overridden per clip via `NATIVE_CLIP_GRIPS` from the `.zcd`
-            // frame-0 gripping hand (pose_x holds high with hand z ~ -0.27).
+            // Endpoint-matched native high-state cycle from `club_joh_vip_pole_dancer.zas`:
+            // every transition gap <= 0.0002 m, mover.z ~0.91, toe0 -0.86..-1.00 (uniform height).
+            // 6 clips / 44.6 s.
             DanceStep {
                 dict_hash: 0xF6D50359,
-                clip_hash: 0x91049E9B,
+                clip_hash: 0xD4B8CF6B,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
-                clip_name: "high_b_pole_main_trans_high_c_pole_main_long_ped_00",
-                looping: false,
-                hold_ms: 4500,
-                pole_move: Some(POLE_MOVES[8]),
-            },
-            DanceStep {
-                dict_hash: 0x090AA7C4,
-                clip_hash: 0xB63A61A4,
-                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_c",
-                clip_name: "high_c_pole_main_trans_high_b_pole_cw_ped_00",
-                looping: false,
-                hold_ms: 4500,
-                pole_move: Some(POLE_MOVES[8]),
-            },
-            DanceStep {
-                dict_hash: 0xF6D50359,
-                clip_hash: 0x61901A39,
-                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
-                clip_name: "high_b_pole_main_trans_pose_x_pole_main_short_ped_00",
+                clip_name: "high_b_pole_ccw_trans_pose_x_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0xC0C1305C,
-                clip_hash: 0x2F05B3D1,
+                clip_hash: 0x7045A3B6,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
-                clip_name: "pose_x_pole_main_trans_high_b_pole_main_short_ped_00",
+                clip_name: "pose_x_pole_main_trans_high_b_pole_ccw_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0xF6D50359,
-                clip_hash: 0xB7C03348,
+                clip_hash: 0x55D0A47E,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
-                clip_name: "high_b_pole_main_trans_high_c_pole_cw_long_ped_00",
+                clip_name: "high_b_pole_ccw_trans_high_c_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
                 dict_hash: 0x090AA7C4,
-                clip_hash: 0x514A0F22,
+                clip_hash: 0x2B4D861D,
                 dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_c",
-                clip_name: "high_c_pole_main_trans_pose_x_pole_main_ped_00",
+                clip_name: "high_c_pole_180_trans_high_b_pole_main_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[8]),
             },
             DanceStep {
-                dict_hash: 0xC0C1305C,
-                clip_hash: 0x217643FA,
-                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@pose_x",
-                clip_name: "pose_x_pole_main_trans_high_b_pole_cw_ped_00",
+                dict_hash: 0xF6D50359,
+                clip_hash: 0x8376BE77,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_b",
+                clip_name: "high_b_pole_180_trans_high_c_pole_main_ped_00",
+                looping: false,
+                hold_ms: 4500,
+                pole_move: Some(POLE_MOVES[8]),
+            },
+            DanceStep {
+                dict_hash: 0x090AA7C4,
+                clip_hash: 0x5A1750E5,
+                dict_name: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_c",
+                clip_name: "high_c_pole_main_trans_high_b_pole_ccw_ped_00",
                 looping: false,
                 hold_ms: 4500,
                 pole_move: Some(POLE_MOVES[8]),
@@ -9678,11 +9737,17 @@ mod tests {
         assert!((orig_low.z - floor_z).abs() < 1e-4);
         assert!((orig_high.z - orig_low.z - 1.30).abs() < 1e-4);
 
-        // Both calibration anchors are wired into the affected routine steps.
+        // The elevated inverted hang is isolated in its own routine so the grounded pose flow
+        // never crosses a 1.30 m height cliff inside a single routine.
+        let hang = POLE_ROUTINES
+            .iter()
+            .find(|s| s.label == "JOH A-High Inverted Hang")
+            .unwrap();
+        assert_eq!(hang.steps[0].clip_name, "a_high_base_ped_00");
+        assert_eq!(hang.steps[0].pole_move, Some(raised));
         let flow = &POLE_ROUTINES[0];
-        assert_eq!(flow.steps[0].pole_move, Some(raised));
-        assert_eq!(flow.steps[1].pole_move, Some(raised));
-        assert_eq!(flow.steps[2].pole_move, Some(POLE_MOVES[5]));
+        assert_eq!(flow.steps[0].clip_name, "a_low_base_ped_00");
+        assert_eq!(flow.steps[0].pole_move, Some(POLE_MOVES[5]));
     }
 
     #[test]
@@ -10002,10 +10067,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(POLE_ROUTINES.len(), 14);
-        assert_eq!(steps, 76);
-        assert_eq!(transitions, 37);
-        assert_eq!(pole_routine_step_total(), 76);
+        assert_eq!(POLE_ROUTINES.len(), 15);
+        assert_eq!(steps, 79);
+        assert_eq!(transitions, 38);
+        assert_eq!(pole_routine_step_total(), 79);
     }
 
     #[test]
