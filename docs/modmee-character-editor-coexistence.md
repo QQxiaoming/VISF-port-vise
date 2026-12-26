@@ -562,3 +562,13 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - `outfit_scope.rs::exit()`：无对应 `enter` 时静默返回，不再输出误导性的 `outer scope still owns baseline`；`escort.rs` 在 `start_escort_scene` 失败时回滚刚进入的 scope。
 - 新增 2 个回归单测（完整基线恢复只补回被剥离件、未进入 scope 退出为空操作），**393 + 12 + 10** 单测通过，release 0 警告。
 - 验证要点：男性顾客结束场景时 `visf.log` 出现 `intimacy[outfit-scope]: deferring global restore` 与 `exited StreetEscort ... -> restoring N baseline piece(s)`，不再出现 `delegated ... external-editor garment item(s)` 或 `holding restore ... vital worn piece(s) still unloaded`。
+
+## 28. Lucia + Jason 双主角场景的对称服装所有权（2026-12-26 10:15）
+
+- 背景：Modmee 0.42.8 的 dress gate 同时管理 Lucia 与 Jason（`modmee.log` 中 `Jason's outfit (37 pieces) is kept ready` / `native clothing now for Jason (34 pieces)`，并保存 `modmee_original_jason.txt`）。在 Lucia 与 Jason 同场的场景（实时伴侣主角 `LIVE_PARTNER_PED` 或主角被收编为同伴 `adopted_protag`）里，两人都是 Modmee 管理对象；此前 §26 的流程级 scope 只覆盖本地玩家或女性同伴，另一主角被当作普通"对方"，既没有进入 baseline，也没有在场景结束时恢复完整 Modmee 外观。
+- 修复：
+  - `outfit_scope.rs` 新增 `OutfitScopeKind::ProtagonistScene` 与 `is_protagonist_pair(a, b)`（按 `is_lucia_ped` / `is_jason_ped` 模型记录判定，顺序无关）。
+  - `lib.rs::start_scene` 在所有失败早退之后、任何 `request_strip` 之前，对 `is_protagonist_pair(actor0, actor1)` 的两名演员分别 `enter(..., ProtagonistScene)`；嵌套在既有 `ClubShift` / `SoloCycle` / `CompanionCycle` 内时保留外层 baseline。
+  - `lib.rs::stop_scene` 在 `request_restore_all()`（对 scoped ped 自动 defer）之后、`request_unlock_all()` 之前对 `a0` / `a1` 分别 `exit(..., ProtagonistScene)`：仅最后一个 scope 退出时重放进入时的 Modmee Look12 并原子恢复完整基线。
+  - `modmee_outfit.rs::is_managed_ped` 注释更正为同时覆盖 Lucia 与 Jason，不再假定只有 Lucia 受 Modmee 管理。
+- 新增 1 个双主角 scope 嵌套/独立回归单测；验证要点：Lucia+Jason 场景开始时 `intimacy[outfit-scope]: entered ProtagonistScene` 成对出现且 `modmee_look=true`，场景内 `modmee.log` 不再改写任一主角，结束时对两名 ped 各出现一次 `exited ProtagonistScene ... -> restoring N baseline piece(s)`。

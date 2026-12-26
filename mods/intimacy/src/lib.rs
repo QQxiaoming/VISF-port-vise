@@ -1078,6 +1078,16 @@ fn start_scene(
         bootycall::on_scene_started(guests);
     }
 
+    // Both Lucia and Jason are Modmee-managed protagonists. When they are the two actors of a
+    // scene (live partner protagonist or a protagonist adopted as a companion), the clothing
+    // ownership boundary must cover both actors, not only the local player: capture both entry
+    // baselines before any strip, veto foreign dress-gate applies on both during the scene, and
+    // restore both baselines on exit. Nested scopes (e.g. Lucia's ClubShift) keep their baseline.
+    if crate::outfit_scope::is_protagonist_pair(actor0, actor1) {
+        crate::outfit_scope::enter(actor0, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
+        crate::outfit_scope::enter(actor1, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
+    }
+
     let first_female = matches!(anchor_filter, Some("trio_fff" | "pair_ff"));
     let (bikini_mode, applied_strip) = match outfit_choice {
         OutfitChoice::MandyBikini => {
@@ -1452,6 +1462,11 @@ fn stop_scene(reason: &str) {
     } else {
         undress::request_restore_all();
     }
+    // Exit the symmetric protagonist-pair scope only after the global restore has deferred
+    // scoped peds, so each protagonist's full entry baseline (and Modmee Look12 replay) is
+    // restored once, atomically, instead of rebuilding from partial strip bookkeeping.
+    crate::outfit_scope::exit(a0, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
+    crate::outfit_scope::exit(a1, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();

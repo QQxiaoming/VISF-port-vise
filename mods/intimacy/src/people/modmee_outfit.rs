@@ -168,11 +168,11 @@ pub(crate) fn current_look(ped: usize) -> Option<ModmeeLook> {
 
 /// True when an external editor actually owns `ped`'s Look12 wardrobe.
 ///
-/// Modmee's dress gate only manages peds whose `APPLY_OUTFIT` it has driven (in practice Lucia).
-/// Street-client / date-companion NPCs have no recorded Look12; quarantining their garments and
-/// "delegating" them to Modmee would silently drop those items forever, because Modmee never
-/// re-dresses those peds. Only ped-level look arbitration (replay + quarantine) when a valid look
-/// exists for that exact ped.
+/// Modmee's dress gate manages the story protagonists (Lucia and Jason, plus their in-world
+/// copies) whose `APPLY_OUTFIT` it has driven. Street-client / date-companion NPCs have no
+/// recorded Look12; quarantining their garments and "delegating" them to Modmee would silently
+/// drop those items forever, because Modmee never re-dresses those peds. Only ped-level look
+/// arbitration (replay + quarantine) when a valid look exists for that exact ped.
 #[inline]
 pub(crate) fn is_managed_ped(ped: usize) -> bool {
     ped != 0 && modmee_loaded() && current_look(ped).is_some()

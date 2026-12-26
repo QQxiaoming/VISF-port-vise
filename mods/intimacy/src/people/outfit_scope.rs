@@ -25,6 +25,20 @@ pub(crate) enum OutfitScopeKind {
     StreetEscort,
     /// Strip club shift (stage lingerie, lap dance, VIP booth).
     ClubShift,
+    /// Lucia + Jason protagonist pair scene: both actors are Modmee-managed protagonists,
+    /// so the flow boundary and entry baseline must cover both, not just the local player.
+    ProtagonistScene,
+}
+
+/// True when `a` and `b` are the two story protagonists (Lucia and Jason), in either order.
+/// Modmee's dress gate manages both of them, so a scene pairing them needs a symmetric scope.
+#[inline]
+pub(crate) fn is_protagonist_pair(a: usize, b: usize) -> bool {
+    a != 0
+        && b != 0
+        && a != b
+        && ((crate::rva::is_lucia_ped(a) && crate::rva::is_jason_ped(b))
+            || (crate::rva::is_jason_ped(a) && crate::rva::is_lucia_ped(b)))
 }
 
 struct OutfitScopeBaseline {
@@ -232,6 +246,48 @@ mod tests {
         assert!(should_restore_after_exit(
             &scopes,
             ped,
+            OutfitScopeKind::ClubShift
+        ));
+    }
+
+    #[test]
+    fn protagonist_pair_scopes_are_independent_and_nest_with_outer_cycles() {
+        let lucia = 0x1111;
+        let jason = 0x2222;
+        let mut scopes = vec![(lucia, OutfitScopeKind::ClubShift)];
+        // Lucia's outer shift owns her baseline; Jason's protagonist-scope is outermost for him.
+        assert!(!should_capture_baseline_on_enter(
+            &scopes,
+            lucia,
+            OutfitScopeKind::ProtagonistScene
+        ));
+        assert!(should_capture_baseline_on_enter(
+            &scopes,
+            jason,
+            OutfitScopeKind::ProtagonistScene
+        ));
+        scopes.push((lucia, OutfitScopeKind::ProtagonistScene));
+        scopes.push((jason, OutfitScopeKind::ProtagonistScene));
+        assert!(!should_restore_after_exit(
+            &scopes,
+            lucia,
+            OutfitScopeKind::ProtagonistScene
+        ));
+        assert!(should_restore_after_exit(
+            &scopes,
+            jason,
+            OutfitScopeKind::ProtagonistScene
+        ));
+        scopes.retain(|&(p, k)| p != jason || k != OutfitScopeKind::ProtagonistScene);
+        assert!(!should_restore_after_exit(
+            &scopes,
+            lucia,
+            OutfitScopeKind::ClubShift
+        ));
+        scopes.retain(|&(p, k)| p != lucia || k != OutfitScopeKind::ProtagonistScene);
+        assert!(should_restore_after_exit(
+            &scopes,
+            lucia,
             OutfitScopeKind::ClubShift
         ));
     }
