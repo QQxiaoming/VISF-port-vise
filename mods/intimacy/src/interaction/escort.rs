@@ -245,6 +245,26 @@ fn both_ride_participants_seated(
         && (driver == Some(player) || driver == Some(client))
 }
 
+/// The client may board the driver seat first, but the car must never pull away before Lucia is
+/// inside. The game's Taxi script keeps re-attaching `TASK_VEHICLE_DRIVE_TO_COORD` (and can roll
+/// the car) even after our one-shot `TASK_VEHICLE_PARK`; while Lucia is still outside we must keep
+/// clearing native drive tasks and re-asserting the park hold.
+fn client_preboard_hold_needed(
+    phase: SolicitPhase,
+    client_in_original_vehicle: bool,
+    player_in_original_vehicle: bool,
+    driver: Option<usize>,
+    client: usize,
+    drive_active: bool,
+    speed_mps: f32,
+) -> bool {
+    phase == SolicitPhase::FollowToCar
+        && client_in_original_vehicle
+        && !player_in_original_vehicle
+        && driver == Some(client)
+        && (drive_active || speed_mps > 0.45)
+}
+
 const STREET_CLIENT_ROSTER: &[StreetClientArchetype] = &[
     StreetClientArchetype {
         name: "Mateo",
@@ -2146,6 +2166,7 @@ struct EscortState {
     last_traffic_scan_ms: u64,
     last_scan_log_ms: u64,
     last_drive_cmd_ms: u64,
+    preboard_hold_cmd_ms: u64,
     // Persistent companion client spawner (`bootycall.rs` `POPTYPE_MISSION` pipeline)
     spawn_roster_idx: usize,
     spawn_target_veh: usize,
@@ -2260,6 +2281,7 @@ impl EscortState {
             last_traffic_scan_ms: 0,
             last_scan_log_ms: 0,
             last_drive_cmd_ms: 0,
+            preboard_hold_cmd_ms: 0,
             spawn_roster_idx: 0,
             spawn_target_veh: 0,
             spawn_model_req: None,
@@ -3994,6 +4016,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.walk_up_launch_ready = false;
     st.both_seated_since_ms = 0;
     st.player_out_of_car_since_ms = 0;
+    st.preboard_hold_cmd_ms = 0;
     st.spawn_target_veh = 0;
     st.spawn_look_checked = false;
     st.spawn_look12 = None;
@@ -4618,6 +4641,7 @@ pub fn tick_frame(
                         st.player_enter_task_active = false;
                         st.both_seated_since_ms = 0;
                         st.player_out_of_car_since_ms = 0;
+                        st.preboard_hold_cmd_ms = 0;
                         st.pending_player_board_car = false;
                         if st.solicit == SolicitPhase::FollowToCar {
                             set_desired_objective(
@@ -7568,7 +7592,38 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     // `door 0 = 2` so `classic-mode` never converts it to `door_lock = 7` stealable
                     // car-theft witness state!), set lock flag `44` + exclusive driver + driver flag
                     // `180 = true` + player flag `539 = true` + passenger opt `(3, true, 1)`, and
-                    // park once to hold the brakes patiently until Lucia climbs in.
+                    // park to hold the brakes patiently until Lucia climbs in.
+                    let vpos_now = entity_world_pos(c_veh);
+                    let drive_active = unsafe {
+                        matches!(
+                            get_script_task_status_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD),
+                            0 | 1
+                        )
+                    } || is_ped_task_active(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD);
+                    let mut speed_mps = 0.0;
+                    if st.last_car_check_ms == 0 {
+                        if let Some(vp) = vpos_now {
+                            st.last_car_pos = vp;
+                            st.last_car_check_ms = now_ms;
+                        }
+                    } else if now_ms.saturating_sub(st.last_car_check_ms) >= 200 {
+                        let dt =
+                            (now_ms.saturating_sub(st.last_car_check_ms) as f32 / 1000.0).max(0.05);
+                        speed_mps = vpos_now
+                            .map(|vp| vp.dist(st.last_car_pos) / dt)
+                            .unwrap_or(0.0);
+                        st.last_car_pos = vpos_now.unwrap_or(Vec3::ZERO);
+                        st.last_car_check_ms = now_ms;
+                    }
+                    let hold_needed = client_preboard_hold_needed(
+                        st.solicit,
+                        true,
+                        player_opt.and_then(ped_current_vehicle) == Some(c_veh),
+                        driver,
+                        c_ped,
+                        drive_active,
+                        speed_mps,
+                    );
                     if !st.driver_door_locked {
                         st.driver_door_locked = true;
                         st.taxi_ride_flags_applied = true;
@@ -7585,7 +7640,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 let _ = set_ped_passenger_opt_locked(player, 3, true, 1);
                             }
                         }
-                        if let Some(vpos) = entity_world_pos(c_veh) {
+                        if let Some(vpos) = vpos_now {
                             let vyaw = entity_yaw(c_veh);
                             unsafe {
                                 task_vehicle_park_locked(c_ped, c_veh, vpos, vyaw, 1, 90.0, true);
@@ -7593,6 +7648,30 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         }
                         tracing::info!(
                             "intimacy[escort]: client seated & waiting patiently (Taxi lock flag 44 + exclusive driver, all doors unlocked, parked)"
+                        );
+                    }
+                    // The native Taxi script keeps re-attaching `TASK_VEHICLE_DRIVE_TO_COORD`
+                    // (or rolling the car) even after our one-shot park. Until Lucia is actually
+                    // inside this vehicle, continuously abort that drive task and re-park.
+                    let hold_throttle_ms = if drive_active { 180 } else { 250 };
+                    if hold_needed
+                        && (st.preboard_hold_cmd_ms == 0
+                            || now_ms.saturating_sub(st.preboard_hold_cmd_ms) >= hold_throttle_ms)
+                    {
+                        st.preboard_hold_cmd_ms = now_ms;
+                        unsafe {
+                            let _ = unlock_vehicle_doors_locked(c_veh);
+                            let _ = set_vehicle_exclusive_driver_locked(c_veh, Some(c_ped), 0);
+                            let _ = clear_ped_tasks_real_locked(c_ped);
+                        }
+                        if let Some(vpos) = vpos_now {
+                            let vyaw = entity_yaw(c_veh);
+                            unsafe {
+                                task_vehicle_park_locked(c_ped, c_veh, vpos, vyaw, 1, 90.0, true);
+                            }
+                        }
+                        tracing::info!(
+                            "intimacy[escort]: holding client car parked until Lucia boards ped={c_ped:#x} veh={c_veh:#x} drive_active={drive_active} speed={speed_mps:.2}m/s"
                         );
                     }
                 }
@@ -8580,6 +8659,69 @@ mod tests {
         assert!(!both_ride_participants_seated(true, true, false, false, Some(30), 10, 20));
         assert!(both_ride_participants_seated(true, true, false, false, Some(10), 10, 20));
         assert!(both_ride_participants_seated(true, true, false, false, Some(20), 10, 20));
+    }
+
+    #[test]
+    fn client_car_holds_park_until_lucia_is_inside() {
+        let client = 0x20;
+        // Native drive task re-attached while Lucia is still outside -> must hold the brakes.
+        assert!(client_preboard_hold_needed(
+            SolicitPhase::FollowToCar,
+            true,
+            false,
+            Some(client),
+            client,
+            true,
+            0.0
+        ));
+        // Car is already rolling toward the curb before Lucia boards -> must stop it.
+        assert!(client_preboard_hold_needed(
+            SolicitPhase::FollowToCar,
+            true,
+            false,
+            Some(client),
+            client,
+            false,
+            1.2
+        ));
+        // Lucia finally inside -> release the hold and allow DrivingToSpot.
+        assert!(!client_preboard_hold_needed(
+            SolicitPhase::FollowToCar,
+            true,
+            true,
+            Some(client),
+            client,
+            false,
+            0.0
+        ));
+        // Other phases / non-client driver never trigger the pre-boarding hold.
+        assert!(!client_preboard_hold_needed(
+            SolicitPhase::DrivingToSpot,
+            true,
+            false,
+            Some(client),
+            client,
+            true,
+            1.2
+        ));
+        assert!(!client_preboard_hold_needed(
+            SolicitPhase::FollowToCar,
+            false,
+            false,
+            Some(client),
+            client,
+            true,
+            1.2
+        ));
+        assert!(!client_preboard_hold_needed(
+            SolicitPhase::FollowToCar,
+            true,
+            false,
+            Some(0x10),
+            client,
+            true,
+            1.2
+        ));
     }
 
     #[test]
@@ -9897,6 +10039,7 @@ struct EscortState {
     notice_roll_counter: u64,
     last_scan_log_ms: u64,
     last_drive_cmd_ms: u64,
+    preboard_hold_cmd_ms: u64,
     // Persistent companion client spawner (`bootycall.rs` `POPTYPE_MISSION` pipeline)
     spawn_roster_idx: usize,
     spawn_target_veh: usize,
@@ -10027,6 +10170,7 @@ impl EscortState {
             notice_roll_counter: 0,
             last_scan_log_ms: 0,
             last_drive_cmd_ms: 0,
+            preboard_hold_cmd_ms: 0,
             spawn_roster_idx: 0,
             spawn_target_veh: 0,
             spawn_model_req: None,
@@ -11511,6 +11655,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.walk_up_launch_ready = false;
     st.both_seated_since_ms = 0;
     st.player_out_of_car_since_ms = 0;
+    st.preboard_hold_cmd_ms = 0;
     st.spawn_target_veh = 0;
     st.spawn_look_checked = false;
     st.spawn_look12 = None;
@@ -11883,6 +12028,7 @@ pub fn tick_frame(
                         st.player_enter_task_active = false;
                         st.both_seated_since_ms = 0;
                         st.player_out_of_car_since_ms = 0;
+                        st.preboard_hold_cmd_ms = 0;
                         st.pending_player_board_car = false;
                         st.solicit = accepted_client_phase(st.walk_up_handle.is_some());
                         if st.solicit == SolicitPhase::FollowToCar {
@@ -14037,7 +14183,38 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     // `door 0 = 2` so `classic-mode` never converts it to `door_lock = 7` stealable
                     // car-theft witness state!), set lock flag `44` + exclusive driver + driver flag
                     // `180 = true` + player flag `539 = true` + passenger opt `(3, true, 1)`, and
-                    // park once to hold the brakes patiently until Lucia climbs in.
+                    // park to hold the brakes patiently until Lucia climbs in.
+                    let vpos_now = entity_world_pos(c_veh);
+                    let drive_active = unsafe {
+                        matches!(
+                            get_script_task_status_locked(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD),
+                            0 | 1
+                        )
+                    } || is_ped_task_active(c_ped, TASK_ID_VEHICLE_DRIVE_TO_COORD);
+                    let mut speed_mps = 0.0;
+                    if st.last_car_check_ms == 0 {
+                        if let Some(vp) = vpos_now {
+                            st.last_car_pos = vp;
+                            st.last_car_check_ms = now_ms;
+                        }
+                    } else if now_ms.saturating_sub(st.last_car_check_ms) >= 200 {
+                        let dt =
+                            (now_ms.saturating_sub(st.last_car_check_ms) as f32 / 1000.0).max(0.05);
+                        speed_mps = vpos_now
+                            .map(|vp| vp.dist(st.last_car_pos) / dt)
+                            .unwrap_or(0.0);
+                        st.last_car_pos = vpos_now.unwrap_or(Vec3::ZERO);
+                        st.last_car_check_ms = now_ms;
+                    }
+                    let hold_needed = client_preboard_hold_needed(
+                        st.solicit,
+                        true,
+                        player_opt.and_then(ped_current_vehicle) == Some(c_veh),
+                        driver,
+                        c_ped,
+                        drive_active,
+                        speed_mps,
+                    );
                     if !st.driver_door_locked {
                         st.driver_door_locked = true;
                         st.taxi_ride_flags_applied = true;
@@ -14054,7 +14231,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 let _ = set_ped_passenger_opt_locked(player, 3, true, 1);
                             }
                         }
-                        if let Some(vpos) = entity_world_pos(c_veh) {
+                        if let Some(vpos) = vpos_now {
                             let vyaw = entity_yaw(c_veh);
                             unsafe {
                                 task_vehicle_park_locked(c_ped, c_veh, vpos, vyaw, 1, 90.0, true);
@@ -14062,6 +14239,30 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         }
                         tracing::info!(
                             "intimacy[escort]: client seated & waiting patiently (Taxi lock flag 44 + exclusive driver, all doors unlocked, parked)"
+                        );
+                    }
+                    // The native Taxi script keeps re-attaching `TASK_VEHICLE_DRIVE_TO_COORD`
+                    // (or rolling the car) even after our one-shot park. Until Lucia is actually
+                    // inside this vehicle, continuously abort that drive task and re-park.
+                    let hold_throttle_ms = if drive_active { 180 } else { 250 };
+                    if hold_needed
+                        && (st.preboard_hold_cmd_ms == 0
+                            || now_ms.saturating_sub(st.preboard_hold_cmd_ms) >= hold_throttle_ms)
+                    {
+                        st.preboard_hold_cmd_ms = now_ms;
+                        unsafe {
+                            let _ = unlock_vehicle_doors_locked(c_veh);
+                            let _ = set_vehicle_exclusive_driver_locked(c_veh, Some(c_ped), 0);
+                            let _ = clear_ped_tasks_real_locked(c_ped);
+                        }
+                        if let Some(vpos) = vpos_now {
+                            let vyaw = entity_yaw(c_veh);
+                            unsafe {
+                                task_vehicle_park_locked(c_ped, c_veh, vpos, vyaw, 1, 90.0, true);
+                            }
+                        }
+                        tracing::info!(
+                            "intimacy[escort]: holding client car parked until Lucia boards ped={c_ped:#x} veh={c_veh:#x} drive_active={drive_active} speed={speed_mps:.2}m/s"
                         );
                     }
                 }
