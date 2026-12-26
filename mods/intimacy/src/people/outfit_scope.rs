@@ -10,10 +10,23 @@
 //! Modmee. Scopes may nest (e.g. a solo three-state cycle during a club shift): only the outermost
 //! scope owns the baseline, and only when the last scope exits is it restored.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::modmee_outfit::{self, ModmeeLook};
 use super::undress::{self, Piece};
+
+/// If no garment request from us succeeds for this long while no scene is active, any surviving
+/// scope is orphaned (e.g. a protagonist switch left a scope under the old player's ped address)
+/// and must hand ownership back to Modmee rather than vetoing its dress gate forever.
+const STALE_SCOPE_MS: u64 = 600_000;
+static LAST_OUTFIT_ACTIVITY_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Called whenever one of our own `APPLY_OUTFIT` calls succeeds, so a long-running flow is never
+/// mistaken for an orphaned scope.
+pub(crate) fn note_outfit_activity() {
+    LAST_OUTFIT_ACTIVITY_MS.store(crate::now_ms(), Ordering::Release);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OutfitScopeKind {
@@ -109,6 +122,7 @@ pub(crate) fn enter(ped: usize, kind: OutfitScopeKind) -> bool {
         });
     }
     undress::add_outfit_locked_ped(ped);
+    note_outfit_activity();
     tracing::info!(
         "intimacy[outfit-scope]: entered {:?} for ped={ped:#x}: {} baseline piece(s), modmee_look={}",
         kind,
@@ -173,13 +187,95 @@ pub(crate) fn exit(ped: usize, kind: OutfitScopeKind) -> bool {
     true
 }
 
+/// Exits every active scope of `kind`, regardless of which ped owns it. A flow can end while the
+/// local player has already switched (so `local_player_ped()` no longer returns the scoped ped);
+/// keying exit only by the current player left the old protagonist's scope locked forever.
+pub(crate) fn exit_all_of_kind(kind: OutfitScopeKind) {
+    let peds: Vec<usize> = ACTIVE_SCOPES
+        .lock()
+        .map(|scopes| {
+            scopes
+                .iter()
+                .filter(|&&(_, k)| k == kind)
+                .map(|&(p, _)| p)
+                .collect()
+        })
+        .unwrap_or_default();
+    for ped in peds {
+        exit(ped, kind);
+    }
+}
+
+fn drop_scopes_for(peds: &[usize], reason: &str) {
+    if peds.is_empty() {
+        return;
+    }
+    if let Ok(mut scopes) = ACTIVE_SCOPES.lock() {
+        scopes.retain(|&(p, _)| !peds.contains(&p));
+    }
+    if let Ok(mut baselines) = BASELINES.lock() {
+        baselines.retain(|b| !peds.contains(&b.ped));
+    }
+    for &ped in peds {
+        undress::clear_scope_lock(ped);
+    }
+    tracing::info!(
+        "intimacy[outfit-scope]: dropped {reason} for {} ped(s); handing ownership back to Modmee",
+        peds.len()
+    );
+}
+
+/// Pure check for orphaned-scope reaping.
+fn should_reap_stale_scopes(last_activity_ms: u64, now_ms: u64, scene_active: bool) -> bool {
+    !scene_active
+        && last_activity_ms != 0
+        && now_ms.saturating_sub(last_activity_ms) > STALE_SCOPE_MS
+}
+
+/// Periodic self-healing from the main tick: a stale or dead-ped scope must never veto Modmee's
+/// dress gate indefinitely (that leaves Modmee's body/face/hair applied but native clothes on).
+pub(crate) fn reap_stale_scopes(scene_active: bool) {
+    let dead: Vec<usize> = ACTIVE_SCOPES
+        .lock()
+        .map(|scopes| {
+            scopes
+                .iter()
+                .map(|&(p, _)| p)
+                .filter(|&p| !crate::rva::is_ped_live(p))
+                .collect()
+        })
+        .unwrap_or_default();
+    drop_scopes_for(&dead, "dead ped");
+    if scene_active {
+        return;
+    }
+    let now = crate::now_ms();
+    let last = LAST_OUTFIT_ACTIVITY_MS.load(Ordering::Acquire);
+    if !should_reap_stale_scopes(last, now, scene_active) {
+        return;
+    }
+    let remaining: Vec<usize> = ACTIVE_SCOPES
+        .lock()
+        .map(|scopes| scopes.iter().map(|&(p, _)| p).collect())
+        .unwrap_or_default();
+    drop_scopes_for(&remaining, "orphaned scope after inactivity");
+    note_outfit_activity();
+}
+
 /// True while `ped` is inside any VISF clothing flow: foreign dress-gate applies are vetoed.
 #[inline]
 pub(crate) fn is_scoped(ped: usize) -> bool {
-    ped != 0
-        && ACTIVE_SCOPES
-            .lock()
-            .is_ok_and(|scopes| scopes.iter().any(|&(p, _)| p == ped))
+    if ped == 0 {
+        return false;
+    }
+    let scoped = ACTIVE_SCOPES
+        .lock()
+        .is_ok_and(|scopes| scopes.iter().any(|&(p, _)| p == ped));
+    if scoped && !crate::rva::is_ped_live(ped) {
+        drop_scopes_for(&[ped], "dead ped");
+        return false;
+    }
+    scoped
 }
 
 #[cfg(test)]
@@ -290,5 +386,13 @@ mod tests {
             lucia,
             OutfitScopeKind::ClubShift
         ));
+    }
+
+    #[test]
+    fn stale_scopes_reap_only_outside_a_scene_after_quiet_period() {
+        assert!(!should_reap_stale_scopes(0, STALE_SCOPE_MS + 1, false));
+        assert!(!should_reap_stale_scopes(1_000, 1_000 + STALE_SCOPE_MS, false));
+        assert!(should_reap_stale_scopes(1_000, 1_000 + STALE_SCOPE_MS + 1, false));
+        assert!(!should_reap_stale_scopes(1_000, 1_000 + STALE_SCOPE_MS + 1, true));
     }
 }

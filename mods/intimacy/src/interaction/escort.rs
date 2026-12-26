@@ -3857,9 +3857,9 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
     }
     if recovery != DanceOutfitRecovery::None {
         st.solo_outfit = SoloOutfitStage::Clothed;
-        if let Some(player) = local_player_ped() {
-            crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::SoloCycle);
-        }
+        // The current local player may already be the other protagonist when a switch triggers
+        // this abort, so release the SoloCycle by kind rather than by `local_player_ped()`.
+        crate::outfit_scope::exit_all_of_kind(crate::outfit_scope::OutfitScopeKind::SoloCycle);
     }
 }
 

@@ -4281,6 +4281,9 @@ pub extern "win64" fn hook_apply_outfit(
     } else {
         0
     };
+    if result != 0 && ours {
+        crate::outfit_scope::note_outfit_activity();
+    }
     if result != 0 && !ours {
         // Record Modmee's exact Look12 token and both outfit descriptors so a later restore
         // can replay it atomically without reading stale/garbage/`-1` stack slots.

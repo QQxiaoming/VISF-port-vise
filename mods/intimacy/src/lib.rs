@@ -1078,6 +1078,11 @@ fn start_scene(
         bootycall::on_scene_started(guests);
     }
 
+    // A free-roam solo three-state cycle may still be open when a scene starts; close it by kind
+    // (never by the current player ped, which may already be the other protagonist) so the scene
+    // captures a complete Modmee baseline instead of inheriting an orphaned strip scope.
+    crate::outfit_scope::exit_all_of_kind(crate::outfit_scope::OutfitScopeKind::SoloCycle);
+
     // Both Lucia and Jason are Modmee-managed protagonists. When they are the two actors of a
     // scene (live partner protagonist or a protagonist adopted as a companion), the clothing
     // ownership boundary must cover both actors, not only the local player: capture both entry
@@ -1467,6 +1472,7 @@ fn stop_scene(reason: &str) {
     // restored once, atomically, instead of rebuilding from partial strip bookkeeping.
     crate::outfit_scope::exit(a0, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
     crate::outfit_scope::exit(a1, crate::outfit_scope::OutfitScopeKind::ProtagonistScene);
+    crate::outfit_scope::exit_all_of_kind(crate::outfit_scope::OutfitScopeKind::SoloCycle);
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();
@@ -1883,6 +1889,7 @@ fn tick_frame() {
         active,
         twerk_aim_held,
     );
+    outfit_scope::reap_stale_scopes(active);
     escort::tick_frame(
         true,
         game_paused,

@@ -572,3 +572,16 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - `lib.rs::stop_scene` 在 `request_restore_all()`（对 scoped ped 自动 defer）之后、`request_unlock_all()` 之前对 `a0` / `a1` 分别 `exit(..., ProtagonistScene)`：仅最后一个 scope 退出时重放进入时的 Modmee Look12 并原子恢复完整基线。
   - `modmee_outfit.rs::is_managed_ped` 注释更正为同时覆盖 Lucia 与 Jason，不再假定只有 Lucia 受 Modmee 管理。
 - 新增 1 个双主角 scope 嵌套/独立回归单测；验证要点：Lucia+Jason 场景开始时 `intimacy[outfit-scope]: entered ProtagonistScene` 成对出现且 `modmee_look=true`，场景内 `modmee.log` 不再改写任一主角，结束时对两名 ped 各出现一次 `exited ProtagonistScene ... -> restoring N baseline piece(s)`。
+
+## 29. 孤儿 SoloCycle 导致 Modmee 外观生效但衣服不生效（2026-12-26 10:30）
+
+- 日志证据（`visf.log` 23:57:05–00:21:07 UTC）：
+  - `23:57:05 intimacy[outfit-scope]: entered SoloCycle for ped=0x2626886c0: 34 baseline piece(s)`（按 A 进入 TopOff），此后直至 `00:23` 没有任何 `exited SoloCycle`，期间三次 `deferring global restore for scoped ped=0x2626886c0`。
+  - `00:01:55`、`00:13:54`、`00:20:08–00:21:07` 共 16 次 `blocked unauthorized APPLY_OUTFIT ... on stripped ped=0x2626886c0`；同时 `modmee.log` 仍在写 body/face/hair 与 `dress gate` 记录，于是角色呈现 Modmee 的体型/脸/发型，衣服却不是 Modmee 设置的。
+- 根因：`escort.rs::stop_dance_inner()` 在退出 `SoloCycle` 时用 `local_player_ped()` 作为 key。主角由 Lucia 切到 Jason 时触发 `request_abort("not playing as Lucia/female cast or ped dead")`，此时 `local_player_ped()` 已是 Jason，`exit(Jason, SoloCycle)` 找不到 `ACTIVE_SCOPES` 里 `(Lucia, SoloCycle)`，于是该 scope 与 `OUTFIT_LOCKED_PEDS` 永久残留；切回 Lucia 后其 ped 地址仍为 `0x2626886c0`，Modmee 的每一次 `APPLY_OUTFIT` 都被 `is_scoped` 拒绝。
+- 修复：
+  - `outfit_scope.rs` 新增 `exit_all_of_kind(kind)`：按流程类型退出所有归属 ped 的 scope，不再依赖切换后的当前玩家地址。
+  - `outfit_scope.rs` 新增 `note_outfit_activity()` / `reap_stale_scopes(scene_active)` / `should_reap_stale_scopes()`：我方 `APPLY_OUTFIT` 成功时刷新心跳；每帧清理非 live ped 的 scope，并在非场景态连续 10 分钟无我方服装请求时回收孤儿 scope、释放 `OUTFIT_LOCKED_PEDS` 交还 Modmee。`is_scoped()` 也会顺带清理已失效 ped。
+  - `escort.rs::stop_dance_inner()` 改用 `exit_all_of_kind(SoloCycle)`。
+  - `lib.rs::start_scene()` 在捕获场景 baseline 前、`stop_scene()` 在恢复后均调用 `exit_all_of_kind(SoloCycle)`，避免残留三态 scope 污染场景进入基线；`tick_frame()` 每帧调用 `reap_stale_scopes(active)`。
+- 新增 `stale_scopes_reap_only_outside_a_scene_after_quiet_period` 单测；验证要点：切主角后 `visf.log` 出现 `exited SoloCycle for ped=... -> restoring N baseline piece(s)` 或 `dropped orphaned scope`，切回 Lucia 后不再出现 `blocked unauthorized APPLY_OUTFIT`，`modmee.log` 的 dress gate 能正常给 Lucia 换上 Modmee 衣服。
