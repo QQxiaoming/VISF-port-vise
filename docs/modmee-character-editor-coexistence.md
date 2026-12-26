@@ -585,3 +585,20 @@ Modmee 0.42.7 `posehook.inc::st_hook_plan` 在安装姿态 Hook 前先校验 `si
   - `escort.rs::stop_dance_inner()` 改用 `exit_all_of_kind(SoloCycle)`。
   - `lib.rs::start_scene()` 在捕获场景 baseline 前、`stop_scene()` 在恢复后均调用 `exit_all_of_kind(SoloCycle)`，避免残留三态 scope 污染场景进入基线；`tick_frame()` 每帧调用 `reap_stale_scopes(active)`。
 - 新增 `stale_scopes_reap_only_outside_a_scene_after_quiet_period` 单测；验证要点：切主角后 `visf.log` 出现 `exited SoloCycle for ped=... -> restoring N baseline piece(s)` 或 `dropped orphaned scope`，切回 Lucia 后不再出现 `blocked unauthorized APPLY_OUTFIT`，`modmee.log` 的 dress gate 能正常给 Lucia 换上 Modmee 衣服。
+
+## 30. 栈式服装事务与初始化干净状态（2026-12-26 10:45）
+
+- 目标：初始化阶段完全不干扰 Modmee 加载；每个 ped 的服装/外观从「流程未进入」状态进入时保存完整基线，嵌套流程压入栈帧，最终退出时按 LIFO 配对退栈并恢复，回到与初始化一致的干净状态。
+- 初始化审计：`install()` 安装 `APPLY_OUTFIT` front-chain 时 `ACTIVE_SCOPES` / `OUTFIT_LOCKED_PEDS` 全为空，`hook_apply_outfit` 仅在 `(locked || scoped) && !ours && !coexist_apply` 时否决，因此 Modmee 启动阶段所有合法 `APPLY_OUTFIT` 均放行并仅记录为外部 look；唯一拒绝的是 `token == -1` 等 ABI 非法参数（防 `0x01B8817E` 崩溃）。新增 `outfit_scope::reset_for_install()` 在 hook 安装前显式清空全部栈帧、基线与服装锁，确保热重载/重启也从干净状态起跑。
+- 栈式重构（`outfit_scope.rs`）：
+  - 用单一 `Mutex<Vec<PedScope>>` 取代原先分离的 `ACTIVE_SCOPES` 与 `BASELINES`：每个 ped 持有 `frames: Vec<ScopeFrame>`（LIFO 栈）、`baseline: Option<ScopeBaseline>`（仅在 0→1 转换时捕获 `worn_pieces` + `current_look`，仅在 1→0 转换时消费）、`last_activity_ms`（per-ped 心跳，避免其他 ped 的活动掩盖孤儿 scope）。
+  - `enter()`：同一 `(ped, kind)` 幂等；空栈时捕获基线并加 `OUTFIT_LOCKED_PEDS`，否则只压栈并保留外层基线。
+  - `exit()`：`unwind_target()` 从栈顶向下定位最近的匹配帧，LIFO 弹出到该帧（含）；若更内层帧尚未按序退出则记录 `unwound N inner scope(s) ... in LIFO order`，确保不会残留孤儿帧。仅当栈清空时调用 `finish_restore()`：重放进入时的 Modmee Look12、原子恢复完整基线、交还服装锁。
+  - `reap_stale_scopes()`：dead ped 直接丢弃栈与 Modmee 单 ped 仲裁状态；活 ped 的孤儿超时不再直接丢弃基线，而是 `reap_orphaned_ped()` 按 LIFO 退栈并恢复进入基线，保证「恢复完成」而非「强行放弃」。
+- 流程配对审计与补强：
+  - `SoloCycle`：进入 `cycle_solo_outfit` 首次脱衣；退出回 Clothed / `stop_dance_inner` / `start_scene` 前 / `stop_scene` 后。
+  - `CompanionCycle`：进入 `cycle_flirt_companion_outfit` stage 1；退出回 stage 0 / `cleanup_all_locked`。
+  - `StreetEscort`：进入 `start_escort_scene` 前成对 (player, client)；失败回滚与最终 `release_client_inner` 配对退出。新增 `STREET_ESCORT_SCOPE_PLAYER` 记录进入时的 player ped，避免切主角后退出错 ped。
+  - `ClubShift`：打卡 / `reapply_shift_outfit` / 场景后重应用时幂等压栈；唯一退出点为下班 `exit(ClubShift)`。
+  - `ProtagonistScene`：`start_scene` 先 `exit_all_of_kind(SoloCycle)` 再对双主角 enter；`stop_scene` 在 `request_restore_all()` 之后对 a0/a1 exit，再 `exit_all_of_kind(SoloCycle)`。
+- 新增栈式嵌套/乱序 unwind/多 ped 独立/陈旧回收回归单测；验证要点：启动日志无 `blocked unauthorized APPLY_OUTFIT`；任意嵌套流程结束后 `visf.log` 出现 `exited ... -> restoring N baseline piece(s)`，且之后 Modmee 的 dress gate 可正常再次改写衣物。

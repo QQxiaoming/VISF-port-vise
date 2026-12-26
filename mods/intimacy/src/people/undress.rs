@@ -352,7 +352,7 @@ pub(crate) fn clear_scope_lock(ped: usize) {
     clear_outfit_locked_ped(ped);
 }
 
-fn clear_all_outfit_locked_peds() {
+pub(crate) fn clear_all_outfit_locked_peds() {
     for slot in &OUTFIT_LOCKED_PEDS { slot.store(0, Ordering::Release); }
     BLOCKED_OUTFIT_APPLIES.store(0, Ordering::Relaxed);
     COEXIST_REDRESS_PED.store(0, Ordering::Release);
@@ -4282,7 +4282,7 @@ pub extern "win64" fn hook_apply_outfit(
         0
     };
     if result != 0 && ours {
-        crate::outfit_scope::note_outfit_activity();
+        crate::outfit_scope::note_outfit_activity(ped);
     }
     if result != 0 && !ours {
         // Record Modmee's exact Look12 token and both outfit descriptors so a later restore

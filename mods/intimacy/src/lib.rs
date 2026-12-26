@@ -3717,6 +3717,9 @@ pub fn install(base: usize) -> InstallReport {
     let total_hooks = hooks.len() + 2;
     BASE.store(base, Ordering::Release);
     hook_policy::reset_for_install();
+    // Start every boot in the flow-unentered state: no locked peds, no scope stacks, no
+    // baselines. Modmee's initial dress-gate load is therefore never vetoed by stale state.
+    crate::outfit_scope::reset_for_install();
     if let Err(e) = rva::verify_all_entries_excluding(base, hook_policy::CONFLICT_RVAS) {
         tracing::warn!(
             "intimacy: entry-byte check failed ({e}) — 0/{total_hooks} hooks placed (different game build?)"

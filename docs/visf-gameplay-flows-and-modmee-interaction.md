@@ -1,6 +1,6 @@
 # VISF 玩法流程与 Modmee 交互梳理
 
-> 更新时间：2026-12-26 · 对应提交 `6584bcc`（`visf-vise.asi`）
+> 更新时间：2026-12-26 · 对应栈式服装事务重构版本（`visf-vise.asi`，见 git log）
 > 适用环境：LarpCity v1.3.1 / VISE 0.9.8 (Host ABI 1.10) / Modmee Character Editor 0.42.8
 > 配套文档：[输入按键总表](input-controls.md)、[Modmee 共存报告](modmee-character-editor-coexistence.md)、[VISE 原生兼容审计](vise-native-compatibility-audit.md)
 
@@ -15,10 +15,10 @@
 Modmee 与 VISF 是**两个独立的服装控制器**，对同一个 `CPed` 没有天然不动点。当前采用单方避让 + 显式流程事务模型：
 
 1. **流程外**：Modmee 自由编辑角色体型 / 脸 / 头发 / 衣服，我方只在其 `APPLY_OUTFIT` 成功时记录 `Look12` + 8 参调用快照（`modmee_outfit::note_foreign_apply`），不拦截。
-2. **流程进入点（第一次脱衣）**：`outfit_scope::enter(ped, kind)` 捕获不可变基线 `worn_pieces(ped)` + `modmee_outfit::current_look(ped)`，加入 `OUTFIT_LOCKED_PEDS` 并刷新服装心跳。
+2. **流程进入点（未进入 → 首次进入）**：`outfit_scope::enter(ped, kind)` 向该 ped 的 LIFO 栈压入一帧；仅当栈从空变为 1 层时捕获不可变基线 `worn_pieces(ped)` + `modmee_outfit::current_look(ped)`，加入 `OUTFIT_LOCKED_PEDS` 并刷新该 ped 的服装心跳。
 3. **流程内**：`hook_apply_outfit` 以 `is_scoped(ped)` 否决一切外部 `APPLY_OUTFIT`；三态切换、街头切换、工作切换的中间态都归我方独占，不采纳 Modmee 的收缩 wardrobe 快照。
-4. **流程最终退出点**：`outfit_scope::exit(ped, kind)` 仅在最后一个 scope 退出时执行 `arm_look_replay(baseline.look)` + `request_restore_outfit_snapshot(ped, &baseline.pieces)`，经实时 `APPLY_OUTFIT` 入口重放 Modmee 精确 Look（含 `REQ_ADD` 无法重建的自定义分层衣物），确认完整基线后交还所有权。
-5. **嵌套与自愈**：仅最外层 scope 捕获基线，仅最后一层退出恢复；支持 `exit_all_of_kind` 按流程类型回收（主角切换场景），以及每帧 `reap_stale_scopes` 清理 dead ped / 10 分钟无我方服装请求的孤儿 scope。
+4. **流程最终退出点**：`outfit_scope::exit(ped, kind)` 从栈顶向下 LIFO 弹出到匹配帧；仅当栈清空（回到未进入状态）时消费基线，执行 `arm_look_replay(baseline.look)` + `request_restore_outfit_snapshot(ped, &baseline.pieces)`，经实时 `APPLY_OUTFIT` 入口重放 Modmee 精确 Look（含 `REQ_ADD` 无法重建的自定义分层衣物），确认完整基线后交还所有权。
+5. **嵌套与自愈**：栈帧与基线同处一把 `Mutex`，不会分叉；嵌套只压栈、保留外层基线；`exit_all_of_kind` 按流程类型退栈（主角切换场景），`reap_stale_scopes` 每帧清理 dead ped 并对 10 分钟无本 ped 服装请求的孤儿按 LIFO 退栈恢复基线；`reset_for_install()` 在 hook 安装前清空全部状态，保证启动不干扰 Modmee 加载。
 
 ### 0.2 五类服装 scope
 
@@ -34,7 +34,7 @@ Modmee 与 VISF 是**两个独立的服装控制器**，对同一个 `CPed` 没�
 
 | 标记 | 关注点 | 核心判据 / 机制 | 代码位置 |
 |---|---|---|---|
-| **M1** | Hook 链与初始化顺序 | C1 `0x02778520` `APPLY_OUTFIT`、C4 `0x04DA5740` `PoseAndUpdateFused`；C3 `0x04DA4DB0` 保持原生；`hook_chain=1` + `pose_front=1` | `runtime/hook_policy.rs` |
+| **M1** | Hook 链与初始化顺序 | C1 `0x02778520` `APPLY_OUTFIT`、C4 `0x04DA5740` `PoseAndUpdateFused`；C3 `0x04DA4DB0` 保持原生；`hook_chain=1` + `pose_front=1`；安装前 `outfit_scope::reset_for_install()` 清空所有锁/栈 | `runtime/hook_policy.rs`, `lib.rs::install` |
 | **M2** | 输入 / UI 避让 | `OpenModal` F5→F11；`pad_open=RB+RIGHT` 默认不冲突；vise-menu 独立页 | `input/keybinds.rs`, `lib.rs::register_switches` |
 | **M3** | 流程外 Modmee 外观编辑 | 版型 / 脸 / 发 / 衣服自由；仅记录 Look12，不外拦 | `people/modmee_outfit.rs::note_foreign_apply` |
 | **M4** | 服装 scope 进入点 | 首次脱衣前捕获 `worn_pieces` + `current_look`，`add_outfit_locked_ped` | `people/outfit_scope.rs::enter` |
@@ -42,7 +42,7 @@ Modmee 与 VISF 是**两个独立的服装控制器**，对同一个 `CPed` 没�
 | **M6** | 服装 scope 最终退出点 | `arm_look_replay` + 原子恢复 baseline，释放所有权 | `people/outfit_scope.rs::exit` |
 | **M7** | 双主角对称所有权 | `is_protagonist_pair` + 两人各自独立 baseline | `people/outfit_scope.rs`, `lib.rs::start_scene/stop_scene` |
 | **M8** | 非 Modmee 管理 NPC | `is_managed_ped(ped)` 为假时禁用 Look 重放与 quarantine 委托 | `people/modmee_outfit.rs::is_managed_ped` |
-| **M9** | 切主角 / 孤儿 scope 回收 | `exit_all_of_kind` + `reap_stale_scopes`（dead ped / 10min 静默） | `people/outfit_scope.rs`, `lib.rs::tick_frame` |
+| **M9** | 切主角 / 孤儿 scope 回收 | `exit_all_of_kind` + per-ped 心跳 `reap_stale_scopes`（dead ped 丢弃 / 10min 静默按 LIFO 退栈恢复基线）；`StreetEscort` 额外记住进入时的 player ped | `people/outfit_scope.rs`, `escort.rs`, `lib.rs::tick_frame` |
 | **M10** | 骨骼 / 身体形变合并 | 先执行 `ORIG_POSE_UPDATE` 到 Modmee `st_hook_build`，再 `capture_live_base_for_actor` 叠加场景姿态 | `animation/skeleton.rs::hook_pose_update` |
 | **M11** | 模型 / Look12 流加载 | `request_load_look` / `find_model_look_by_outfit`，避免生成不可见 ped 或原生 fallback 衣着 | `escort.rs`, `bootycall.rs`, `people/undress.rs` |
 | **M12** | POV 上身隐藏与头发 / 布料抑制 | 仅隐藏场景需要的骨骼/组件，恢复时同步还原，不覆盖 Modmee 外观设定 | `undress.rs::sync_pov_hide_upper`, `skeleton.rs` |
@@ -114,7 +114,7 @@ flowchart TD
 | 原生函数签名 | **M1** | `APPLY_OUTFIT` 真实为 **8 参 Win64**：`rcx=ped, rdx=Look12*, r8=mode, r9=a4, stack a5=token, a6=change_list, a7/a8=32B descriptor*`；描述符 `+0x10` 允许 `0`（无回调），仅拒绝 `-1`/非规范地址 | `people/undress.rs::hook_apply_outfit`, `people/modmee_outfit.rs::foreign_apply_args_sane` | 误判 12 参会脱衣无效；误拒 0 回调会让 Modmee 也失效；放行 `-1` 会在 `0x01B8817E` 崩溃并被 VISE 隔离 |
 | 输入避让 | **M2** | `F5` 是 Modmee `editor_key`，VISF `OpenModal` 改为 `F11`；手柄 `OpenModal=NONE` 避开 `RB+RIGHT` | `input/keybinds.rs` | 改回 F5 会与 Modmee 编辑器开关键冲突 |
 | 流程外观察 | **M3** | Modmee 的 dress gate 每 ~250ms 轮换 wardrobe；我方只在成功时记录完整 Look，流程外不拦截 | `people/modmee_outfit.rs::note_foreign_apply` | `LOOK_MAX_AGE_MS=600s`，`MAX_LOOKS=8`；token 校验失败不采纳 |
-| 孤儿回收 | **M9** | 切主角后 `local_player_ped()` 已变，旧主角 scope 残留会永久否决 Modmee 的 `APPLY_OUTFIT` → **外观是 Modmee 的、衣服是原生的** | `people/outfit_scope.rs::reap_stale_scopes`, `escort.rs::stop_dance_inner` | 正确行为：`exited SoloCycle ... -> restoring N baseline piece(s)` 或 `dropped orphaned scope ... handing ownership back to Modmee`；不再出现 `blocked unauthorized APPLY_OUTFIT` |
+| 孤儿回收 | **M9** | 切主角后 `local_player_ped()` 已变，旧主角 scope 残留会永久否决 Modmee 的 `APPLY_OUTFIT` → **外观是 Modmee 的、衣服是原生的** | `people/outfit_scope.rs::reap_stale_scopes`, `escort.rs::stop_dance_inner` | 正确行为：`exited SoloCycle ... -> restoring N baseline piece(s)` 或 `dropped orphaned scope ... restoring entry baseline`；不再出现 `blocked unauthorized APPLY_OUTFIT` |
 
 ---
 
@@ -424,4 +424,4 @@ flowchart TD
 6. **主角切换**：`stop_dance_inner` 应输出 `exited SoloCycle` 或 `dropped orphaned scope`；切回后 Modmee 可自由给 Lucia/Jason 换衣（M9）。
 7. **骨骼与外观**：场景期间 Modmee 体型/脸/发型与 VISF 动画叠加，无抖动或姿态回弹；退出场景后上身隐藏项与头发/布料抑制全部还原（M10/M12）。
 
-> **尚未实机确认**：0.42.8 下的完整流程回归（README 实测表仍保留 0.42.7）。本轮 `6584bcc` 部署后需重启游戏，重点验证第 1、4、6 项。
+> **尚未实机确认**：0.42.8 下的完整流程回归（README 实测表仍保留 0.42.7）。本轮栈式服装事务部署后需重启游戏，重点验证第 1、4、6 项：启动无 `blocked unauthorized APPLY_OUTFIT`、嵌套流程退出有 `restoring N baseline piece(s)`、流程外 Modmee 可再次自由换装。

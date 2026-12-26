@@ -37,7 +37,7 @@
 //!      Green Wallet cash (`CInventory::AddItemAutoResolve` `0x02EC_47E0` + `HUD_REFRESH_ALL_CASH`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::audio::{CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST};
 use crate::furniture::{self, FurnitureTarget};
@@ -3934,6 +3934,32 @@ fn begin_cancelled_deal_inner(st: &mut EscortState, now_ms: u64) {
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
+/// Player ped that owned the `StreetEscort` scope at entry. Kept outside `STATE` so both the
+/// enter path (before locking `STATE`) and the release path (while holding `STATE`) can pair
+/// the exact same ped even if the local protagonist was switched mid-encounter.
+static STREET_ESCORT_SCOPE_PLAYER: AtomicUsize = AtomicUsize::new(0);
+
+fn enter_street_escort_scope(player: usize, c_ped: usize) {
+    STREET_ESCORT_SCOPE_PLAYER.store(player, Ordering::Release);
+    crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    crate::outfit_scope::enter(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+}
+
+fn exit_street_escort_scope(c_ped: usize) {
+    let recorded = STREET_ESCORT_SCOPE_PLAYER.swap(0, Ordering::AcqRel);
+    if recorded != 0 {
+        crate::outfit_scope::exit(recorded, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    }
+    if c_ped != 0 {
+        crate::outfit_scope::exit(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+    }
+    if let Some(player) = local_player_ped() {
+        if player != recorded {
+            crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+        }
+    }
+}
+
 fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     let binding = st.street_client_binding.take();
     let ped = binding.map_or(st.client_ped, |client| client.ped);
@@ -3985,12 +4011,7 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     }
     // Final exit point of the street client clothing flow: restore the entry baseline (if this
     // was the outermost active scope) and hand ownership back to Modmee.
-    if ped != 0 {
-        crate::outfit_scope::exit(ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
-    }
-    if let Some(player) = local_player_ped() {
-        crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
-    }
+    exit_street_escort_scope(ped);
     let walk_up = st.walk_up_handle.take();
     if let Some(handle) = walk_up {
         if st.solicit == SolicitPhase::Negotiating {
@@ -4706,11 +4727,13 @@ pub fn tick_frame(
     };
     if let Some((c_ped, c_veh, naked, target)) = launch_req {
         // Entry point of the street client clothing flow: take ownership of both actors' outfits
-        // before the scene strips anyone, so Modmee cannot rewrite them mid-encounter.
+        // before the scene strips anyone, so Modmee cannot rewrite them mid-encounter. Remember
+        // the exact player ped so exit pairs with it even if the protagonist is switched later.
         if let Some(player) = local_player_ped() {
-            crate::outfit_scope::enter(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+            enter_street_escort_scope(player, c_ped);
+        } else {
+            crate::outfit_scope::enter(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
         }
-        crate::outfit_scope::enter(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
         if crate::start_escort_scene(c_ped, c_veh, naked, target) {
             if let Ok(mut st) = STATE.lock() {
                 st.solicit = SolicitPhase::InScene;
@@ -4729,10 +4752,7 @@ pub fn tick_frame(
                 "intimacy[escort]: start_escort_scene failed -> staying at secluded spot"
             );
             // Roll back the scope ownership taken just before the failed launch.
-            if let Some(player) = local_player_ped() {
-                crate::outfit_scope::exit(player, crate::outfit_scope::OutfitScopeKind::StreetEscort);
-            }
-            crate::outfit_scope::exit(c_ped, crate::outfit_scope::OutfitScopeKind::StreetEscort);
+            exit_street_escort_scope(c_ped);
         }
     }
 
@@ -9321,7 +9341,7 @@ mod upstream_visf_escort {
 //!      Green Wallet cash (`CInventory::AddItemAutoResolve` `0x02EC_47E0` + `HUD_REFRESH_ALL_CASH`).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::furniture::{self, FurnitureTarget};
 use crate::furniture_catalog::FurnitureKind;
