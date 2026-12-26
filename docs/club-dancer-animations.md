@@ -176,7 +176,7 @@ VISE 的[动画预设](../../VISE/plugins/vise-menu/src/anim_player.hpp#L428)也
 
 ## 8. 钢管舞连贯舞段（`POLE_ROUTINES`）
 
-> 注：本节记录 2026-12-24 的历史编组（11 段 / 65 步、18 条可派发锚点）。2026-12-26 的握杆全量校准、原生 VIP 连段重建、`Stripper Pole Twerk Set` 迁入与 15 段 / 79 步最新状态见 §12、§13。
+> 注：本节记录 2026-12-24 的历史编组（11 段 / 65 步、18 条可派发锚点）。2026-12-26 的握杆全量校准、原生 VIP 与 Delights/JOH 闭环重建、`Stripper Pole Twerk Set` 迁入与 16 段 / 96 步最新状态见 §12、§13、§14。
 
 `DanceMode::Pole` 也采用与 §7 相同的分组方式：18 条可派发的 `POLE_MOVES`（外加 2 条仅供定位校准的内部锚点，见 §8.1）不再是 18 套独立舞蹈，而是编成 **11 段、65 步**（其中 27 步是作者写的转场 / 花式）。`~INPUT_CONTEXT_Y~` 切换的是「段」，段内步骤自动推进，整段循环。其中 8～11 段是用户实测归类后从 §7 迁入的 4 段钢管舞连贯段，迁入时按同字典家族补上了 `pole_move` 握杆参数。
 
@@ -458,7 +458,7 @@ python tools/intimacy/pole_grip_from_rpf.py \
 | bank | 迁移前 | 迁移后 |
 |---|---:|---:|
 | `CLUB_DANCE_SEQUENCES` | 7 段 / 29 步 | 6 段 / 26 步 |
-| `POLE_ROUTINES` | 13 段 / 73 步 | 14 段 / 76 步（§13 后为 15 段 / 79 步，38 个非循环过渡） |
+| `POLE_ROUTINES` | 13 段 / 73 步 | 14 段 / 76 步（§13 后 15 段 / 79 步，§14 后为 16 段 / 96 步、45 个非循环过渡） |
 | `NINE1NINE_STAGE_MOVES` | 3 项 | 3 项（未动） |
 | `POLE_MOVES` | 20 项 | 20 项（未动） |
 
@@ -556,16 +556,11 @@ HIGH 闭环 6 步依次为：`high_b_pole_ccw_trans_pose_x_pole_main_ped_00` →
 
 `NATIVE_CLIP_GRIPS` 由 16 条扩充至 **34 条**，逐 clip 覆盖 `dance_request_for_step()` 的 `(grip_right, grip_fwd)`，确保同一 dip 家族的 `_trans_` clip 共享一致的握杆 XY（如 `low_a` 家族 `(+0.059, -0.058)`、`low_d` 家族 `(-0.105, +0.427)`、`pose_x` 家族 `(-0.045, +0.616)`、`high_b` 家族 `(-0.068, +0.408)`、`high_c` 家族 `(+0.140, +0.333)`）。
 
-### 13.6 仍待原生闭环复核的段落
+### 13.6 遗留段落与后续
 
-用同一端点判据扫描现有 `POLE_ROUTINES`，VIP 三条闭环已收敛到厘米级，但以下段仍存在明显跳变（手位 0.5～1.4 m、mover 最高约 3.8 m），属于**尚未按原生闭环重编**的遗留项：
+用同一端点判据初扫时，Delights / JOH 遗留段落存在 0.25～4.25 m 跳变；根因是**多 `.anim` 动画组的 clip 绑定歧义 + 跨字典/跨高度层混编**。逐条绑定分析与重编结果见 **§14**。
 
-- `Delights CCW Pole Flow`（8 步）、`Delights Small Stage Pole Routine`（12 步）、`Delights Single Pole Dancer Flow`（10 步）
-- `JOH Pole Pose Flow`、`JOH Pose C/D Idle Set`、`JOH Pose E/F Idle Set`、`JOH Pole Pose Idle Set`
-
-这些字典的 `.zcd.json` 含多个 `.anim` 动画组且 clip 播放窗口重叠，当前按最短覆盖动画选取的启发式对部分 Delights clip 可能存在动画组绑定歧义；在按原生 `.zas`/场景矩阵逐条确认前，不应把上述端点 gap 全部视作确凿编组错误。下一步需对 Delights 场景 `.zas` 做与 §13.1 相同的状态集与端点闭环分析后重编。
-
-### 13.7 验证结果
+### 13.7 验证结果（§13 完成时快照）
 
 ```bash
 cargo test --manifest-path mods/intimacy/Cargo.toml --lib
@@ -576,4 +571,109 @@ python tools/intimacy/verify_dance_dicts.py --names "C:/Users/Quard/AppData/Loca
 # and 255 expanded capture anchors — OK
 ```
 
-当前规模：`POLE_ROUTINES` 15 段 / 79 步（38 个非循环过渡），`CLUB_DANCE_SEQUENCES` 6 段 / 26 步，`NINE1NINE_STAGE_MOVES` 3 项，`POLE_MOVES` 20 项。
+§13 完成时规模：`POLE_ROUTINES` 15 段 / 79 步（38 个非循环过渡）；§14 重编后为 16 段 / 96 步（45 个非循环过渡）。
+
+## 14. Delights / JOH 逐 clip 动画组绑定与原生闭环重编（2026-12-26）
+
+### 14.1 精确 clip → `.anim` 绑定（消除多动画组歧义）
+
+`vicerpf convert <dict.zcd>` 输出的 `.zcd.json` 含多条 `.anim` 时间线（如 `counterclockwise` 有 4 条、`single_pole_dancer` 有 30 条），每条时间线上排布多个带 `[start, end]` 播放窗口的 clip，且窗口在不同动画组间重叠。此前按「最短覆盖动画 `min(seconds)`」选取动画组的启发式会把 clip 错配到另一条时间线，是 §13.6 大 gap 的**主要测量误差源**。
+
+从 `vicerpf cat <dict.zcd>` 的 RSC8 原始体可无损解出真实绑定链：
+
+```text
+clip_obj            -> ptr(obj+0x28) = "pack:/<clip>.clip" 名
+                    -> ptr(obj+0x68) = ap (播放窗口容器)
+ap                  -> ptr(ap)       = aobj (start=f32(+0x28), end=f32(+0x2C), rate=f32(+0x30))
+aobj+0x00           -> anim_obj      (clip 数 u32(+0x10), 时长 f32(+0x28), .anim 名 ptr(+0x30))
+```
+
+对 8 个字典（5 个 Delights + 3 个 JOH Pose）共 **519 个 clip** 全部解出 `.anim` 名与时长，与 `.zcd.json` 的 `animations[].name` / `seconds` 逐一 1:1 校验，零错配。重算后确认：
+
+- `single_pole_dancer` 是 Delights 单杆舞者的**完整超集**（199 clip，统一 `mover.z≈0.98`、`toe0≈-0.54..-0.85`），包含 `base_*`、`cc_*`、`loop_p0..p6_{a|b}`、`pX_*_to_pY_*`、flourish 与服装 clip，全池共享规范端点（精确后继 2,383 条）。
+- `small_stage@pole_dancer`（107 clip，统一 `mover.z≈0.98`）是小舞台版本，不含 `loop_*`，由转场 clip 直接首尾相接。
+- `counterclockwise`（20 clip）+ `transitions_and_positionloops`（50 clip）构成另一套**逆时针多杆位状态机**：`loop_pX_*` 的 `mover.z` 在 `0.96 / 1.41` 两档交替（对应不同杆位高度层），且没有回基座路径，因此不能与前两者混编。
+- `pose_a_and_b` / `pose_c_and_d` / `pose_e_and_f` 均为规范端点池，但 `a_low` 与 `b_low` 手位差 0.442 m、`e_low` 与 `f_low` 差 0.328 m，且 `a_high_*` 倒挂层 `toe0≈-0.24`、`b_low_base` 等少数 clip 属于零 mover 动画组（`m0=(0,0,0)`）——同一固定 Z 的 routine 内不得混用不同家族或高度层。
+
+### 14.2 重编结果（全部 0.000 m 端点闭环）
+
+| 连段 | 步数 / 时长 | 使用字典（单一原生坐标系） | 最大手位 / mover gap | wrap gap |
+|---|---:|---|---:|---:|
+| `JOH Pole Pose Flow` | 7 / 78.5 s | `pose_a_and_b`（A_low 家族） | 0.000 / 0.000 m | 0.004 m |
+| `JOH Pole Pose Idle Set` | 5 / 48.6 s | `pose_a_and_b`（B_low 家族，排除零 mover clip） | 0.000 / 0.000 m | 0.000 m |
+| `JOH Pose C/D Idle Set` | 4 / 35.3 s | `pose_c_and_d`（D_low 家族） | 0.000 / 0.000 m | 0.000 m |
+| `JOH Pose E/F Idle Set` | 5 / 45.5 s | `pose_e_and_f`（E_low 家族） | 0.000 / 0.000 m | 0.000 m |
+| `JOH Pose F Low Idle Set`（新增） | 3 / 28.8 s | `pose_e_and_f`（F_low 家族） | 0.000 / 0.000 m | 0.000 m |
+| `Delights CCW Pole Flow` | 14 / 114.7 s | `single_pole_dancer` | 0.000 / 0.000 m | 0.000 m |
+| `Delights Small Stage Pole Routine` | 13 / 162.0 s | `delights@small_stage@pole_dancer` | 0.000 / 0.000 m | 0.000 m |
+| `Delights Single Pole Dancer Flow` | 13 / 108.2 s | `single_pole_dancer` | 0.000 / 0.000 m | 0.000 m |
+
+关键改动：
+
+- 三条 Delights 段不再把 `transitions_and_positionloops` 的 `loop_pN_*` 混入 `small_stage` / `single_pole_dancer`（这些同名 clip 在不同字典中是**不同作者版本**，如 `transitions_and_positionloops.loop_p0_a` 的 `mover.z=1.41 / toe0=-0.97`，而 `single_pole_dancer.loop_p0_a` 是 `0.98 / -0.54`）。
+- `Delights CCW Pole Flow` 把原先错放在末尾的入口 clip `cc_base_enter_ped_00`（无前驱，属离场/入场段）改为 `base_idle_00` → `base_c_to_cc` → `cc_idle_00` → `cc_base_to_p0_a` 的标准 CCW 进场，末尾以 `base_to_p4_exit_a` 回基座闭环；原 4.25 m 跳变归零。
+- `Delights Small Stage Pole Routine` 去除 `p3_b_flourish_0_ped_00`（零 mover 组，进出各 1.60 m 跳变），改为 12 条连续转场 + `base_to_p0_exit_a` 闭环。
+- `JOH Pole Pose Flow` 改为纯 A_low 规范闭环，不再跨 `a_low → b_high → b_low` 高度/握杆家族；B_low 留在 `JOH Pole Pose Idle Set`；`a_high_base_ped_00` 仍在独立 `JOH A-High Inverted Hang`。
+- 新增 `JOH Pose F Low Idle Set`（zh-CN「红心杰克 F 低位轮播」），保证采集锚点 `f_low_idle_02_ped_00` 仍可作为可播放步派发，同时不把 E/F 两个不同握杆姿态混在同一 routine。
+
+握杆锚点未改（用户已实机确认准确）；新增步仍使用对应 `POLE_MOVES` 锚点，并由 `compute_native_pole_origin` 按 `clip_init_mover` 走原生场景原点路径。
+
+### 14.3 最终验证
+
+```bash
+cargo test --manifest-path mods/intimacy/Cargo.toml --lib
+# 399 passed / 0 failed / 2 ignored
+
+python tools/intimacy/verify_dance_dicts.py --names "C:/Users/Quard/AppData/Local/vicerpf/names.txt"
+# Checked 122 (dict, clip) steps, 18 NativeDanceMove/PairedLapMove/CrowdRain dicts,
+# and 255 expanded capture anchors — OK
+```
+
+当前规模：`POLE_ROUTINES` **16 段 / 96 步**（45 个非循环过渡），`CLUB_DANCE_SEQUENCES` 6 段 / 26 步，`NINE1NINE_STAGE_MOVES` 3 项，`POLE_MOVES` 20 项。按精确动画组绑定重算，全部重编段落逐边及 wrap gap 均为 0.000 m（仅 A_low wrap 0.004 m，浮点量化）。
+
+剩余未做逐 clip 闭环核验的仅 `Delights Big Stage Pole Routine`（6 步，见 §15）与单步/三步独立段（`Lucia Apartment Pole Practice`、`Stripper Pole Front Twerk`、`Stripper Pole Twerk Set`、`JOH A-High Inverted Hang`）。
+
+## 15. Delights Big Stage 逐 clip 绑定与闭环核验（2026-12-26）
+
+### 15.1 精确 clip → `.anim` 绑定
+
+`scripted@businesses@strip_club@delights@big_stage.zcd`（20.6 MB RSC8 体，`dict_hash=0xDD9C7F84`）导出约 500 MB `.zcd.json`。用 §14.1 的 RSC8 绑定链解析（本字典的 `ap` 为 `0x18` 字节步长数组：`ap + 0x18*w → aobj(start=f32(+0x28), end=f32(+0x2C), anim_obj=ptr(+0x00))`，`anim_obj(+0x28 时长, +0x30 ".anim" 名)`）：
+
+- **264 个 clip → 71 个 `.anim` 动画组**，每个 clip 恰好 1 个播放窗口；
+- 与 `.zcd.json` 的 `animations[].name` / `seconds` 逐一 1:1 校验：**264/264、71/71、0 时长错配、0 缺失**。
+
+按精确绑定计算每 clip 首末帧 `SKEL_R_Hand` / `SKEL_L_Hand` / `SKEL_L_Toe0` / `SKEL_Head` 与 `moverabsolutetranslation`，得到 264 节点 / 1,908 条精确后继（tol=0.02 m）的原生端点图。
+
+### 15.2 当前 6 步闭环核验结论：编组正确，无需改动
+
+| 步 | clip | 原生时长 | `hold_ms`（已按原生调高） | `mover` XY, Z | `R0.z`（相对 root） | `toe0` | 入边手位 / mover gap |
+|---|---|---:|---:|---|---:|---:|---:|
+| 1 | `polea_flourish_1_ped_00` | 26.3333 s | 26333 | `(-2.34, +1.82), 1.03` | `+0.671` | `-0.886` | —（wrap 0.0001 / 0.0001 m） |
+| 2 | `polea_to_poleb_ped_00` | 6.5667 s | 6567 | `(-2.34,+1.82) → (+0.23,-0.13), 1.03` | `+0.671 → +0.477` | `-0.874` | 0.0001 / 0.0000 m |
+| 3 | `poleb_flourish_1_ped_00` | 15.7333 s | 15733 | `(+0.23, -0.13), 1.03` | `+0.477` | `-0.874` | 0.0002 / 0.0001 m |
+| 4 | `poleb_to_poled1_ped_00` | 15.1333 s | 15133 | `(+0.23,-0.13) → (-1.86,+0.05), 1.03` | `+0.477 → -1.015` | `-1.016` | 0.0002 / 0.0000 m |
+| 5 | `poled1_flourish_1_ped_00` | 12.9333 s | 12933 | `(-1.86, +0.05), 1.03` | `-1.015` | `-1.016` | 0.0001 / 0.0001 m |
+| 6 | `poled1_to_polea_ped_00` | 18.1333 s | 18133 | `(-1.86,+0.05) → (-2.34,+1.82), 1.03` | `-1.015 → +0.671` | `-0.886` | 0.0001 / 0.0001 m |
+
+逐边及 wrap 的双手最小配对距离与 mover 3D 距离**最差仅 0.0002 m（亚毫米级，30 fps 帧量化）**，是一条原生精确闭环；且 6 步与 `POLE_MOVES[18].clip_pole_grips` 的 6 条实机反解握杆偏移 1:1 对应（误差 <0.02 m），故**不改编组、不改握杆锚点**。每步 `hold_ms` 由 RSC8 `clip_obj(+0x78)` 原生时长（30 fps，与 `[start,end]` 播放窗口完全一致）四舍五入到毫秒，`hold_ms - dur_ms = 0` 全 6 步成立，闭环总时长 94.832 s；`escort.rs` 新增 `big_stage_hold_ms_match_authored_clip_durations` 单元测试防止回归。
+
+### 15.3 原生五杆位图与高度层解释
+
+Big Stage 原生是五杆位完全连通图（无独立 `.zas` 状态机，`runtime_clip_sets.zmt` 也不含 `0xDD9C7F84`，由游戏脚本调度）：
+
+| 杆位 | `mover` XY | 握杆手 `R0.z` | 高度层 |
+|---|---|---:|---|
+| `polea` | `(-2.34, +1.82)` | `+0.671` | 高位站立握杆 |
+| `poleb` | `(+0.23, -0.13)` | `+0.477` | 高位站立握杆 |
+| `polec` | `(-1.81, -2.37)` | `+0.471` | 高位站立握杆 |
+| `poled1` | `(-1.86, +0.05)` | `-1.015` | 低位俯身 / 地面杆 |
+| `poled2` | `(-1.71, +0.13)` | `-0.958` | 低位俯身 / 地面杆 |
+
+- 高↔高转场（`polea↔poleb↔polec`）仅 4.50～10.00 s；高↔低转场（到 `poled1`/`poled2`）为 15.13～21.90 s，手部从 +0.47…+0.67 连续过渡到约 -1.0 m。
+- 全部 264 个 clip 的 `mover.z = 1.03` 恒定，故 `pole_grip_scene_local` 生成的 `pz = m.z - PED_STANDING_HALF_HEIGHT` 与 `compute_native_pole_origin` 的 `origin_z = floor_z - pz` 在 6 步中**完全一致**，不存在高度断崖或场景原点跳变。
+- `poled1_flourish_1` 相对 `polea`/`poleb` 的手高下降 1.49～1.69 m、脚尖 `toe0` 下降 0.13～0.14 m，是**原生低位杆动作**的真实高度差，不是错误编组。在单杆模型下表现为同一根杆上的俯身低位段；若实机认为该段过低，属于需要单步 `clip_pole_grips` / `origin_z_offset` 实机再标定，而非端点闭环问题。
+
+### 15.4 可选扩展与播放时长说明
+
+1. **播放时长（已按原生时长修正）**：原先 3 个 flourish 为 `looping: true, hold_ms: 3600`，只演完原生 26.33 / 15.73 / 12.93 s 的约 14% / 23% / 28% 即被切走。现已把 6 步 `hold_ms` 全部按 RSC8 原生时长调高（26333 / 6567 / 15733 / 15133 / 12933 / 18133 ms），looping 步不再提前打断；非循环转场步仍由 `TASK_SCRIPTED_ANIMATION` 自然完成推进（60 s 安全上限），`hold_ms` 与其原生时长一致。其余杆舞连段仍保持 2..6 s 的短循环停留约定。
+2. **纯高杆位闭环**：原生存在 `polea_flourish_1 → polea_flourish_2 → polea_to_poleb → poleb_flourish_1 → poleb_flourish_2 → poleb_to_polea`（6 步，所有 `R0.z ∈ [0.48, 0.67]`）及扩展到 `polec` 的 7 步闭环，均无 1.5 m 低位落差；也可纳入 `poled2` / `polec_flourish_2`。但这些 clip 尚无实机反解的 `clip_pole_grips` 条目，扩展前需先在实机标定握杆偏移，不能仅凭端点闭环推断。
