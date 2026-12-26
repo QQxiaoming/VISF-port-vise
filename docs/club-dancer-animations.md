@@ -677,3 +677,24 @@ Big Stage 原生是五杆位完全连通图（无独立 `.zas` 状态机，`runt
 
 1. **播放时长（已按原生时长修正）**：原先 3 个 flourish 为 `looping: true, hold_ms: 3600`，只演完原生 26.33 / 15.73 / 12.93 s 的约 14% / 23% / 28% 即被切走。现已把 6 步 `hold_ms` 全部按 RSC8 原生时长调高（26333 / 6567 / 15733 / 15133 / 12933 / 18133 ms），looping 步不再提前打断；非循环转场步仍由 `TASK_SCRIPTED_ANIMATION` 自然完成推进（60 s 安全上限），`hold_ms` 与其原生时长一致。其余杆舞连段仍保持 2..6 s 的短循环停留约定。
 2. **纯高杆位闭环**：原生存在 `polea_flourish_1 → polea_flourish_2 → polea_to_poleb → poleb_flourish_1 → poleb_flourish_2 → poleb_to_polea`（6 步，所有 `R0.z ∈ [0.48, 0.67]`）及扩展到 `polec` 的 7 步闭环，均无 1.5 m 低位落差；也可纳入 `poled2` / `polec_flourish_2`。但这些 clip 尚无实机反解的 `clip_pole_grips` 条目，扩展前需先在实机标定握杆偏移，不能仅凭端点闭环推断。
+
+## 16. 播放引擎切步卡顿诊断与首轮消除（2026-12-26）
+
+动作编组与握杆已收敛到亚厘米级后，实机仍会在 clip 切换瞬间感到「顿一下」。逐帧核对 `escort.rs` 的调度链后，定位到两层与动作数据无关的结构性原因：
+
+### 16.1 根因
+
+1. **每步至少 1 帧空档（确定性）**：`pump_script_thread_locked` 先执行 streaming 段（7600 行附近），再执行推进段 `advance_sequence_step`（7661 行附近）；而 `advance_sequence_step` 构造的新 `AnimRequest` 恒为 `dict_requested=false, dict_loaded=false`。于是同一帧的 `pump_tid0_locked` 虽然执行了 `STOP_ANIM_TASK(dict, clip, -4.0)`，却因 `filter(|r| !r.dispatched && r.dict_loaded)` 为假而**跳过新 clip 派发**。直到下一帧 streaming 段把 `dict_loaded` 置真，新 clip 才开始播——中间至少 1 帧处于「旧 clip 已淡出、新 clip 未启动」的空档。
+2. **跨字典同步流式加载**：字典只在当前步尚未派发时才 `REQUEST_ANIM_DICT`，播放期间不会预取后续步。VIP / Delights / JOH 连段跨 6 / 5 / 3 个字典，切到新家族时若字典未常驻，游戏在主线程加载大字典（如 `delights@big_stage` RSC8 20.6 MB）会产生明显 hitch，超过 2.5 s 还会直接跳步。字典加载后本引擎从不调用 `REMOVE_ANIM_DICT`，因此预热一次即可常驻。
+3. **跨步 `STOP_ANIM_TASK` 的姿态凹坑（待实机 A/B）**：即使消除空档，`advance_sequence_step` 仍设置 `pending_stop_anim`，`pump_tid0_locked` 在派发新 clip 前用 `STOP_ANIM_TASK(..., -4.0)` 快速把旧 clip 淡出到 idle，随后新 clip 以 `blend_in_sec=0.30` 从 idle 淡入。端点已对齐的情况下，这个「先淡出再淡入」反而制造一次可见的姿态回弹。是否改为直接 clip→clip crossfade 需结合 `ANIM_FLAG_NOT_INTERRUPTABLE` 做实机 A/B，未在本次改动。
+
+### 16.2 已落盘修复
+
+- `EscortState` 新增 `dict_prefetch_ms`，`prefetch_upcoming_dicts_locked` 在当前 clip 播放期间以 200 ms 节流预取当前连段后续 3 步的 `dict_hash`（`REQUEST_ANIM_DICT` 幂等，需在 `has_current_script_handler_locked()` 下调用）。
+- `advance_sequence_step` 构造新 `AnimRequest` 后，若目标字典已 `has_anim_dict_loaded_locked`，立即置 `dict_requested = true; dict_loaded = true`，使 `pump_tid0_locked` 在**同一帧**的 `tid == 0` 屏障里直接派发新 clip，消除 1 帧空档。
+
+### 16.3 验证与后续
+
+- `cargo test --manifest-path mods/intimacy/Cargo.toml --lib` → 400 passed / 0 failed / 2 ignored。
+- `verify_dance_dicts.py --names ".../names.txt"` → 122 个 `(dict, clip)` 步、18 个派发字典、255 条捕获锚点 OK。
+- 若实机在切步处仍感到轻微回弹，下一层是让 `advance_sequence_step` 不再写 `pending_stop_anim`（仅 `stop_dance_inner` 结束舞蹈时保留），改由 `TASK_SCRIPTED_ANIMATION` 以 `blend_in_sec≈0.15..0.30` 直接接管旧 clip；需实机确认 `ANIM_FLAG_NOT_INTERRUPTABLE` 下新任务能稳定替换旧任务，并保留一键回退开关。

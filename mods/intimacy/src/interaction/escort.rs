@@ -2719,6 +2719,31 @@ fn announce_dance_selection(dance_mode: DanceMode, move_idx: usize) {
     );
 }
 
+/// Pre-stream dictionaries for the next few authored steps while the current clip plays.
+/// `REQUEST_ANIM_DICT` is idempotent and the dance engine never calls `REMOVE_ANIM_DICT`, so
+/// warming a dictionary once removes the 1-frame streaming gap at a routine step change and
+/// any synchronous load hitch when switching anim families mid-routine.
+fn prefetch_upcoming_dicts_locked(st: &mut EscortState, now_ms: u64) {
+    if now_ms.saturating_sub(st.dict_prefetch_ms) < 200 {
+        return;
+    }
+    let Some(seq) = dance_sequence_for_mode(st.dance_mode, st.move_idx) else {
+        return;
+    };
+    if seq.steps.len() < 2 {
+        return;
+    }
+    for offset in 1..=3 {
+        let step = seq.steps[(st.seq_step + offset) % seq.steps.len()];
+        if !unsafe { has_anim_dict_loaded_locked(step.dict_hash) }
+            && unsafe { does_anim_dict_exist_locked(step.dict_hash) }
+        {
+            unsafe { request_anim_dict_locked(step.dict_hash) };
+        }
+    }
+    st.dict_prefetch_ms = now_ms;
+}
+
 /// Advance a continuous routine to its next authored clip. Looping pose steps hold for
 /// `hold_ms`; non-looping transition / flourish steps advance as soon as the native
 /// `TASK_SCRIPTED_ANIMATION` finishes (with `hold_ms` as a safety cap).
@@ -2736,7 +2761,17 @@ fn advance_sequence_step(st: &mut EscortState, now_ms: u64, natural_finish: bool
     if let Some(prev_anim) = st.active_anim.take() {
         st.pending_stop_anim = Some(prev_anim);
     }
-    st.anim_req = dance_request_for_step(st.dance_mode, st.move_idx, next, now_ms, None);
+    let mut req = dance_request_for_step(st.dance_mode, st.move_idx, next, now_ms, None);
+    if let Some(r) = req.as_mut() {
+        // A warmed dictionary (prefetched or shared with the previous step) is marked loaded
+        // right away so `pump_tid0_locked` dispatches the new clip inside this very frame's
+        // `tid == 0` barrier, instead of idling for one frame while streaming is re-checked.
+        if unsafe { has_current_script_handler_locked() && has_anim_dict_loaded_locked(r.dict_hash) } {
+            r.dict_requested = true;
+            r.dict_loaded = true;
+        }
+    }
+    st.anim_req = req;
     HAS_TID0_WORK.store(true, Ordering::Release);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
     tracing::info!(
@@ -2921,6 +2956,8 @@ struct EscortState {
     /// Authored step index inside the active `CLUB_DANCE_SEQUENCES` routine (`0` for standalone moves).
     seq_step: usize,
     anim_req: Option<AnimRequest>,
+    /// Throttle timestamp for pre-streaming the next routine steps' anim dictionaries.
+    dict_prefetch_ms: u64,
     active_anim: Option<(u32, u32)>,
     pending_stop_anim: Option<(u32, u32)>,
     pending_pole_exit: Option<(Vec3, Vec3, f32)>,
@@ -3039,6 +3076,7 @@ impl EscortState {
             move_idx: 0,
             seq_step: 0,
             anim_req: None,
+            dict_prefetch_ms: 0,
             active_anim: None,
             pending_stop_anim: None,
             pending_pole_exit: None,
@@ -7601,6 +7639,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     //    Once loaded (`req.dict_loaded = true`), `pump_tid0_locked` dispatches
     //    `TASK_SCRIPTED_ANIMATION` safely at the `scrThread::UpdateAll` (`tid == 0`) barrier.
     if let Some(mut req) = st.anim_req {
+        // Pre-stream the next few authored clips while the current clip plays. Dictionaries are
+        // never removed by the dance engine, so warming them once removes both the 1-frame
+        // streaming gap at step boundaries and synchronous load hitches on family switches.
+        if req.dispatched && unsafe { has_current_script_handler_locked() } {
+            prefetch_upcoming_dicts_locked(&mut st, now_ms);
+        }
         if !req.dispatched && !req.dict_loaded {
             let mut advance_to_next = false;
             if unsafe { has_current_script_handler_locked() } {
