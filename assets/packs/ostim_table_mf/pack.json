@@ -1,0 +1,176 @@
+{
+  "id": "ostim_table_mf",
+  "name": "OStim Table Mf",
+  "version": 1,
+  "anchor_type": "table",
+  "stages": [
+    {
+      "id": "ostimcookingpot2pbehindapproachmf",
+      "label": "Cookingpot2Pbehindapproachmf",
+      "file": "ostimcookingpot2pbehindapproachmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1358
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0649
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimcookingpot2pbehindapproachmf"
+    },
+    {
+      "id": "ostimcookingpot2pbehindmf",
+      "label": "Cookingpot2Pbehindmf",
+      "file": "ostimcookingpot2pbehindmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1362
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0671
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimcookingpot2pbehindmf"
+    },
+    {
+      "id": "ostimshelf2pbehindmf",
+      "label": "Shelf2Pbehindmf",
+      "file": "ostimshelf2pbehindmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1363
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0658
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimshelf2pbehindmf"
+    },
+    {
+      "id": "ostimshelf2pbendovermf",
+      "label": "Shelf2Pbendovermf",
+      "file": "ostimshelf2pbendovermf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1363
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0372
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimshelf2pbendovermf"
+    },
+    {
+      "id": "ostimtable2pbehindmf",
+      "label": "Table2Pbehindmf",
+      "file": "ostimtable2pbehindmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1362
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0599
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pbehindmf"
+    },
+    {
+      "id": "ostimtable2pstandingleaningmf",
+      "label": "Table2Pstandingleaningmf",
+      "file": "ostimtable2pstandingleaningmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1362
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.078
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pstandingleaningmf"
+    },
+    {
+      "id": "ostimtable2pstandingsittingmf",
+      "label": "Table2Pstandingsittingmf",
+      "file": "ostimtable2pstandingsittingmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1362
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.2992
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pstandingsittingmf"
+    }
+  ]
+}

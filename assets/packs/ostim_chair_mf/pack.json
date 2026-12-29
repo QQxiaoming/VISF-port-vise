@@ -1,0 +1,128 @@
+{
+  "id": "ostim_chair_mf",
+  "name": "OStim Chair Mf",
+  "version": 1,
+  "anchor_type": "chair",
+  "stages": [
+    {
+      "id": "ostimbench2psittingkneelingmf",
+      "label": "Bench2Psittingkneelingmf",
+      "file": "ostimbench2psittingkneelingmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1852
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.104
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingkneelingmf"
+    },
+    {
+      "id": "ostimbench2psittingonlapmf",
+      "label": "Bench2Psittingonlapmf",
+      "file": "ostimbench2psittingonlapmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.193
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.2504
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingonlapmf"
+    },
+    {
+      "id": "ostimbench2psittingstandingfacingawaymf",
+      "label": "Bench2Psittingstandingfacingawaymf",
+      "file": "ostimbench2psittingstandingfacingawaymf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2025
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0639
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingstandingfacingawaymf"
+    },
+    {
+      "id": "ostimbench2psittingstandingmf",
+      "label": "Bench2Psittingstandingmf",
+      "file": "ostimbench2psittingstandingmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2025
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0601
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingstandingmf"
+    },
+    {
+      "id": "ostimbench2pstandingsittingmf",
+      "label": "Bench2Pstandingsittingmf",
+      "file": "ostimbench2pstandingsittingmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1377
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1484
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2pstandingsittingmf"
+    }
+  ]
+}

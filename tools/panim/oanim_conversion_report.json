@@ -1,0 +1,48 @@
+{
+  "packs": {
+    "ostim_1p_solo": {
+      "anchor": "solo",
+      "stages": 26
+    },
+    "ostim_bed_mf": {
+      "anchor": "bed",
+      "stages": 402
+    },
+    "ostim_chair_mf": {
+      "anchor": "chair",
+      "stages": 5
+    },
+    "ostim_couch_mf": {
+      "anchor": "couch",
+      "stages": 1
+    },
+    "ostim_pair_ff": {
+      "anchor": "pair_ff",
+      "stages": 17
+    },
+    "ostim_table_mf": {
+      "anchor": "table",
+      "stages": 7
+    },
+    "ostim_trio_fff": {
+      "anchor": "trio_fff",
+      "stages": 3
+    },
+    "ostim_trio_mff": {
+      "anchor": "trio_mff",
+      "stages": 3
+    },
+    "ostim_trio_mmf": {
+      "anchor": "trio_mmf",
+      "stages": 3
+    },
+    "ostim_wall_mf": {
+      "anchor": "wall",
+      "stages": 1
+    }
+  },
+  "skipped": [],
+  "norm_h": 0.984,
+  "total_stages": 468,
+  "total_bytes": 292515980
+}

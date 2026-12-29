@@ -1,0 +1,32 @@
+{
+  "id": "ostim_wall_mf",
+  "name": "OStim Wall Mf",
+  "version": 1,
+  "anchor_type": "wall",
+  "stages": [
+    {
+      "id": "ostimwall2pstandingleaningmf",
+      "label": "Wall2Pstandingleaningmf",
+      "file": "ostimwall2pstandingleaningmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1361
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0808
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimwall2pstandingleaningmf"
+    }
+  ]
+}

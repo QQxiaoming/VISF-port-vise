@@ -622,6 +622,8 @@ fn split_stage_objects(manifest: &str) -> Vec<&str> {
 // Order follows the runtime slots, so both mixed trios start with the existing M/F pair.
 pub(crate) fn check_cast(anchor: &str, actors: &[ActorClip]) -> bool {
     let expected: &[u16] = match anchor {
+        // Single-actor (1P) packs: one ped of either rig kind.
+        "solo" => return actors.len() == 1,
         "trio_mff" => &[0, 1, 1],
         "trio_mmf" => &[0, 1, 0],
         "trio_fff" => &[1, 1, 1],
@@ -1281,5 +1283,22 @@ mod tests {
             non_fp_count >= 14,
             "expected >= 14 untouched 3rd-person packs, got {non_fp_count}"
         );
+    }
+
+    #[test]
+    fn solo_anchor_accepts_exactly_one_actor() {
+        let actor = |rig_kind| ActorClip {
+            root_offset: Vec3::ZERO,
+            root_yaw: 0.0,
+            rig_kind,
+            butt_jiggle_limit_pct: None,
+            tracks: Vec::new(),
+        };
+        assert!(check_cast("solo", &[actor(0)]));
+        assert!(check_cast("solo", &[actor(1)]));
+        assert!(!check_cast("solo", &[]));
+        assert!(!check_cast("solo", &[actor(0), actor(1)]));
+        assert!(!check_cast("bed", &[actor(0)]));
+        assert!(!check_cast("pair_ff", &[actor(1)]));
     }
 }

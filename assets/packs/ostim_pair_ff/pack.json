@@ -1,0 +1,416 @@
+{
+  "id": "ostim_pair_ff",
+  "name": "OStim Pair Ff",
+  "version": 1,
+  "anchor_type": "pair_ff",
+  "stages": [
+    {
+      "id": "ostim2pkneelinglyingff",
+      "label": "2Pkneelinglyingff",
+      "file": "ostim2pkneelinglyingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0956
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0659
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostim2pkneelinglyingff"
+    },
+    {
+      "id": "ostim2psittingff",
+      "label": "2Psittingff",
+      "file": "ostim2psittingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.112
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1281
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostim2psittingff"
+    },
+    {
+      "id": "ostim2pstandingcloseff",
+      "label": "2Pstandingcloseff",
+      "file": "ostim2pstandingcloseff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.166
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0583
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostim2pstandingcloseff"
+    },
+    {
+      "id": "ostimbed2pbothsittingff",
+      "label": "Bed2Pbothsittingff",
+      "file": "ostimbed2pbothsittingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.5931
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.5412
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbed2pbothsittingff"
+    },
+    {
+      "id": "ostimbed2psittingstandingff",
+      "label": "Bed2Psittingstandingff",
+      "file": "ostimbed2psittingstandingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6064
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.4563
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbed2psittingstandingff"
+    },
+    {
+      "id": "ostimbed2pstandingallfoursff",
+      "label": "Bed2Pstandingallfoursff",
+      "file": "ostimbed2pstandingallfoursff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6964
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0497
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbed2pstandingallfoursff"
+    },
+    {
+      "id": "ostimbench2pbothsittingff",
+      "label": "Bench2Pbothsittingff",
+      "file": "ostimbench2pbothsittingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2154
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1474
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2pbothsittingff"
+    },
+    {
+      "id": "ostimbench2psittingkneelingff",
+      "label": "Bench2Psittingkneelingff",
+      "file": "ostimbench2psittingkneelingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2129
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.104
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingkneelingff"
+    },
+    {
+      "id": "ostimbench2psittingstandingff",
+      "label": "Bench2Psittingstandingff",
+      "file": "ostimbench2psittingstandingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2152
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.076
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2psittingstandingff"
+    },
+    {
+      "id": "ostimbench2pstandingsittingff",
+      "label": "Bench2Pstandingsittingff",
+      "file": "ostimbench2pstandingsittingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.145
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1484
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2pstandingsittingff"
+    },
+    {
+      "id": "ostimcookingpot2pbehindff",
+      "label": "Cookingpot2Pbehindff",
+      "file": "ostimcookingpot2pbehindff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1368
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0671
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimcookingpot2pbehindff"
+    },
+    {
+      "id": "ostimshelf2pbehindff",
+      "label": "Shelf2Pbehindff",
+      "file": "ostimshelf2pbehindff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1368
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0658
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimshelf2pbehindff"
+    },
+    {
+      "id": "ostimshelf2pbendoverff",
+      "label": "Shelf2Pbendoverff",
+      "file": "ostimshelf2pbendoverff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1368
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0372
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimshelf2pbendoverff"
+    },
+    {
+      "id": "ostimtable2pbehindff",
+      "label": "Table2Pbehindff",
+      "file": "ostimtable2pbehindff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1368
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0599
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pbehindff"
+    },
+    {
+      "id": "ostimtable2pstandingleaningff",
+      "label": "Table2Pstandingleaningff",
+      "file": "ostimtable2pstandingleaningff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1318
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0807
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pstandingleaningff"
+    },
+    {
+      "id": "ostimtable2pstandingsittingff",
+      "label": "Table2Pstandingsittingff",
+      "file": "ostimtable2pstandingsittingff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1368
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.2992
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimtable2pstandingsittingff"
+    },
+    {
+      "id": "ostimwall2pstandingleaningff",
+      "label": "Wall2Pstandingleaningff",
+      "file": "ostimwall2pstandingleaningff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.166
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0599
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimwall2pstandingleaningff"
+    }
+  ]
+}

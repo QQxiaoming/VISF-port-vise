@@ -1,0 +1,32 @@
+{
+  "id": "ostim_couch_mf",
+  "name": "OStim Couch Mf",
+  "version": 1,
+  "anchor_type": "couch",
+  "stages": [
+    {
+      "id": "ostimbench2pbothsittingmf",
+      "label": "Bench2Pbothsittingmf",
+      "file": "ostimbench2pbothsittingmf.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2007
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1468
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench2pbothsittingmf"
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "id": "ostim_trio_mff",
+  "name": "OStim Trio Mff",
+  "version": 1,
+  "anchor_type": "trio_mff",
+  "stages": [
+    {
+      "id": "ostim3plyingmff",
+      "label": "3Plyingmff",
+      "file": "ostim3plyingmff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": false,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0248
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0829
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostim3plyingmff"
+    },
+    {
+      "id": "ostim3pstandingmff",
+      "label": "3Pstandingmff",
+      "file": "ostim3pstandingmff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": false,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1363
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.065
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostim3pstandingmff"
+    },
+    {
+      "id": "ostimbench3psittingstandingmff",
+      "label": "Bench3Psittingstandingmff",
+      "file": "ostimbench3psittingstandingmff.panim",
+      "loop": true,
+      "default_speed": 2.0,
+      "strip": "full",
+      "contact_mode": "None",
+      "oral_role": "None",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": false,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2026
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.065
+      ],
+      "penis_bend_deg": 0.0,
+      "source": "ostimbench3psittingstandingmff"
+    }
+  ]
+}

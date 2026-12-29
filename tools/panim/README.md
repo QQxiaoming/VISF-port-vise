@@ -47,3 +47,40 @@ The builder checks the source tracks against the hashes in `foot_alignment.py` b
 ```powershell
 python tools\panim\compile_pack.py --generate-sample assets\packs
 ```
+
+## Converting OStimGTA `.oanim` packs into VISF `.panim` packs
+
+`oanim_to_panim.py` converts the `.oanim` v2 clips produced by `OStimGTA/tools/convert_ostim.py`
+(typically installed under `.../ostimgta/animations/`) together with the OStim scene JSONs
+(`.../ostimgta/data/scenes/`) into drop-in VISF `assets/packs/ostim_*` folders.
+
+```powershell
+python tools/panim/oanim_to_panim.py ^
+  --oanim-dir ..\..\ostimgta ^
+  --scenes-dir ..\..\ostimgta\data\scenes ^
+  --out-dir ..\..\assets\packs ^
+  --report tools\panim\oanim_conversion_report.json
+```
+
+The `.oanim` v2 frame record is `40 + 8*numBones` bytes: `rootPos[3]` (12B),
+`rootRotDelta[4]` (16B), `spine0Off[3]` (12B), then `qDelta[numBones][4]` int16
+at offset **40**. Reading `qDelta` from offset 28 (the `spine0Off` field) shifts every
+bone quaternion by 6 int16 values and scrambles the entire pose — this was the root cause
+of the earlier broken offline conversions. No extra `Q_BIND_Y180` bone rotation is applied;
+the baked `qDelta` is already the character-space rest-relative delta consumed directly by
+`OStimGTA/src/skeleton_engine.h`.
+
+The converter mirrors `OStimGTA/src/skeleton_engine.h` (`qRestAlign`, height-proportional
+SKEL_Spine0..6 distribution, `SKEL_Neck0..2` blend, direct 1:1 arm/leg/finger slot map),
+reuses `hkx_to_panim.py`'s `solve_stage_alignment` for floor/contact alignment, and groups
+compatible scenes by VISF anchor type and cast (`ostim_bed_mf`, `ostim_pair_ff`,
+`ostim_chair_mf`, `ostim_couch_mf`, `ostim_table_mf`, `ostim_wall_mf`, `ostim_trio_*`).
+Complete 2-actor clip pairs whose `_0`/`_1` files exist in `manifest.json` but are not
+referenced by any scene JSON are also recovered as extra stages. Single-actor 1P idle
+and redress clips are emitted into `ostim_1p_solo` (`anchor_type: "solo"`, accepted by
+`check_cast`). 4P/5P and MM/MMM casts are not emitted (no VISF anchor). Pure Python
+standard library — no numpy required.
+
+Playback speed is set per stage via `default_speed` in `pack.json` (the runtime advances
+`time_secs += dt * speed`). `--speed` (default `2.0`) writes that value; `.panim` frame data
+is untouched, so the speed can be changed without regenerating the clips.
