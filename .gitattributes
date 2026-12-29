@@ -1,0 +1,8 @@
+* text=auto
+
+*.panim binary
+*.png binary
+*.rgba binary
+*.bc1 binary
+*.dll binary
+*.asi binary
