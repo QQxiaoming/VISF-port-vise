@@ -485,17 +485,32 @@ pub fn open_club_clockin_modal(club_name: &str) {
 /// Queues the two-option stage-mode choice after clocking in at Jack of Hearts / Delights Cabaret.
 /// Slot 1 (pad A) = `With Colleagues` (keep the club's other stage dancers), slot 2 (pad B) =
 /// `My Stage (Clear Stage)` (clear the stage as before).
-pub fn open_club_stage_mode_modal() {
+///
+/// `recommend_solo` marks the recommended option: Lucia working on her own recommends the solo
+/// stage, while Jason sending her to work recommends keeping colleagues for shift swaps.
+pub fn open_club_stage_mode_modal(recommend_solo: bool) {
     if is_modal_open() {
         return;
     }
+    let [with_colleagues, my_stage] = stage_mode_buttons(recommend_solo);
     if queue_vise_page_buttons(
         MODAL_KIND_CLUB_STAGE_MODE,
         "STAGE MODE",
         "How do you want to work the stage tonight?",
-        &["With Colleagues", "My Stage (Clear Stage)"],
+        &[with_colleagues, my_stage],
     ) {
-        tracing::info!("intimacy[club]: queued stage mode choice modal");
+        tracing::info!(
+            "intimacy[club]: queued stage mode choice modal (recommend_solo={recommend_solo})"
+        );
+    }
+}
+
+/// Button labels for the two-button stage-mode modal; only the recommended option gets the suffix.
+fn stage_mode_buttons(recommend_solo: bool) -> [&'static str; 2] {
+    if recommend_solo {
+        ["With Colleagues", "My Stage (Clear Stage) (Recommended)"]
+    } else {
+        ["With Colleagues (Recommended)", "My Stage (Clear Stage)"]
     }
 }
 
@@ -847,6 +862,29 @@ mod tests {
         assert_eq!(take_club_shift_swap_choice(), Some(KitchenChoice::Bikini));
         assert!(!is_modal_open());
         MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
+    }
+
+    #[test]
+    fn stage_mode_buttons_mark_recommended_option_for_both_perspectives() {
+        assert_eq!(
+            stage_mode_buttons(true),
+            ["With Colleagues", "My Stage (Clear Stage) (Recommended)"]
+        );
+        assert_eq!(
+            stage_mode_buttons(false),
+            ["With Colleagues (Recommended)", "My Stage (Clear Stage)"]
+        );
+        for label in [
+            "With Colleagues (Recommended)",
+            "My Stage (Clear Stage) (Recommended)",
+        ] {
+            assert_ne!(
+                crate::vise::i18n::translate_for("zh-CN", label),
+                label,
+                "missing zh-CN translation: {label}"
+            );
+            assert_eq!(crate::vise::i18n::translate_for("en", label), label);
+        }
     }
 
     #[test]

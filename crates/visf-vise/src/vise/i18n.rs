@@ -588,6 +588,8 @@ mod tests {
             "How do you want to work the stage tonight?",
             "With Colleagues",
             "My Stage (Clear Stage)",
+            "With Colleagues (Recommended)",
+            "My Stage (Clear Stage) (Recommended)",
             "Dance with Her or Swap Shift",
             "Swap Shift with Her",
             "Have Lucia Join This Dancer",

@@ -3334,7 +3334,7 @@ fn handle_club_stage_mode_prompt() {
     if STATE.lock().is_ok_and(|st| st.stage_mode_prompt_pending)
         && !crate::ui::native_ui::is_modal_open()
     {
-        crate::ui::native_ui::open_club_stage_mode_modal();
+        crate::ui::native_ui::open_club_stage_mode_modal(true);
     }
     if let Some(choice) = crate::ui::native_ui::take_club_stage_mode_choice() {
         if let Ok(mut st) = STATE.lock() {

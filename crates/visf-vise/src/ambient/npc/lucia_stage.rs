@@ -1007,7 +1007,7 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
         strip_club::VenueStageMode::AskPlayer => {
             st.clear_stage_dancers = false;
             st.stage_mode_pending = true;
-            native_ui::open_club_stage_mode_modal();
+            native_ui::open_club_stage_mode_modal(false);
             st.phase = Phase::StageModeModal { since_ms: now };
         }
         strip_club::VenueStageMode::AlwaysWithColleagues => {
@@ -1041,7 +1041,7 @@ unsafe fn modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u6
 unsafe fn stage_mode_modal(st: &mut Show, player: usize, ppos: Vec3, since_ms: u64, now: u64) {
     apply_prompts(st, (None, None, None));
     if st.stage_mode_pending && !native_ui::is_modal_open() {
-        native_ui::open_club_stage_mode_modal();
+        native_ui::open_club_stage_mode_modal(false);
     }
     let Some(choice) = native_ui::take_club_stage_mode_choice() else {
         if now.saturating_sub(since_ms) > MODAL_TIMEOUT_MS {
