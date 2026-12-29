@@ -384,6 +384,8 @@ struct StripClubState {
     lap_last_confirmed_idx: Option<usize>,
     lap_fallback_tries: u8,
     lap_strip: LapStripStage,
+    /// Outfit cycle for stage / cage shift-swap & duet dances (`Strip / Restore Outfit`).
+    dance_strip: LapStripStage,
     lap_started_ms: u64,
     lap_nudge_pos: Vec3,
     lap_nudge_yaw: f32,
@@ -497,6 +499,7 @@ impl StripClubState {
             lap_last_confirmed_idx: None,
             lap_fallback_tries: 0,
             lap_strip: LapStripStage::ShiftOutfit,
+            dance_strip: LapStripStage::ShiftOutfit,
             lap_started_ms: 0,
             lap_nudge_pos: Vec3::ZERO,
             lap_nudge_yaw: 0.0,
@@ -673,6 +676,26 @@ pub fn captured_stage_poles() -> Vec<Vec3> {
     CAPTURED_STAGE_POLES
         .lock()
         .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+/// Authoritative brass-pole coordinates of the 7 captured stage dancers in the current venue.
+/// Unlike `CAPTURED_STAGE_POLES` (which is populated from live dancer positions at clock-in),
+/// these are the calibrated cylinder axes and remain available even on a "keep colleagues" shift.
+pub(crate) fn captured_dancer_pole_spots() -> Vec<Vec3> {
+    if !ON_SHIFT_FLAG.load(Ordering::Acquire) {
+        return Vec::new();
+    }
+    STATE
+        .lock()
+        .ok()
+        .and_then(|st| st.venue_idx)
+        .and_then(|idx| CLUB_VENUES.get(idx))
+        .map(|venue| {
+            captured_dancers::for_venue(venue.id)
+                .filter_map(|d| d.pole)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -2249,6 +2272,7 @@ fn clock_out_inner(
     st.booth_fade_stage = BoothFadeStage::Done;
     st.booth_fade_stage_ms = 0;
     st.clock_out_after_booth_exit = false;
+    st.dance_strip = LapStripStage::ShiftOutfit;
     if st.screen_faded_by_us {
         st.pending_force_fade_in = true;
     }
@@ -2651,9 +2675,14 @@ pub fn tick_frame(
             | ClubPhase::InVipBoothIdle
             | ClubPhase::LeavingVipBooth
     );
-    let want_own_prompts = (!companion_active || companion_in_club || st.apt_lap_mode)
-        && in_veh.is_none()
-        && (in_club_owned_state || (inside_club && !escort_active));
+    // While Lucia is performing a shift-swap or cage duet, club owns the shared Escort prompt
+    // slots so "Strip / Restore Outfit" / "Stop Dancing" are never replaced by escort labels.
+    let swap_performing = st.phase != ClubPhase::OffShift
+        && (st.duet_partner.is_some() || st.swapped_out_dancer.is_some());
+    let want_own_prompts = in_veh.is_none()
+        && (swap_performing
+            || ((!companion_active || companion_in_club || st.apt_lap_mode)
+                && (in_club_owned_state || (inside_club && !escort_active))));
     set_owns_prompts(want_own_prompts);
 
     if !inside_club && st.phase == ClubPhase::OffShift {
@@ -2747,6 +2776,7 @@ pub fn tick_frame(
             player,
             ppos,
             p_primary,
+            p_secondary,
             p_cancel,
             near_pole,
             venue,
@@ -3717,6 +3747,8 @@ enum ClubTickAction {
         log_walk_in: Option<Vec3>,
     },
     StartNearbyPoleDance,
+    NextSwapDance,
+    StopSwapDance,
     RejoinPayingClientGroup,
     FinishAptLapDance {
         rate: u32,
@@ -3752,6 +3784,12 @@ fn run_club_tick_action(action: ClubTickAction) {
         }
         ClubTickAction::StartNearbyPoleDance => {
             let _ = crate::interaction::escort::request_start_nearby_pole_dance();
+        }
+        ClubTickAction::NextSwapDance => {
+            let _ = crate::interaction::escort::request_next_dance_move();
+        }
+        ClubTickAction::StopSwapDance => {
+            crate::interaction::escort::request_abort("club shift-swap dance stopped");
         }
         ClubTickAction::RejoinPayingClientGroup => {
             crate::interaction::companion::request_rejoin_paying_client_group();
@@ -3863,27 +3901,89 @@ fn tick_club_clock_in_modal(mut st: &mut StripClubState) -> ClubTickAction {
     ClubTickAction::None
 }
 
+/// Native strip-club dance control layout (Jack of Hearts / Delights), matching the vanilla
+/// dance prompt: `Y` next routine, `X` strip / restore outfit, `B` stop dancing.
+/// `Clock Out` is NOT offered mid-dance — Lucia must stop dancing first, then clock out
+/// from the on-shift floor (same two-stage design as `lucia_stage::on_stage`).
+fn dance_prompt_labels(next_label: &'static str) -> (&'static str, &'static str, &'static str) {
+    (next_label, "Strip / Restore Outfit", "Stop Dancing")
+}
+
+fn next_dance_strip_stage(stage: LapStripStage) -> LapStripStage {
+    match stage {
+        LapStripStage::ShiftOutfit => LapStripStage::TopOff,
+        LapStripStage::TopOff => LapStripStage::FullNude,
+        LapStripStage::FullNude => LapStripStage::ShiftOutfit,
+    }
+}
+
+/// `Strip / Restore Outfit` during a shift-swap or cage duet dance. Cycles the stage outfit
+/// -> topless -> fully nude -> stage outfit, mirroring `lucia_stage::cycle_outfit`.
+fn cycle_dance_outfit(st: &mut StripClubState, player: usize) {
+    if undress::outfit_transition_busy(player) {
+        tracing::info!(
+            "intimacy[club]: ignored dance outfit transition while clothing request is pending ped={player:#x}"
+        );
+        return;
+    }
+    // A deferred scene-exit / shift-outfit re-apply must never overwrite the state we are about
+    // to strip into; cancel it before dispatching the new clothing request.
+    st.pending_reapply_shift_outfit_at_ms = 0;
+    st.dance_strip = next_dance_strip_stage(st.dance_strip);
+    match st.dance_strip {
+        LapStripStage::TopOff => {
+            undress::request_strip(player, StripLevel::Top, true);
+            undress::request_toast("OUTFIT", "Top removed", 2.5);
+        }
+        LapStripStage::FullNude => {
+            undress::request_strip(player, StripLevel::Full, true);
+            undress::request_toast("OUTFIT", "Full nude", 2.5);
+        }
+        LapStripStage::ShiftOutfit => {
+            if st.shift_outfit == ShiftOutfit::StageLingerie {
+                crate::people::outfit_scope::enter(
+                    player,
+                    crate::people::outfit_scope::OutfitScopeKind::ClubShift,
+                );
+                undress::request_strip(player, StripLevel::StageLingerie, true);
+                undress::request_toast("OUTFIT", "Stage outfit restored", 2.5);
+            } else {
+                undress::request_restore_ped(player);
+                undress::request_toast("OUTFIT", "Outfit restored", 2.5);
+            }
+        }
+    }
+}
+
 fn tick_club_on_shift_floor(
     mut st: &mut StripClubState,
     now: u64,
     player: usize,
     ppos: Vec3,
     p_primary: bool,
+    p_secondary: bool,
     p_cancel: bool,
     near_pole: bool,
     venue: &ClubVenue,
     stage_spec: Option<&'static ClubStageDanceSpec>,
     near_stage_dance_ground: bool,
 ) -> ClubTickAction {
-    // During a paired "Dance Together" routine, only expose "Next Dance" / "Next Cage Dance"
-    // (same as Jason's stage view) and [B] Clock Out, which ends the duet too.
-    if let Some(d) = st.duet_partner {
+    // During a paired "Dance Together" routine, expose the native dance prompts:
+    // "Next Dance" / "Next Cage Dance", "Strip / Restore Outfit" and "Stop Dancing".
+    // "Clock Out" only appears after stopping, on the idle on-shift floor.
+    // The actual teardown runs on the script thread under RVA_NATIVES_LOCK via
+    // `RESTORE_SWAP_REQUESTED` -> `pump_restore_swapped_dancer_locked` -> `end_duet_locked`.
+    if let Some(d) = st
+        .duet_partner
+        .filter(|_| !RESTORE_SWAP_REQUESTED.load(Ordering::Acquire))
+    {
         let next_label = if d.layout.kind == duet::DuetKind::Cage {
             "Next Cage Dance"
         } else {
             "Next Dance"
         };
-        set_desired_prompts(&mut st, Some(next_label), None, Some("Clock Out"));
+        let (primary, secondary, cancel) = dance_prompt_labels(next_label);
+        set_desired_prompts(&mut st, Some(primary), Some(secondary), Some(cancel));
         if p_primary {
             let count = duet::duet_moves(d.layout);
             if !st.duet_loading {
@@ -3898,15 +3998,41 @@ fn tick_club_on_shift_floor(
             st.duet_move_ms = now;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
+        if p_secondary {
+            cycle_dance_outfit(&mut st, player);
+            return ClubTickAction::None;
+        }
         if p_cancel {
-            clock_out_inner(
-                &mut st,
-                Some(player),
-                "player clocked out during duet",
-                true,
-                now,
+            set_desired_prompts(&mut st, None, None, None);
+            RESTORE_SWAP_REQUESTED.store(true, Ordering::Release);
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            tracing::info!(
+                "intimacy[club]: stopped duet with ped={:#x} (staying on shift)",
+                d.ped
             );
             return ClubTickAction::Return;
+        }
+        return ClubTickAction::None;
+    }
+    // A solo shift-swap dance (pole / stage floor / cage) uses the exact same two-stage
+    // controls as the duet: `Strip / Restore Outfit` + `Stop Dancing` while dancing,
+    // and only after stopping does the idle floor offer `Clock Out`.
+    if st.swapped_out_dancer.is_some() && !RESTORE_SWAP_REQUESTED.load(Ordering::Acquire) {
+        let (primary, secondary, cancel) = dance_prompt_labels("Next Dance");
+        set_desired_prompts(&mut st, Some(primary), Some(secondary), Some(cancel));
+        if p_primary {
+            return ClubTickAction::NextSwapDance;
+        }
+        if p_secondary {
+            cycle_dance_outfit(&mut st, player);
+            return ClubTickAction::None;
+        }
+        if p_cancel {
+            set_desired_prompts(&mut st, None, None, None);
+            RESTORE_SWAP_REQUESTED.store(true, Ordering::Release);
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            tracing::info!("intimacy[club]: stopped shift-swap dance (staying on shift)");
+            return ClubTickAction::StopSwapDance;
         }
         return ClubTickAction::None;
     }
@@ -5918,8 +6044,12 @@ unsafe fn pump_shift_swap_rotation_guard_locked(st: &mut StripClubState, now_ms:
 }
 
 unsafe fn pump_restore_swapped_dancer_locked(st: &mut StripClubState) {
-    // Release a paired duet partner whenever the shift finishes or aborts.
-    unsafe { end_duet_locked(st) };
+    // Release a paired duet partner only when the shift finishes/aborts or a duet stop was
+    // requested — never unconditionally every script tick, which tore down a freshly started
+    // duet on the frame right after `begin_duet_locked`.
+    if st.phase == ClubPhase::OffShift || RESTORE_SWAP_REQUESTED.load(Ordering::Acquire) {
+        unsafe { end_duet_locked(st) };
+    }
     // Restore the swapped-out colleague once Lucia's dance ends (or aborts / shift finishes).
     if RESTORE_SWAP_REQUESTED.swap(false, Ordering::AcqRel) {
         if let Some(d) = st.swapped_out_dancer.take() {
@@ -6130,6 +6260,14 @@ unsafe fn pump_duet_locked(st: &mut StripClubState, now_ms: u64) {
         || !is_ped_live(d.ped)
         || entity_handle(d.ped) != Some(d.handle)
     {
+        tracing::info!(
+            "intimacy[club]: duet guard ended ped={:#x} phase={:?} player={:#x} partner_live={} handle_match={}",
+            d.ped,
+            st.phase,
+            player,
+            is_ped_live(d.ped),
+            entity_handle(d.ped) == Some(d.handle)
+        );
         unsafe { end_duet_locked(st) };
         return;
     }
@@ -6220,7 +6358,9 @@ unsafe fn end_duet_locked(st: &mut StripClubState) {
         }
     }
     if player != 0 && is_ped_live(player) {
-        unsafe { clear_ped_tasks_real_locked(player) };
+        // Clear both task trees: `task_scripted_anim_locked` can sit in the primary tree, and
+        // `clear_ped_tasks_real_locked` (CLEAR_PED_SECONDARY_TASK) leaves it playing forever.
+        let _ = unsafe { clear_ped_tasks_primary_locked(player, true, true, true, true) };
     }
     duet::release_partner(d.ped, d.handle, d.layout.kind);
     st.duet_loading = false;
@@ -6327,11 +6467,15 @@ unsafe fn stash_shift_swap_dancer_locked(
 unsafe fn start_shift_swap_dance(player: usize, swap: PendingShiftSwap) -> bool {
     let started = match swap.dance {
         ShiftSwapDance::Pole => {
-            if crate::interaction::escort::rescan_nearby_pole(swap.spot) {
+            let pole_spot = swap.pole.unwrap_or(swap.spot);
+            if crate::interaction::escort::rescan_nearby_pole(pole_spot) {
                 crate::interaction::escort::request_start_nearby_pole_dance()
             } else {
                 tracing::warn!(
-                    "intimacy[club]: shift swap pole not found at ({:.2},{:.2},{:.2})",
+                    "intimacy[club]: shift swap pole not found at ({:.2},{:.2},{:.2}) (spot=({:.2},{:.2},{:.2}))",
+                    pole_spot.x,
+                    pole_spot.y,
+                    pole_spot.z,
                     swap.spot.x,
                     swap.spot.y,
                     swap.spot.z
@@ -7531,5 +7675,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn dance_prompts_use_strip_toggle_and_stop_only_clock_out_after_stop() {
+        assert_eq!(
+            dance_prompt_labels("Next Dance"),
+            ("Next Dance", "Strip / Restore Outfit", "Stop Dancing")
+        );
+        assert_eq!(
+            dance_prompt_labels("Next Cage Dance"),
+            ("Next Cage Dance", "Strip / Restore Outfit", "Stop Dancing")
+        );
+        for (_, secondary, cancel) in [
+            dance_prompt_labels("Next Dance"),
+            dance_prompt_labels("Next Cage Dance"),
+        ] {
+            assert_eq!(secondary, "Strip / Restore Outfit");
+            assert_eq!(cancel, "Stop Dancing");
+            assert_ne!(cancel, "Clock Out");
+        }
+    }
+
+    #[test]
+    fn dance_outfit_cycles_shift_top_full_and_back() {
+        assert_eq!(
+            next_dance_strip_stage(LapStripStage::ShiftOutfit),
+            LapStripStage::TopOff
+        );
+        assert_eq!(
+            next_dance_strip_stage(LapStripStage::TopOff),
+            LapStripStage::FullNude
+        );
+        assert_eq!(
+            next_dance_strip_stage(LapStripStage::FullNude),
+            LapStripStage::ShiftOutfit
+        );
     }
 }

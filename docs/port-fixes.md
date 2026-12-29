@@ -779,3 +779,18 @@ The upstream multi-guest and compatible pair/trio changes have been rebased onto
 - 根因 2：两处换班/双人舞目标判定（`lucia_stage::ready_swap_target`、`strip_club::pump_targeted_invite_locked`）都调用 `classify_stage_dancers`；Delights 的笼中舞女由脚本生成、没有 `CControlledZone` 员工 hash，且站在仅高出地面约 0.4 m 的走动式笼中台面上，而 Jason 与她同处该台面时 `club_floor_z` 取 Jason 的 `ppos.z`，通用分类器（要求 `cz_hash != 0` 或 `+0.55 m` 明显抬高、或附近已捕获杆位）将其判为非舞女。
 - 修复 2：`interaction/strip_club/mod.rs` 新增 `is_swap_stage_dancer()`，对 Delights 笼中舞台（`DELIGHTS_CAGE_STAGE_SPEC` 半径 5.5 m + 抬高 `>= 0.25 m`）内的女性直接认定为舞女，其他场馆沿用通用分类器；两处入口统一改用此函数，并补单测 `delights_cage_dancers_are_recognized_when_jason_shares_their_floor_height` 覆盖实机捕获的两名笼中舞女坐标与地面顾客排除。
 - 校验：`scripts\\check.ps1` 通过（502 passed / 0 failed / 2 ignored）。
+
+## 换班 / 双人同台跳舞恢复红心杰克两阶段提示（脱衣切换 + 停止跳舞 → 结束工作）
+
+- 现象：`42d966f` 给换班与同台舞蹈补上三槽后，跳舞中同时出现「停止跳舞」和「结束工作」，与红心杰克及 `lucia_stage::on_stage` 的两阶段设计不一致。
+- 根因：`strip_club/mod.rs::tick_club_on_shift_floor` 把换班/同台的 `EscortSecondary` 设为 `Stop Dancing`、`EscortCancel` 设为 `Clock Out`，相当于允许跳过「停止跳舞」直接下班；而 `lucia_stage::on_stage` 早已采用 `(Next..., Strip / Restore Outfit, Stop Dancing)`，下班只出现在待命阶段。
+- 修复：
+  - 新增 `dance_prompt_labels()` 统一两处跳舞提示为 `Y` 下一舞蹈动作 / `X` `Strip / Restore Outfit` / `B` `Stop Dancing`（`vise_bridge::managed_prompt_allows_lock` 已放行这三个标签）。
+  - 新增 `cycle_dance_outfit()` 与 `StripClubState.dance_strip`（`ShiftOutfit -> TopOff -> FullNude -> ShiftOutfit`），按 `lucia_stage::cycle_outfit` 的三态循环实现脱衣切换；`clock_out_inner` 复位该状态。
+  - `p_cancel` 现在只停止跳舞（`RESTORE_SWAP_REQUESTED` + 归位被换班舞女 / 结束同台），保留上班状态；「结束工作」由停止后的待命 `OnShiftFloor` 分支提供。
+  - 同步更新 `docs/input-controls.md` 与单测 `dance_prompts_use_strip_toggle_and_stop_only_clock_out_after_stop`。
+- 遗漏补齐（同轮复查）：
+  - `escort::request_next_dance_move()` 补齐 `announce_dance_selection()` 以及 `pole_ground_next_ms` / `pole_ground_samples_left` 清零，与 `handle_in_dance_controls` 的原生「下一动作」路径一致，换班/同台舞按下一动作时也有动作名提示且不会沿用旧动作的杆位对齐遥测。
+  - `cycle_dance_outfit()` 在派发新服装请求前统一清除 `pending_reapply_shift_outfit_at_ms`，避免场景退出或恢复服装的延迟重施覆盖刚触发的脱衣；恢复舞台装时补 `outfit_scope::enter(ClubShift)`，与 `reapply_shift_outfit` 对齐。
+  - `docs/input-controls.md` 待命阶段去掉实际未提供的「脱衣 / 恢复服装」；补单测 `dance_outfit_cycles_shift_top_full_and_back`。
+- 校验：Linux 侧 `cargo fmt --all -- --check` 与 `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` 通过；Windows 实机 `scripts\check.ps1` 测试计数与 `scripts\deploy.ps1` 部署哈希待补。

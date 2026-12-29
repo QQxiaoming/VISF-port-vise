@@ -3228,8 +3228,134 @@ pub fn rescan_nearby_pole(player_pos: Vec3) -> bool {
     let Ok(mut st) = STATE.lock() else {
         return false;
     };
-    st.nearby_pole = scan_nearby_stripper_pole(player_pos, &mut st.snapped_stage_poles);
-    st.nearby_pole.is_some()
+    let mut pole = scan_nearby_stripper_pole(player_pos, &mut st.snapped_stage_poles);
+    // A shift-swap teleports Lucia onto the exact brass-pole axis. `probe_physical_stage_brass_pole`
+    // rejects cylinder hits closer than 0.12 m to its probe origin, so probing from the pole center
+    // itself can never see the thin cylinder; Delights also has no static `stage_poles` seed.
+    // Recover from the authoritative captured-dancer pole spots by probing from cardinal standoffs.
+    if pole.is_none() && crate::interaction::strip_club::is_on_shift() {
+        let nearest_spot = crate::interaction::strip_club::captured_dancer_pole_spots()
+            .into_iter()
+            .map(|spot| (spot, player_pos.dist_2d(spot)))
+            .filter(|(_, d)| *d <= 1.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(spot, _)| spot);
+        if let Some(spot) = nearest_spot {
+            let player_floor_z = probe_world_ray(
+                Vec3::new(player_pos.x, player_pos.y, player_pos.z + 0.40),
+                Vec3::new(player_pos.x, player_pos.y, player_pos.z - 2.00),
+                WORLD_PROBE_FLAGS_MAP,
+            )
+            .map(|h| h.z)
+            .unwrap_or(player_pos.z - PED_STANDING_HALF_HEIGHT);
+            let deck_z = probe_stage_deck_floor_z(spot.x, spot.y, spot.z).unwrap_or(player_floor_z);
+            let snapped = st
+                .snapped_stage_poles
+                .iter()
+                .copied()
+                .find(|(c, _, _)| c.dist_2d(spot) <= 0.45);
+            let recovered = snapped.or_else(|| {
+                for &(ox, oy) in &[(0.85f32, 0.0), (-0.85, 0.0), (0.0, 0.85), (0.0, -0.85)] {
+                    let origin =
+                        Vec3::new(spot.x + ox, spot.y + oy, deck_z + PED_STANDING_HALF_HEIGHT);
+                    if let Some((center, pole_floor_z, radius, _)) =
+                        probe_physical_stage_brass_pole(origin, deck_z, Some(spot))
+                        && center.dist_2d(spot) <= 0.90
+                    {
+                        upsert_snapped_stage_pole(
+                            &mut st.snapped_stage_poles,
+                            center,
+                            pole_floor_z,
+                            radius,
+                        );
+                        return Some((center, pole_floor_z, radius));
+                    }
+                }
+                None
+            });
+            let (center, floor_z, radius) =
+                recovered.unwrap_or((Vec3::new(spot.x, spot.y, deck_z + 1.40), deck_z, 0.022));
+            let dist_2d = player_pos.dist_2d(center);
+            if dist_2d <= POLE_PROMPT_MAX_DIST_M {
+                pole = Some(StripperPoleTarget {
+                    entity: 0,
+                    key64: 0x57A6_E000_0000_0002,
+                    is_building: true,
+                    world_pos: center,
+                    raw_pos: center,
+                    bb_min: Vec3::new(-radius, -radius, -1.40),
+                    bb_max: Vec3::new(radius, radius, 1.80),
+                    floor_z,
+                    dist_2d,
+                });
+                tracing::info!(
+                    "intimacy[pole]: shift-swap recovered brass pole center=({:.3},{:.3},{:.3}) floor_z={:.3} from spot=({:.3},{:.3},{:.3})",
+                    center.x,
+                    center.y,
+                    center.z,
+                    floor_z,
+                    spot.x,
+                    spot.y,
+                    spot.z
+                );
+            }
+        }
+    }
+    st.nearby_pole = pole;
+    pole.is_some()
+}
+
+/// Advances an active club-stage / pole dance by one bank entry (used by the club shift-swap
+/// "Next Dance" prompt while `strip_club` owns the shared Escort prompt slots).
+pub fn request_next_dance_move() -> bool {
+    let now = crate::now_ms();
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.dance_mode == DanceMode::None {
+        return false;
+    }
+    let bank_len = match st.dance_mode {
+        DanceMode::Pole { .. } => pole_bank_len(),
+        DanceMode::StreetTwerk | DanceMode::Nine1NineStage => dance_move_count(st.dance_mode),
+        DanceMode::None => 1,
+    };
+    if let Some(prev_anim) = st.active_anim.take() {
+        st.pending_stop_anim = Some(prev_anim);
+    }
+    let next_idx = (st.move_idx + 1) % bank_len.max(1);
+    st.move_idx = next_idx;
+    st.seq_step = 0;
+    if let DanceMode::Pole {
+        pole_pos,
+        floor_z,
+        ref mut stand_pos,
+        stand_yaw,
+        nudge_pos,
+        nudge_yaw,
+        ..
+    } = st.dance_mode
+    {
+        let mv = pole_anchor_for_move(next_idx);
+        let ey = stand_yaw + nudge_yaw;
+        let eff_yaw = ey.sin().atan2(ey.cos());
+        *stand_pos = compute_pole_move_anchor(
+            pole_pos,
+            floor_z,
+            eff_yaw,
+            mv.grip_right,
+            mv.grip_fwd,
+            mv.base_z_offset,
+        )
+        .add(nudge_pos);
+        st.pending_pole_renudge_at_ms = now.saturating_add(140);
+    }
+    st.pole_ground_next_ms = 0;
+    st.pole_ground_samples_left = 0;
+    queue_move_anim(&mut st, now);
+    announce_dance_selection(st.dance_mode, next_idx);
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    true
 }
 
 /// Starts dancing on the currently detected nearby stripper pole (called by `strip_club.rs` when

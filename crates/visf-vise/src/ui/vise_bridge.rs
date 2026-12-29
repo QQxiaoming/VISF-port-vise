@@ -880,9 +880,10 @@ fn managed_prompt_allows_lock(prompt: ManagedPrompt, label: Option<&str>) -> boo
                     | "Have Lucia Dance on Stage"
             )
         ),
-        ManagedPrompt::EscortSecondary => {
-            matches!(label, Some("Strip / Restore Outfit" | "Dance on Pole"))
-        }
+        ManagedPrompt::EscortSecondary => matches!(
+            label,
+            Some("Strip / Restore Outfit" | "Dance on Pole" | "Stop Dancing")
+        ),
         ManagedPrompt::EscortCancel => matches!(
             label,
             Some(
@@ -4199,6 +4200,10 @@ mod tests {
         assert!(managed_prompt_allows_lock(
             ManagedPrompt::EscortSecondary,
             Some("Strip / Restore Outfit")
+        ));
+        assert!(managed_prompt_allows_lock(
+            ManagedPrompt::EscortSecondary,
+            Some("Stop Dancing")
         ));
         assert!(managed_prompt_allows_lock(
             ManagedPrompt::EscortCancel,
