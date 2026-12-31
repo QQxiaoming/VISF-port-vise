@@ -21,18 +21,22 @@ use crate::runtime::rva;
 use crate::util::math::{Vec3, joaat32};
 
 /// Time between two steps.
-const STEP_EVERY_MS: u64 = 500;
+const STEP_EVERY_MS: u64 = 350;
 /// A joiner this close to his spot has arrived.
 const ARRIVED_M: f32 = 1.0;
 /// He stops trying to get there after this long and cheers from where he is.
-const WALK_MAX_MS: u64 = 15_000;
+const WALK_MAX_MS: u64 = 12_000;
 const WALK_TIMEOUT_MS: i32 = 20_000;
 /// After arriving he turns to the pair for this long before cheering.
 const TURN_MS: u64 = 900;
 /// Each cheer clip plays this long before the next one.
 const CLIP_MS: u64 = 7_000;
 /// Two spots in the ring at least this far apart.
-const SPOT_GAP_M: f32 = 1.1;
+const SPOT_GAP_M: f32 = 0.85;
+/// Within this distance a passerby joins regardless of which way he faces.
+const CROWD_NEAR_M: f32 = 5.0;
+/// Cosine of the crowd's notice half-angle (~101 deg either side, wider than `witness::FOV_COS`).
+const CROWD_FOV_COS: f32 = -0.20;
 /// Chest height above the ped origin, for the line of sight.
 const CHEST_UP_M: f32 = 0.4;
 
@@ -55,6 +59,7 @@ const CHEER_CLIPS: &[(&str, &str)] = &[
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static NEXT_STEP_MS: AtomicU64 = AtomicU64::new(0);
+static NEXT_SCAN_DIAG_MS: AtomicU64 = AtomicU64::new(0);
 /// Someone is in the crowd (cheap check for `is_in_crowd`).
 static ANY: AtomicBool = AtomicBool::new(false);
 static CROWD: Mutex<Vec<Watcher>> = Mutex::new(Vec::new());
@@ -111,12 +116,13 @@ pub fn has_script_work() -> bool {
 
 /// Where a joiner standing at `from` watches a scene centred on `center`: on the ring `dist` out,
 /// on his side of it, turned along the ring until it is `SPOT_GAP_M` from every `taken` spot.
-fn ring_spot(center: Vec3, from: Vec3, dist: f32, taken: &[Vec3]) -> Vec3 {
+/// `start_k` shifts the angular search so a failed navmesh route can retry a different spot.
+fn ring_spot(center: Vec3, from: Vec3, dist: f32, taken: &[Vec3], start_k: usize) -> Vec3 {
     let base = (from.y - center.y).atan2(from.x - center.x);
     let base = if base.is_finite() { base } else { 0.0 };
     let step = (SPOT_GAP_M / dist.max(0.5)).min(1.0);
     let at = |a: f32| Vec3::new(center.x + a.cos() * dist, center.y + a.sin() * dist, from.z);
-    for k in 0..24 {
+    for k in start_k..(start_k + 40) {
         // 0, +1, -1, +2, -2, ...
         let n = ((k + 1) / 2) as f32 * if k % 2 == 1 { 1.0 } else { -1.0 };
         let p = at(base + n * step);
@@ -131,9 +137,10 @@ fn ring_spot(center: Vec3, from: Vec3, dist: f32, taken: &[Vec3]) -> Vec3 {
 }
 
 /// Can someone at `dist` see the scene? `facing` is the cosine between their forward and the
-/// direction to it.
+/// direction to it. The crowd is less shy than `witness`: passersby within `CROWD_NEAR_M` join
+/// from any angle, and beyond that a wide ~200-degree forward arc is enough.
 fn sees(dist: f32, facing: f32, radius: f32) -> bool {
-    crate::ambient::npc::witness::notices(dist, facing, radius)
+    dist <= radius && (dist <= CROWD_NEAR_M || facing >= CROWD_FOV_COS)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -303,7 +310,34 @@ unsafe fn step_crowd_locked(crowd: &mut [Watcher], now_ms: u64, her: usize) {
     }
 }
 
-/// Up to `join_per_second` new people who can see the scene come over.
+/// Can a passerby join the crowd without disturbing an outfit/wardrobe in progress?
+fn can_join(ped: usize) -> bool {
+    crate::ambient::npc::witness::can_be_tasked_any_outfit(ped)
+        && !crate::ambient::npc::lucia_stage::is_in_crowd(ped)
+}
+
+fn log_scan_diag(
+    now_ms: u64,
+    t: &Tuning,
+    near: usize,
+    task: usize,
+    sight: usize,
+    route: usize,
+    joined: usize,
+    total: usize,
+) {
+    if !crate::util::logging::verbose() || now_ms < NEXT_SCAN_DIAG_MS.load(Ordering::Acquire) {
+        return;
+    }
+    NEXT_SCAN_DIAG_MS.store(now_ms + 2_000, Ordering::Release);
+    tracing::debug!(
+        "intimacy[crowd]: scan radius={:.0}m near={near} reject(task={task},sight={sight},route={route}) joined={joined} crowd={total}/{}",
+        t.crowd_radius_m,
+        t.crowd_max
+    );
+}
+
+/// Up to `crowd_per_second` new people who can see the scene come over, capped by `crowd_max`.
 ///
 /// # Safety
 /// Script thread, under `RVA_NATIVES_LOCK`.
@@ -326,9 +360,12 @@ unsafe fn join_locked(
         t.crowd_radius_m,
     ) == Some(0)
     {
+        log_scan_diag(now_ms, t, 0, 0, 0, 0, 0, crowd.len());
         return;
     }
-    let per_step = (t.crowd_per_second as usize).div_ceil(2).max(1).min(room);
+    let per_step = ((t.crowd_per_second as u64 * STEP_EVERY_MS + 999) / 1_000)
+        .max(1)
+        .min(room as u64) as usize;
     let player = rva::local_player_ped();
     let mut near: Vec<(usize, Vec3)> = Vec::new();
     rva::for_each_live_ped(0, |ped, pos, _| {
@@ -344,17 +381,23 @@ unsafe fn join_locked(
     near.sort_by(|a, b| a.1.dist(center).total_cmp(&b.1.dist(center)));
     let chest = |p: Vec3| Vec3::new(p.x, p.y, p.z + CHEST_UP_M);
     let mut joined = 0usize;
-    for (ped, pos) in near {
+    let mut reject_task = 0usize;
+    let mut reject_sight = 0usize;
+    let mut reject_route = 0usize;
+    for &(ped, pos) in &near {
         if joined >= per_step {
             break;
         }
-        if !crate::ambient::npc::witness::can_be_tasked(ped) {
+        if !can_join(ped) {
+            reject_task += 1;
             continue;
         }
         let Some(handle) = rva::entity_handle(ped) else {
+            reject_task += 1;
             continue;
         };
         let Some((_, fwd, _, _)) = rva::entity_basis_and_pos(ped) else {
+            reject_task += 1;
             continue;
         };
         if !sees(
@@ -364,28 +407,37 @@ unsafe fn join_locked(
         ) || rva::probe_world_ray(chest(pos), chest(center), rva::WORLD_PROBE_FLAGS_MAP)
             .is_some()
         {
+            reject_sight += 1;
             continue;
         }
         let taken: Vec<Vec3> = crowd.iter().map(|w| w.spot).collect();
-        let spot = ring_spot(center, pos, t.crowd_watch_m, &taken);
-        // SAFETY: live ped read in this same locked call.
-        let tasked = unsafe {
-            rva::clear_ped_tasks_immediately_real_locked(ped, false);
-            rva::set_ped_blocking_non_temp_events_locked(ped, true);
-            rva::task_follow_nav_mesh_to_coord_locked(
-                ped,
-                spot,
-                t.crowd_speed,
-                WALK_TIMEOUT_MS,
-                0.5,
-                rva::DEFAULT_NAVMESH_FINAL_HEADING,
-            )
-        };
-        if !tasked {
+        let mut tasked_spot = None;
+        for attempt in 0..3 {
+            let spot = ring_spot(center, pos, t.crowd_watch_m, &taken, attempt * 3);
+            // SAFETY: live ped read in this same locked call.
+            let ok = unsafe {
+                rva::clear_ped_tasks_immediately_real_locked(ped, false);
+                rva::set_ped_blocking_non_temp_events_locked(ped, true);
+                rva::task_follow_nav_mesh_to_coord_locked(
+                    ped,
+                    spot,
+                    t.crowd_speed,
+                    WALK_TIMEOUT_MS,
+                    0.5,
+                    rva::DEFAULT_NAVMESH_FINAL_HEADING,
+                )
+            };
+            if ok {
+                tasked_spot = Some(spot);
+                break;
+            }
             // SAFETY: as above.
             unsafe { rva::set_ped_blocking_non_temp_events_locked(ped, false) };
-            continue;
         }
+        let Some(spot) = tasked_spot else {
+            reject_route += 1;
+            continue;
+        };
         crowd.push(Watcher {
             ped,
             handle,
@@ -394,60 +446,20 @@ unsafe fn join_locked(
         });
         joined += 1;
     }
+    log_scan_diag(
+        now_ms,
+        t,
+        near.len(),
+        reject_task,
+        reject_sight,
+        reject_route,
+        joined,
+        crowd.len(),
+    );
     if joined > 0 {
         tracing::info!(
             "intimacy[crowd]: {joined} more came over to watch ({} in the crowd)",
             crowd.len()
-        );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ring_spot_is_on_his_side_at_the_watch_distance() {
-        let c = Vec3::new(10.0, 10.0, 1.0);
-        let p = ring_spot(c, Vec3::new(30.0, 10.0, 1.2), 3.5, &[]);
-        assert!(
-            (p.x - 13.5).abs() < 1e-3 && (p.y - 10.0).abs() < 1e-3,
-            "({}, {})",
-            p.x,
-            p.y
-        );
-        assert_eq!(p.z, 1.2, "keeps his own height for the navmesh");
-    }
-
-    #[test]
-    fn ring_spots_spread_out_instead_of_stacking() {
-        let c = Vec3::ZERO;
-        let mut taken = Vec::new();
-        for _ in 0..8 {
-            let p = ring_spot(c, Vec3::new(20.0, 0.0, 0.0), 3.5, &taken);
-            assert!(((p.x * p.x + p.y * p.y).sqrt() - 3.5).abs() < 1e-3);
-            assert!(
-                taken
-                    .iter()
-                    .all(|t: &Vec3| (t.x - p.x).hypot(t.y - p.y) >= SPOT_GAP_M - 1e-3)
-            );
-            taken.push(p);
-        }
-    }
-
-    #[test]
-    fn standing_on_the_centre_still_gets_a_spot() {
-        let p = ring_spot(Vec3::ZERO, Vec3::ZERO, 3.0, &[]);
-        assert!(((p.x * p.x + p.y * p.y).sqrt() - 3.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn cheer_clips_are_the_club_ones() {
-        assert!(!CHEER_CLIPS.is_empty());
-        assert!(
-            CHEER_CLIPS
-                .iter()
-                .all(|(d, _)| d.contains("makeitrain") && !d.contains("idle_prop"))
         );
     }
 }

@@ -2,22 +2,23 @@
 //!
 //! Other VISE plugins (Modmee Character Editor, Villain Wear, Kerosene, VISE's own
 //! `AnimPoseBridge`) patch a small set of outfit / skeleton / hair / cloth entries directly with
-//! `E9 rel32` or `FF25 abs64` trampolines. VISE's `register_hook` API verifies the full expected
-//! prologue and refuses to chain, so claiming the same entry would either abort our whole plugin
-//! or break theirs.
+//! `E9 rel32` or `FF25 abs64` trampolines. Since VISE 1.2.2 (core#637) the Host's `register_hook`
+//! can chain onto a different plugin's installed detour prefix and refuses to unarm a stub a later
+//! hook depends on; older hosts verify the full expected prologue and refuse to chain.
 //!
 //! Every hook is therefore classified as either:
 //! - [`HookTier::Required`] — core gameplay / script pump / UI infrastructure; failure aborts init.
-//! - [`HookTier::Coexist`] — appearance/skeletal feature that another plugin may legitimately own;
-//!   first try the normal detour, then try a front-chain on a pure foreign trampoline, and if
-//!   that is impossible degrade only the affected feature instead of aborting the whole plugin.
+//! - [`HookTier::Coexist`] — appearance/skeletal/speech feature that another plugin may legitimately own;
+//!   try the Host `register_hook` first (native chain on 1.2.2+), then a private front-chain on a
+//!   pure foreign trampoline for older hosts, and if neither works degrade only the affected feature
+//!   instead of aborting the whole plugin.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::rva::{
-    RVA_APPLY_OUTFIT, RVA_CR_EXPR_PROCESS_ALL, RVA_CR_SKELETON_POSE_UPDATE, RVA_REQ_APPLY,
-    RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH,
-    RVA_SMH_UPDATE_BBOX,
+    RVA_APPLY_OUTFIT, RVA_AUD_SPEECH_PLAY, RVA_CR_EXPR_PROCESS_ALL, RVA_CR_SKELETON_POSE_UPDATE,
+    RVA_REQ_APPLY, RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS,
+    RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,10 +37,11 @@ pub enum Feature {
     FaceEngine = 4,
     GroomPhysics = 5,
     ClothSuppression = 6,
+    SpeechLinePlay = 7,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 7] = [
+    pub const ALL: [Feature; 8] = [
         Feature::OutfitGuard,
         Feature::OutfitReqAllowlist,
         Feature::SkeletonPose,
@@ -47,6 +49,7 @@ impl Feature {
         Feature::FaceEngine,
         Feature::GroomPhysics,
         Feature::ClothSuppression,
+        Feature::SpeechLinePlay,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -58,6 +61,7 @@ impl Feature {
             Feature::FaceEngine => "FaceEngine expression suppression",
             Feature::GroomPhysics => "groom hair bbox / sim suppression",
             Feature::ClothSuppression => "cloth / secmo node suppression",
+            Feature::SpeechLinePlay => "speech line trigger (mandy_sink)",
         }
     }
 
@@ -71,6 +75,7 @@ impl Feature {
             RVA_SECMO_SYNC_NODE_FLAGS | RVA_SECMO_INIT_NODE_FLAGS => {
                 Some(Feature::ClothSuppression)
             }
+            RVA_AUD_SPEECH_PLAY => Some(Feature::SpeechLinePlay),
             _ => None,
         }
     }
@@ -78,6 +83,8 @@ impl Feature {
 
 /// RVAs whose entry bytes may legitimately be owned by another plugin. Excluded from the
 /// whole-image prologue preflight so a single third-party trampoline does not cause a 0/N abort.
+/// Includes `RVA_AUD_SPEECH_PLAY` (`aud_speech_line_play_q`), which `protagonist-swap.dll` also
+/// hooks: degrading our speech trigger is preferable to aborting the whole plugin.
 /// Note: `0x04DA4DB0` (crSkeleton::Update / C3) is not hooked at all — Modmee 0.42.7's
 /// `st_hook_plan` and Kerosene's bodyshape both require its native 16-byte prologue to stay
 /// pristine, so we leave it entirely to them.
@@ -90,6 +97,7 @@ pub const CONFLICT_RVAS: &[usize] = &[
     RVA_SMH_BUILD_SIM_DISPATCH,
     RVA_SECMO_SYNC_NODE_FLAGS,
     RVA_SECMO_INIT_NODE_FLAGS,
+    RVA_AUD_SPEECH_PLAY,
 ];
 
 /// Bit `i` set means feature `i` lost at least one of its hooks and must degrade.
@@ -154,6 +162,9 @@ pub fn remediation_hint(feature: Feature) -> &'static str {
         }
         Feature::FaceEngine | Feature::GroomPhysics | Feature::ClothSuppression => {
             "another character-physics plugin owns this entry; scene grooming suppressed"
+        }
+        Feature::SpeechLinePlay => {
+            "another mod (e.g. protagonist-swap.dll) owns aud_speech_line_play_q; speech trigger degraded"
         }
     }
 }

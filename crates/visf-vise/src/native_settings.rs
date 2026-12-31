@@ -10,7 +10,7 @@
 //! This module intentionally replaces — rather than coexists with — the vise-menu
 //! extension: VISF targets VISE 1.2.0 and carries no legacy compatibility burden.
 
-use std::ffi::{CString, c_void};
+use std::ffi::{CStr, CString, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -21,11 +21,24 @@ use crate::vise::{i18n, pause_entries, switches};
 /// without taking `STATE`'s mutex (the callback runs on the game UI thread).
 static PAUSE_PAGE_ID: AtomicU32 = AtomicU32::new(0);
 
+/// Pause Menu rows are injected through the game's TextHook path, whose Scaleform font
+/// renders CJK codepoints as `?` (`VISF 设置` -> `VISF ??`). Keep only this row label ASCII;
+/// the native Settings page opened by it uses VISE's CJK glyph atlas and stays localized.
+const PAUSE_ENTRY_LABEL: &CStr = c"VISF Settings";
+
 #[derive(Clone, Copy)]
 enum Binding {
     Switch(&'static str),
     Choice(&'static str),
     Slider(&'static str),
+}
+
+impl Binding {
+    fn key(self) -> &'static str {
+        match self {
+            Binding::Switch(key) | Binding::Choice(key) | Binding::Slider(key) => key,
+        }
+    }
 }
 
 struct NativeSettings {
@@ -60,6 +73,34 @@ fn label(group: &str, text: &str) -> Option<CString> {
         &format!("{}: {}", i18n::translate(group), i18n::translate(text)),
         96,
     )
+}
+
+/// `(dependent_key, controller_key)` pairs for VISE v1.2.1 conditional row visibility:
+/// a dependent row is shown only while its controller switch is On (`bool` int value 1).
+/// Only unambiguous feature/parameter pairs are listed; on hosts older than 1.2.1 the
+/// capability is absent and all rows remain visible, exactly as before.
+const VISIBLE_WHEN_ON: &[(&str, &str)] = &[
+    ("intimacy.butt_smack_strength", "intimacy.butt_smack"),
+    ("intimacy.butt_smack_volume", "intimacy.butt_smack"),
+    ("intimacy.suck_volume_v2", "intimacy.suck_sound"),
+];
+
+/// Applies VISE v1.2.1 visibility rules using the `key -> row_id` map built during `attach`.
+/// Returns the number of rules applied (0 on older hosts or when keys are missing).
+fn apply_visibility_rules(api: &SettingsPagesApi, rows: &[(u32, Binding)]) -> usize {
+    let mut applied = 0;
+    for &(dependent, controller) in VISIBLE_WHEN_ON {
+        let Some((dep_id, _)) = rows.iter().find(|(_, b)| b.key() == dependent) else {
+            continue;
+        };
+        let Some((ctrl_id, _)) = rows.iter().find(|(_, b)| b.key() == controller) else {
+            continue;
+        };
+        if api.row_set_visible_when(*dep_id, *ctrl_id, 1, 1) {
+            applied += 1;
+        }
+    }
+    applied
 }
 
 /// Registers VISF's native Settings page. Retried on the VISE tick until the title's
@@ -168,15 +209,14 @@ pub(crate) fn attach() {
         tracing::warn!("VISF: failed to register all native Settings rows; will retry");
         return;
     }
-    let Some(pause_entry) = pause_entries::register_pause_entry(
-        i18n::translate_cstr(c"VISF Settings"),
-        on_pause_select,
-    ) else {
+    let Some(pause_entry) = pause_entries::register_pause_entry(PAUSE_ENTRY_LABEL, on_pause_select)
+    else {
         api.destroy(page_id);
         tracing::warn!("VISF: failed to register native Settings pause entry; will retry");
         return;
     };
     let count = rows.len();
+    let visibility_rules = apply_visibility_rules(&api, &rows);
     PAUSE_PAGE_ID.store(page_id, Ordering::Release);
     *state = Some(NativeSettings {
         api,
@@ -185,7 +225,7 @@ pub(crate) fn attach() {
         rows,
     });
     tracing::info!(
-        "VISF: registered {count} native Settings rows (including sliders) and Pause Menu entry"
+        "VISF: registered {count} native Settings rows (including sliders) and Pause Menu entry ({visibility_rules} conditional visibility rules)"
     );
 }
 
@@ -249,6 +289,38 @@ pub(crate) fn prime_cjk_glyphs() {
         for e in sliders_list {
             vise_bridge::need_text(&i18n::translate(e.label));
             vise_bridge::need_text(&i18n::translate(e.help));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_rules_reference_registered_rows() {
+        // `switches::tabs()` reads the runtime registry populated during lifecycle init,
+        // so register the mod's settings before checking that rule keys actually exist.
+        crate::settings::register_switches();
+        let tabs = switches::tabs();
+        let registered: Vec<&'static str> = tabs
+            .iter()
+            .flat_map(|(_, sw, ch, sl)| {
+                sw.iter()
+                    .map(|e| e.key)
+                    .chain(ch.iter().map(|e| e.key))
+                    .chain(sl.iter().map(|e| e.key))
+            })
+            .collect();
+        for &(dependent, controller) in VISIBLE_WHEN_ON {
+            assert!(
+                registered.contains(&dependent),
+                "visibility rule dependent key {dependent} is not a registered setting"
+            );
+            assert!(
+                registered.contains(&controller),
+                "visibility rule controller key {controller} is not a registered setting"
+            );
         }
     }
 }

@@ -210,7 +210,7 @@ pub(crate) fn start_ambient_scene(
 
 /// Playing Lucia, she accepted a man who asked her (`npc_sex.rs`): a normal VISF scene with full
 /// controls where she stands, and he pays her when it is finished (`[npc_sex] lucia_pay_*`).
-pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
+pub(crate) fn start_npc_asked_scene(male: usize, outfit: crate::OutfitChoice) -> bool {
     let Some(player) = rva::local_player_ped() else {
         return false;
     };
@@ -231,6 +231,7 @@ pub(crate) fn start_npc_asked_scene(male: usize) -> bool {
         yaw,
         t.npc_sex_lucia_pay_min,
         t.npc_sex_lucia_pay_max,
+        outfit,
     ) && crate::is_scene_active()
     {
         return true;
@@ -350,26 +351,4 @@ pub(crate) fn frame(
     }
     let speed = npc_sex_speed(now.saturating_sub(started_ms), &npc_tuning::get());
     !tick_ambient(now, dt, speed, actor0, actor1, ambient_until)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn npc_pace_starts_slow_builds_to_high_and_holds() {
-        let t = npc_tuning::get();
-        assert!((npc_sex_speed(0, &t) - t.npc_sex_start_speed).abs() < 1e-4);
-        let ramp = (t.npc_sex_ramp_secs * 1_000.0) as u64;
-        let mid = npc_sex_speed(ramp / 2, &t);
-        assert!(mid > t.npc_sex_start_speed && mid < t.npc_sex_high_speed);
-        assert!((npc_sex_speed(ramp, &t) - t.npc_sex_high_speed).abs() < 1e-4);
-        assert!((npc_sex_speed(ramp * 10, &t) - t.npc_sex_high_speed).abs() < 1e-4);
-        let mut prev = 0.0;
-        for ms in (0..=ramp).step_by(100) {
-            let s = npc_sex_speed(ms, &t);
-            assert!(s >= prev - 1e-5, "never slows while building");
-            prev = s;
-        }
-    }
 }

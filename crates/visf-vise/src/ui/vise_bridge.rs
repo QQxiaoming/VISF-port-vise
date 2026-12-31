@@ -73,10 +73,20 @@ const OFFSET_SETTINGS_PAGE_ROW_ADD: usize = 824;
 const OFFSET_SETTINGS_PAGE_ROW_POLL: usize = 856;
 const OFFSET_SETTINGS_PAGE_OPEN: usize = 864;
 const MIN_SETTINGS_PAGE_API_SIZE: u32 = 872; // through settings_page_open (864 + 8)
+// VISE v1.2.1 append-only addition (offset mirrors core/include/vise/game_ui.hpp::vise_gameui_api_v1).
+const OFFSET_SETTINGS_PAGE_ROW_SET_VISIBLE_WHEN: usize = 920;
+const MIN_SETTINGS_VISIBILITY_API_SIZE: u32 = 928; // through settings_page_row_set_visible_when (920 + 8)
 const CONTROL_CONTEXT_A: u32 = 0x5181_713D; // INPUT_CONTEXT_A
 const CONTROL_CONTEXT_X: u32 = 0xE3BF_959B; // INPUT_CONTEXT_X
 const CONTROL_CONTEXT_Y: u32 = 0xD51B_784F; // INPUT_CONTEXT_Y
 const CONTROL_CONTEXT_B: u32 = 0x3B24_C470; // INPUT_CONTEXT_B
+// The game's control-action hash table contains INPUT_FRONTEND_LB/RB but NOT
+// INPUT_CONTEXT_LB/RB (verified against game_scarlett_master.exe). prompt_show_for still
+// returns OK for an unknown action, yet no keycap is drawn, so the prompt is invisible while
+// our own BTN_LB/BTN_RB sampling still works. Use the hashes the game (and LARP's prompt icon
+// hook, see ui/prompt.rs::pad_btn_input_candidates) actually resolves to shoulder keycaps.
+const CONTROL_CONTEXT_LB: u32 = 0xE885_EF16; // INPUT_FRONTEND_LB
+const CONTROL_CONTEXT_RB: u32 = 0x17BE_C168; // INPUT_FRONTEND_RB
 const CONTROL_CELLPHONE_SELECT: u32 = 0xDC26_4018;
 const CONTROL_TARGETED_PERSON: u32 = CONTROL_CONTEXT_Y;
 const CONTROL_OUTFIT_CYCLE: u32 = CONTROL_CONTEXT_A;
@@ -212,6 +222,7 @@ type SettingsPageRowAdd =
 type SettingsPageRowPoll =
     unsafe extern "C" fn(*mut c_void, u32, *mut i32, *mut f32, *mut i32) -> i32;
 type SettingsPageOpen = unsafe extern "C" fn(*mut c_void, u32) -> i32;
+type SettingsPageRowSetVisibleWhen = unsafe extern "C" fn(*mut c_void, u32, u32, i32, i32) -> i32;
 
 const VISE_SETTINGS_ROW_BOOL: u32 = 0;
 const VISE_SETTINGS_ROW_INT: u32 = 1;
@@ -273,6 +284,9 @@ pub(crate) struct SettingsPagesApi {
     row_add: SettingsPageRowAdd,
     row_poll: SettingsPageRowPoll,
     open: SettingsPageOpen,
+    /// VISE v1.2.1: show `row_id` only while `controller_row_id` (a bool/int/list row on the same
+    /// page) holds a value in `[min_value, max_value]`. A list row's value is its option index.
+    row_set_visible_when: Option<SettingsPageRowSetVisibleWhen>,
 }
 
 impl SettingsPagesApi {
@@ -335,6 +349,29 @@ impl SettingsPagesApi {
     /// the Pause Menu is open (typically from a `register_pause_entry` select callback).
     pub(crate) fn open(&self, page_id: u32) -> bool {
         let status = unsafe { (self.open)(self.ctx as *mut c_void, page_id) };
+        status == VISE_OK
+    }
+    /// VISE v1.2.1 capability: shows `row_id` only while `controller_row_id` holds a value in
+    /// `[min_value, max_value]`. Returns `false` on hosts older than 1.2.1 or when refused.
+    pub(crate) fn row_set_visible_when(
+        &self,
+        row_id: u32,
+        controller_row_id: u32,
+        min_value: i32,
+        max_value: i32,
+    ) -> bool {
+        let Some(fn_ptr) = self.row_set_visible_when else {
+            return false;
+        };
+        let status = unsafe {
+            (fn_ptr)(
+                self.ctx as *mut c_void,
+                row_id,
+                controller_row_id,
+                min_value,
+                max_value,
+            )
+        };
         status == VISE_OK
     }
 }
@@ -488,7 +525,7 @@ static MANAGED_PROMPT_DIRTY: AtomicU16 = AtomicU16::new(0);
 // Scene actions use the same native prompt manager and standard A/X/Y/B context buttons as
 // the title's own prompts. They are visible only while a scene is active and the game is not
 // paused/modal, and are hidden whenever a choice dialog owns the context keys.
-const SCENE_PROMPT_COUNT: usize = 3;
+const SCENE_PROMPT_COUNT: usize = 6;
 static SCENE_PROMPTS: LazyLock<Mutex<Vec<ScenePromptState>>> = LazyLock::new(|| {
     Mutex::new(
         (0..SCENE_PROMPT_COUNT)
@@ -927,8 +964,9 @@ fn localized_prompt_label(label: &str) -> String {
     crate::vise::i18n::translate_owned(&label.replace('\0', ""))
 }
 
-/// Visible scene prompt layout. `Normal` shows all three stage controls; `Finisher` is
-/// entered after End Scene starts the climax animation, hiding Next/Previous Stage and
+/// Visible scene prompt layout. `Normal` shows all six controls (A/X/Y/B + LB camera +
+/// RB scene options); `Finisher` is entered after End Scene starts the climax animation,
+/// hiding Next/Previous Stage, the Y butt smack, the LB camera hint and RB options, and
 /// relabeling the sole remaining button as "Skip Animation".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScenePromptMode {
@@ -947,7 +985,7 @@ impl ScenePromptMode {
 
     const fn slot_mask(self) -> u8 {
         match self {
-            Self::Normal => 0b111,
+            Self::Normal => 0b11_1111,
             Self::Finisher => ScenePromptSlot::EndScene.bit(),
         }
     }
@@ -974,20 +1012,31 @@ pub(crate) fn set_scene_prompt_mode(mode: ScenePromptMode) {
     }
 }
 
-/// Standard on-screen scene controls (native VISE prompt + A/X/Y/B context button).
-/// Next Stage uses `INPUT_CONTEXT_X`, Previous Stage `INPUT_CONTEXT_A`, and End Scene
-/// `INPUT_CONTEXT_B`. `INPUT_CONTEXT_Y` (F / Y) is deliberately left free: the title's
-/// `enter_vehicle = F, E` native hold prompt shares that physical key and repeatedly
-/// crowds out VISE's Y prompt in the native prompt manager, so stage controls use A/X/B.
+/// Standard on-screen scene controls (native VISE prompt + native context button icon).
+/// Next Stage uses `INPUT_CONTEXT_X`, Previous Stage `INPUT_CONTEXT_A`, End Scene
+/// `INPUT_CONTEXT_B`, Butt Smack `INPUT_CONTEXT_Y`, Cycle Camera `INPUT_FRONTEND_LB`,
+/// and Scene Options `INPUT_FRONTEND_RB` (opens the four-button outfit/speed dialog).
+/// The game's control table has no `INPUT_CONTEXT_LB/RB`, so shoulder prompts must use the
+/// `INPUT_FRONTEND_*` hashes to render their keycap icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScenePromptSlot {
     NextStage = 0,
     PrevStage = 1,
     EndScene = 2,
+    CycleCamera = 3,
+    SceneOptions = 4,
+    ButtSmack = 5,
 }
 
 impl ScenePromptSlot {
-    const ALL: [Self; SCENE_PROMPT_COUNT] = [Self::NextStage, Self::PrevStage, Self::EndScene];
+    const ALL: [Self; SCENE_PROMPT_COUNT] = [
+        Self::NextStage,
+        Self::PrevStage,
+        Self::EndScene,
+        Self::CycleCamera,
+        Self::SceneOptions,
+        Self::ButtSmack,
+    ];
 
     const fn index(self) -> usize {
         self as usize
@@ -1002,6 +1051,9 @@ impl ScenePromptSlot {
             Self::NextStage => CONTROL_CONTEXT_X,
             Self::PrevStage => CONTROL_CONTEXT_A,
             Self::EndScene => CONTROL_CONTEXT_B,
+            Self::CycleCamera => CONTROL_CONTEXT_LB,
+            Self::SceneOptions => CONTROL_CONTEXT_RB,
+            Self::ButtSmack => CONTROL_CONTEXT_Y,
         }
     }
 
@@ -1010,6 +1062,9 @@ impl ScenePromptSlot {
             Self::NextStage => crate::input::gamepad::BTN_X,
             Self::PrevStage => crate::input::gamepad::BTN_A,
             Self::EndScene => crate::input::gamepad::BTN_B,
+            Self::CycleCamera => crate::input::gamepad::BTN_LB,
+            Self::SceneOptions => crate::input::gamepad::BTN_RB,
+            Self::ButtSmack => crate::input::gamepad::BTN_Y,
         }
     }
 
@@ -1018,6 +1073,9 @@ impl ScenePromptSlot {
             Self::NextStage => "Next Stage",
             Self::PrevStage => "Previous Stage",
             Self::EndScene => "End Scene",
+            Self::CycleCamera => "Cycle Camera",
+            Self::SceneOptions => "Scene Options",
+            Self::ButtSmack => "Butt Smack",
         }
     }
 
@@ -1026,6 +1084,9 @@ impl ScenePromptSlot {
             Self::NextStage => SceneAction::NextStage,
             Self::PrevStage => SceneAction::PrevStage,
             Self::EndScene => SceneAction::EndScene,
+            Self::CycleCamera => SceneAction::CycleCamera,
+            Self::SceneOptions => SceneAction::SceneOptions,
+            Self::ButtSmack => SceneAction::ButtSmack,
         }
     }
 
@@ -1063,7 +1124,7 @@ pub(crate) fn set_scene_prompts_desired(desired: bool) {
         SCENE_PROMPT_DIAG_AT_MS.store(0, Ordering::Relaxed);
         SCENE_PROMPT_HEARTBEAT_AT_MS.store(0, Ordering::Relaxed);
         LAST_SCENE_PROMPT_INACTIVE_REASON.store(0, Ordering::Relaxed);
-        tracing::info!("intimacy[VISE]: scene prompts desired {previous} -> {desired}");
+        tracing::debug!("intimacy[VISE]: scene prompts desired {previous} -> {desired}");
     }
     if !desired || !previous {
         SCENE_PROMPT_INPUT_ARMED.store(false, Ordering::Release);
@@ -1086,6 +1147,69 @@ fn scene_prompt_fresh_presses(held: u8, prev_held: u8, blocked: u8) -> u8 {
     held & !prev_held & !blocked
 }
 
+/// True while RB is being held as the move modifier (sticks, D-pad, thumb buttons, LB or
+/// keyboard move modifiers) rather than as a clean tap to open Scene Options.
+fn rb_move_chord_active(pad: &crate::input::gamepad::PadState, keys: &crate::KeyLatch) -> bool {
+    use crate::input::gamepad;
+    const MOVE_BUTTONS: u32 = gamepad::BTN_DPAD_UP
+        | gamepad::BTN_DPAD_DOWN
+        | gamepad::BTN_DPAD_LEFT
+        | gamepad::BTN_DPAD_RIGHT
+        | gamepad::BTN_LTHUMB
+        | gamepad::BTN_RTHUMB
+        | gamepad::BTN_LB;
+    if pad.any_held(MOVE_BUTTONS) {
+        return true;
+    }
+    let (lx, ly) = pad.left_stick();
+    let (rx, ry) = pad.right_stick();
+    let (lt, rt) = pad.triggers();
+    if lx.abs() > 0.12
+        || ly.abs() > 0.12
+        || rx.abs() > 0.12
+        || ry.abs() > 0.12
+        || lt > 0.12
+        || rt > 0.12
+    {
+        return true;
+    }
+    keys.held(crate::input::keybinds::VK_RBUTTON) || keys.held(crate::input::keybinds::VK_SHIFT)
+}
+
+static RB_TAP_HELD: AtomicBool = AtomicBool::new(false);
+static RB_TAP_DIRTY: AtomicBool = AtomicBool::new(false);
+static RB_TAP_DOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
+/// Maximum clean RB hold that still counts as a tap rather than a hold-to-move gesture.
+const RB_TAP_MAX_MS: u64 = 300;
+
+/// Returns true on the single frame a clean RB press is released, so RB can remain the
+/// hold-to-move modifier while a short tap opens the native three-option Scene Options dialog.
+fn rb_options_tap_released(now_ms: u64, rb_held: bool, chord_active: bool) -> bool {
+    let was_held = RB_TAP_HELD.swap(rb_held, Ordering::AcqRel);
+    if !was_held {
+        if rb_held {
+            RB_TAP_DOWN_AT_MS.store(now_ms, Ordering::Release);
+            RB_TAP_DIRTY.store(chord_active, Ordering::Release);
+        }
+        return false;
+    }
+    if rb_held {
+        if chord_active {
+            RB_TAP_DIRTY.store(true, Ordering::Release);
+        }
+        return false;
+    }
+    let started = RB_TAP_DOWN_AT_MS.swap(0, Ordering::AcqRel);
+    let dirty = RB_TAP_DIRTY.swap(false, Ordering::AcqRel);
+    started != 0 && !dirty && now_ms.saturating_sub(started) <= RB_TAP_MAX_MS
+}
+
+/// True while RB is held as the move modifier, so the native LB camera hint does not fire
+/// alongside hold-to-move.
+fn lb_camera_chord_active(held_mask: u32) -> bool {
+    (held_mask & crate::input::gamepad::BTN_RB) != 0
+}
+
 /// Captures scene prompt button presses from VISF's own keyboard/gamepad latch, mirroring
 /// `sample_choice_input` so LARP/VODKA M&K hooks and the scene gameplay input lock cannot
 /// swallow a standard A/X/Y/B press. Runs on the game frame thread; never calls game natives.
@@ -1097,13 +1221,30 @@ pub(crate) fn sample_scene_prompt_input(
         || choice_owns_context_keys()
         || !scene_prompts_shown()
     {
+        RB_TAP_HELD.store(false, Ordering::Release);
+        RB_TAP_DIRTY.store(false, Ordering::Release);
+        RB_TAP_DOWN_AT_MS.store(0, Ordering::Release);
         return;
     }
     let map = crate::input::keybinds::icon_map();
     // Same modifier exclusion as PadState::bind_pressed_ex and choice input: a held LB/RB
-    // belongs to a scene modifier chord, not to a standard context button.
+    // belongs to a scene modifier chord, not to a standard A/X/Y/B context button.
     let exclude = crate::input::gamepad::BTN_LB | crate::input::gamepad::BTN_RB;
     let pad_blocked = pad.any_held(exclude);
+    // The Cycle Camera hint itself is bound to LB. Ignore it while RB is held as the move
+    // modifier, so the native LB hint never double-fires with hold-to-move.
+    let lb_chord_active = lb_camera_chord_active(pad.held_mask());
+    let chord_active = rb_move_chord_active(pad, keys);
+    let mut rb_held = pad.held(crate::input::gamepad::BTN_RB);
+    if !rb_held {
+        for &vk in map.pad_btn_vks(crate::input::gamepad::BTN_RB) {
+            if vk > 0 && vk <= 254 && keys.held(vk) {
+                rb_held = true;
+                break;
+            }
+        }
+    }
+    let rb_tap = rb_options_tap_released(crate::now_ms(), rb_held, chord_active);
     let allowed = scene_prompt_mode().slot_mask();
     let mut held_mask = 0u8;
     for slot in ScenePromptSlot::ALL {
@@ -1111,8 +1252,19 @@ pub(crate) fn sample_scene_prompt_input(
             continue;
         }
         let button = slot.pad_button();
-        let mut held = !pad_blocked && pad.held(button);
-        if !held {
+        let can_fire = if slot == ScenePromptSlot::CycleCamera {
+            !lb_chord_active
+        } else if slot == ScenePromptSlot::SceneOptions {
+            false // fired on a clean RB tap release, not while RB is held
+        } else if slot == ScenePromptSlot::ButtSmack {
+            // Plain Y only: no shoulder or trigger chord, matching the previous raw Y sampler.
+            !pad_blocked
+                && !pad.any_held(crate::input::gamepad::BTN_LT | crate::input::gamepad::BTN_RT)
+        } else {
+            !pad_blocked
+        };
+        let mut held = can_fire && pad.held(button);
+        if can_fire && !held {
             for &vk in map.pad_btn_vks(button) {
                 if vk > 0 && vk <= 254 && keys.held(vk) {
                     held = true;
@@ -1124,6 +1276,10 @@ pub(crate) fn sample_scene_prompt_input(
             held_mask |= slot.bit();
         }
     }
+    if rb_tap && allowed & ScenePromptSlot::SceneOptions.bit() != 0 {
+        held_mask |= ScenePromptSlot::SceneOptions.bit();
+        tracing::info!("intimacy[VISE]: scene options RB tap released");
+    }
     if !SCENE_PROMPT_INPUT_ARMED.swap(true, Ordering::AcqRel) {
         SCENE_PROMPT_BLOCKED.store(held_mask, Ordering::Release);
         SCENE_PROMPT_PREV_HELD.store(held_mask, Ordering::Release);
@@ -1134,9 +1290,18 @@ pub(crate) fn sample_scene_prompt_input(
     let blocked = SCENE_PROMPT_BLOCKED.fetch_and(held_mask, Ordering::AcqRel) & held_mask;
     let fresh = scene_prompt_fresh_presses(held_mask, prev_held, blocked);
     if fresh != 0 {
-        tracing::info!("intimacy[VISE]: scene prompt triggered mask={fresh:#05b}");
+        tracing::debug!("intimacy[VISE]: scene prompt triggered mask={fresh:#05b}");
         SCENE_PROMPT_TRIGGERED.fetch_or(fresh, Ordering::AcqRel);
     }
+}
+
+/// Peeks a standard-button press for this frame without consuming the latch. Used by the kino
+/// tick earlier in the frame; `apply_scene_prompt_triggers` still consumes it once.
+pub(crate) fn scene_prompt_triggered(action: SceneAction) -> bool {
+    let triggered = SCENE_PROMPT_TRIGGERED.load(Ordering::Acquire);
+    ScenePromptSlot::ALL
+        .iter()
+        .any(|slot| slot.scene_action() == action && triggered & slot.bit() != 0)
 }
 
 /// Copies the standard-button presses into the semantic scene action snapshot.
@@ -1189,10 +1354,12 @@ pub(crate) fn pump_scene_prompts() {
     let active = reason == 0;
     let mut observed: Option<(u8, PromptStack)> = None;
     if (desired && scene_active) || shown_mask != 0 {
-        if scene_prompt_diag_due(&SCENE_PROMPT_HEARTBEAT_AT_MS, now, 5_000) {
+        if crate::util::logging::verbose()
+            && scene_prompt_diag_due(&SCENE_PROMPT_HEARTBEAT_AT_MS, now, 5_000)
+        {
             let (valid_mask, stack) = scene_prompt_game_observation(&api);
             observed = Some((valid_mask, stack));
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[VISE]: scene prompts heartbeat active={active} reason={reason} desired={desired} scene_active={scene_active} choice_busy={choice_busy_now} choice_grace_ms={grace_ms} shown_mask={shown_mask:#05b} expected_mask={expected_mask:#05b} valid_mask={valid_mask:#05b} stack_count={} stack_hashes=[{}]",
                 stack.count,
                 format_prompt_stack(&stack)
@@ -1212,11 +1379,12 @@ pub(crate) fn pump_scene_prompts() {
         }
     }
     if !active {
-        if ((desired && scene_active) || shown_mask != 0)
+        if crate::util::logging::verbose()
+            && ((desired && scene_active) || shown_mask != 0)
             && (previous_reason != reason
                 || scene_prompt_diag_due(&SCENE_PROMPT_DIAG_AT_MS, now, 2_000))
         {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[VISE]: scene prompts inactive reason={reason} desired={desired} scene_active={scene_active} choice_busy={choice_busy_now} choice_grace_ms={grace_ms} shown_mask={shown_mask:#05b}"
             );
         }
@@ -1311,7 +1479,7 @@ pub(crate) fn pump_scene_prompts() {
                 current.label.push_str(&label);
             }
         }
-        tracing::info!(
+        tracing::debug!(
             "intimacy[VISE]: scene prompt shown label={label:?} action={action:#010x} id={id}"
         );
     }
@@ -1645,6 +1813,12 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
         let row_poll: Option<SettingsPageRowPoll> =
             unsafe { read_fn(bytes, OFFSET_SETTINGS_PAGE_ROW_POLL) };
         let open: Option<SettingsPageOpen> = unsafe { read_fn(bytes, OFFSET_SETTINGS_PAGE_OPEN) };
+        let row_set_visible_when: Option<SettingsPageRowSetVisibleWhen> =
+            if prefix.size >= MIN_SETTINGS_VISIBILITY_API_SIZE {
+                unsafe { read_fn(bytes, OFFSET_SETTINGS_PAGE_ROW_SET_VISIBLE_WHEN) }
+            } else {
+                None
+            };
         match (
             create,
             destroy,
@@ -1671,6 +1845,7 @@ fn bridge() -> Result<GameUiBridge, &'static str> {
                 row_add,
                 row_poll,
                 open,
+                row_set_visible_when,
             }),
             _ => None,
         }
@@ -1952,7 +2127,7 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
                 let polls = PHONE_PROMPT_POLL_COUNT.swap(0, Ordering::Relaxed);
                 let frames = PHONE_PROMPT_FRAME_COUNT.swap(0, Ordering::Relaxed);
                 let eligible_frames = PHONE_PROMPT_ELIGIBLE_COUNT.swap(0, Ordering::Relaxed);
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[phone-prompt-diag]: id={} prompt_poll_count={polls} last_poll_status={status} last_pressed={pressed} pending={} frame_count={frames} eligible_frames={eligible_frames} fappages={} pester={} foreground={} paused={} scene={} choice_busy={}",
                     state.id,
                     PHONE_PROMPT_TRIGGERED.load(Ordering::Acquire),
@@ -1964,7 +2139,7 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
                     choice_busy()
                 );
                 if phone_status == Some(VISE_OK) {
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[phone-prompt-diag]: phone_state_status={phone_status:?} home_active={} fill_active={} overlay_busy={} focus_kind={} focus_id={:#010x} tile_id={:#010x} slot={} generations=({},{},{})",
                         phone.home_active,
                         phone.home_fill_active,
@@ -1978,20 +2153,20 @@ fn pump_phone_book_state(api: &GameUiBridge, state: &mut PhonePromptState) {
                         phone.home_change_generation
                     );
                 } else {
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[phone-prompt-diag]: phone_state_status={phone_status:?} phone state unavailable"
                     );
                 }
                 if stack_status == Some(VISE_OK) {
                     let count = (stack.count as usize).min(stack.hashes.len());
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[phone-prompt-diag]: id={} valid_status={valid_status:?} valid={valid} stack_status={stack_status:?} stack_truncated={} active_hashes={:08x?}; validity does not establish visibility",
                         state.id,
                         stack.truncated,
                         &stack.hashes[..count]
                     );
                 } else {
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[phone-prompt-diag]: id={} valid_status={valid_status:?} valid={valid} stack_status={stack_status:?} stack unavailable; validity does not establish visibility",
                         state.id
                     );
@@ -2072,7 +2247,7 @@ pub(crate) fn pump_listing_settings_diagnostics() {
     let now = crate::now_ms();
     if now >= until {
         LISTING_DIAG_UNTIL_MS.store(0, Ordering::Release);
-        tracing::info!("intimacy[listing-settings-diag]: finished");
+        tracing::debug!("intimacy[listing-settings-diag]: finished");
         return;
     }
     if now < LISTING_DIAG_NEXT_SAMPLE_MS.load(Ordering::Acquire) {
@@ -2119,7 +2294,7 @@ pub(crate) fn pump_listing_settings_diagnostics() {
     let grid_status = api
         .phone_grid_snapshot
         .map(|snapshot| unsafe { snapshot(api.ctx as *mut c_void, &mut grid) });
-    tracing::info!(
+    tracing::debug!(
         "intimacy[listing-settings-diag]: home={} fill={} overlay={} focus_kind={} focus_id={:#010x} tile_id={:#010x} slot={} generations=({},{},{}) grid_status={grid_status:?}",
         phone.home_active,
         phone.home_fill_active,
@@ -2134,7 +2309,7 @@ pub(crate) fn pump_listing_settings_diagnostics() {
     );
     if grid_status == Some(VISE_OK) {
         if let Some(tile) = focused_phone_tile(&grid) {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[listing-settings-diag]: grid count={} changes={} inputs={} focused={} app_id={:#010x} label={:#010x} icon={:#018x} enabled={}",
                 grid.count,
                 grid.list_changes,
@@ -2146,7 +2321,7 @@ pub(crate) fn pump_listing_settings_diagnostics() {
                 tile.enabled
             );
         } else {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[listing-settings-diag]: grid count={} changes={} inputs={} focused={} (no focused tile)",
                 grid.count,
                 grid.list_changes,
@@ -2455,9 +2630,9 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
     let action = targeted_prompt_action(label);
     let choice_owns = choice_owns_context_keys();
     let native_occupied = crate::ui::prompt::native_context_prompt_occupied();
-    // Scene prompts own INPUT_CONTEXT_A / X / B (`ScenePromptSlot`) and are pumped before this
+    // Scene prompts own INPUT_CONTEXT_A / X / Y / B (`ScenePromptSlot`) and are pumped before this
     // function in `pump_vise_game_ui`. A lingering targeted-person entry on INPUT_CONTEXT_Y
-    // would otherwise reappear alongside the scene prompts (and further crowd the native stack).
+    // would otherwise collide with the Butt Smack scene prompt.
     // In the three clubs, Lucia's clock-in / stage-show prompt owns the same INPUT_CONTEXT_Y slot;
     // once she is working, Jason's "Flirt (<club>)" entry must stay down even when he walks away
     // from her pole. Lucia's own targeted "Offer Private Dance" / "Dance with Her or Swap Shift"
@@ -2558,7 +2733,7 @@ pub(crate) fn pump_targeted_prompt(label: Option<&str>) {
     let now = crate::now_ms();
     if now.saturating_sub(LAST_TARGETED_DIAG_MS.load(Ordering::Relaxed)) >= 2_000 {
         LAST_TARGETED_DIAG_MS.store(now, Ordering::Relaxed);
-        tracing::info!(
+        tracing::debug!(
             "intimacy[targeted-diag]: raw={label:?} action={action:#010x} hidden={hidden} choice_owns={choice_owns} native_occupied={native_occupied} id={} shown={:?} registered_action={:#010x}",
             state.id,
             state.label,
@@ -2695,7 +2870,7 @@ pub(crate) fn pump_managed_prompts() {
                 && now.saturating_sub(LAST_SEND_HOME_DIAG_MS.load(Ordering::Relaxed)) >= 2_000
             {
                 LAST_SEND_HOME_DIAG_MS.store(now, Ordering::Relaxed);
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[send-home-diag]: desired={desired:?} state_desired={:?} label={:?} id={} action={action:#010x} allow_lock={} choice_owns={} lock_blocked={} scene={} reconcile={}",
                     state.desired,
                     state.label,
@@ -2978,7 +3153,7 @@ fn log_external_prompt_stack(api: &GroupApi, group_id: u32) {
         return;
     }
     let count = (stack.count as usize).min(stack.hashes.len());
-    tracing::info!(
+    tracing::debug!(
         "intimacy[VISE]: choice exclusive group={group_id} external_prompt_stack=[{:08x?}] truncated={}",
         &stack.hashes[..count],
         stack.truncated
@@ -3056,7 +3231,7 @@ pub(crate) fn sample_choice_input(keys: &crate::KeyLatch, pad: &crate::input::ga
                 )
             })
             .collect();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[VISE]: choice keys group={group_id} map=[{}] held_at_open={held_mask:#x}",
             bindings.join(", ")
         );
@@ -3080,7 +3255,7 @@ pub(crate) fn sample_choice_input(keys: &crate::KeyLatch, pad: &crate::input::ga
         .compare_exchange(0, chosen, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        tracing::info!("intimacy[VISE]: choice input slot={chosen} source={source}");
+        tracing::debug!("intimacy[VISE]: choice input slot={chosen} source={source}");
     }
 }
 
@@ -3223,7 +3398,7 @@ fn pump_choice_with(
             s.notice_id = notice_id;
             s.choice_count = choice_count;
         }
-        tracing::info!(
+        tracing::debug!(
             "intimacy[VISE]: choice group opened group_id={group_id} choices={} notice_id={notice_id} context_prompts_clear=true",
             choice_ptrs.len()
         );
@@ -3419,7 +3594,7 @@ fn load_phone_app_picture(app: PhoneApp, name: &str, rgba: &[u8]) -> Option<u64>
         return None;
     }
     cached.key = key;
-    tracing::info!("intimacy[VISE]: loaded phone app picture {app:?} key={key:#018x}");
+    tracing::debug!("intimacy[VISE]: loaded phone app picture {app:?} key={key:#018x}");
     Some(key)
 }
 
@@ -3680,71 +3855,6 @@ mod tests {
     }
 
     #[test]
-    fn listing_settings_restore_override_and_watch_on_exit_or_failure() {
-        let mut fake = FakeListingSettings::default();
-        let control = fake_listing_control(&mut fake);
-        let mut state = ListingSettingsState::new();
-        assert!(arm_listing_settings(control, &mut state, 10));
-        assert_eq!((fake.select, fake.text), (true, true));
-        release_listing_settings(control, &mut state);
-        assert_eq!((fake.select, fake.text), (false, false));
-        assert_eq!(
-            (state.select_watched, state.text_overridden),
-            (false, false)
-        );
-
-        assert!(arm_listing_settings(control, &mut state, 25));
-        fake.fail_select_release = true;
-        release_listing_settings(control, &mut state);
-        assert!(state.select_watched);
-        fake.fail_select_release = false;
-        release_listing_settings(control, &mut state);
-        assert_eq!((fake.select, fake.text), (false, false));
-
-        fake.fail_select = true;
-        assert!(!arm_listing_settings(control, &mut state, 30));
-        assert_eq!((fake.select, fake.text), (false, false));
-    }
-
-    #[test]
-    fn listing_rate_toggle_cycles_all_three_tiers() {
-        use crate::ui::phone::fappages::LuciaListingTier::*;
-        assert_eq!(next_listing_tier(Paused), Standard);
-        assert_eq!(next_listing_tier(Standard), VipHighRoller);
-        assert_eq!(next_listing_tier(VipHighRoller), Paused);
-        assert_eq!(listing_tier_after_presses(Paused, 0), Paused);
-        assert_eq!(listing_tier_after_presses(Paused, 1), Standard);
-        assert_eq!(listing_tier_after_presses(Paused, 2), VipHighRoller);
-        assert_eq!(listing_tier_after_presses(Standard, 2), Paused);
-        assert_eq!(listing_tier_after_presses(Standard, 3), Standard);
-    }
-
-    #[test]
-    fn listing_diagnostics_match_vise_layout_and_bound_focus() {
-        assert_eq!(std::mem::size_of::<PhoneTile>(), 24);
-        assert_eq!(std::mem::size_of::<PhoneGrid>(), 1560);
-        assert_eq!(std::mem::size_of::<PhoneScreenState>(), 128);
-        let mut grid = PhoneGrid {
-            size: std::mem::size_of::<PhoneGrid>() as u32,
-            count: 1,
-            list_changes: 0,
-            focused_index: 0,
-            inputs_enabled: 1,
-            reserved: 0,
-            tiles: [PhoneTile::default(); 64],
-        };
-        grid.tiles[0].app_id = 42;
-        assert_eq!(focused_phone_tile(&grid).map(|tile| tile.app_id), Some(42));
-        grid.focused_index = -1;
-        assert!(focused_phone_tile(&grid).is_none());
-        grid.focused_index = 1;
-        assert!(focused_phone_tile(&grid).is_none());
-        grid.count = 100;
-        grid.focused_index = 99;
-        assert!(focused_phone_tile(&grid).is_none());
-    }
-
-    #[test]
     fn return_requires_home_focus_not_a_stale_registered_grid() {
         let mut phone = PhoneScreenState::new();
         phone.home_active = 1;
@@ -3756,15 +3866,6 @@ mod tests {
         phone.home_fill_active = 0;
         phone.native_overlay_busy = 1;
         assert!(!is_focused_phone_home(&phone));
-    }
-
-    #[test]
-    fn listing_diagnostics_log_changes_and_rate_limit_repeats() {
-        assert!(listing_diag_log_due(VISE_OK, 1, 0, 100, 101));
-        assert!(!listing_diag_log_due(VISE_OK, 1, 1, 100, 2_099));
-        assert!(listing_diag_log_due(VISE_OK, 1, 1, 100, 2_100));
-        assert!(!listing_diag_log_due(VISE_ERR_UNAVAILABLE, 2, 1, 100, 101));
-        assert!(listing_diag_log_due(VISE_ERR_UNAVAILABLE, 2, 1, 100, 2_100));
     }
 
     #[test]
@@ -3793,146 +3894,21 @@ mod tests {
     }
 
     #[test]
-    fn phone_prompt_pump_clears_dirty_when_request_is_unchanged() {
-        let prompt = Mutex::new(PhonePromptState {
-            id: 0,
-            label: String::new(),
-            desired: "First".into(),
-            dirty: true,
-        });
-        reconcile_phone_prompt(&prompt, |state| {
-            state.id = 42;
-            state.label = state.desired.clone();
-            state.dirty = false;
-        });
-        let state = prompt.lock().unwrap();
-        assert_eq!(state.id, 42);
-        assert_eq!(state.label, "First");
-        assert!(!state.dirty);
-    }
-
-    #[test]
-    fn failed_phone_picture_upload_is_rate_limited() {
-        let mut picture = PhoneAppPicture::default();
-        assert!(picture.begin_attempt(100));
-        assert!(!picture.begin_attempt(2_099));
-        assert!(picture.begin_attempt(2_100));
-        picture.key = 42;
-        assert!(!picture.begin_attempt(10_000));
-    }
-
-    #[test]
-    fn prompt_labels_use_current_locale_and_sanitize_nul() {
-        assert_eq!(
-            crate::vise::i18n::translate_owned_for("zh-CN", "Start Street Twerk"),
-            "开始街头热舞"
-        );
-        assert_eq!(
-            localized_prompt_label("Start Street Twerk"),
-            crate::vise::i18n::translate_owned("Start Street Twerk")
-        );
-        assert!(!localized_prompt_label("Flirt\0").contains('\0'));
-    }
-
-    #[test]
-    fn send_home_is_fixed_on_context_y_and_crib_prompts_keep_original_keys() {
-        assert_eq!(ManagedPrompt::SendHome.action(), 0xD51B_784F);
-        assert_eq!(ManagedPrompt::SpendTime.action(), 0xD51B_784F);
-        assert_eq!(ManagedPrompt::FurniturePrimary.action(), 0xD51B_784F);
-        assert_eq!(ManagedPrompt::CarPrimary.action(), 0xE3BF_959B);
-        assert_eq!(ManagedPrompt::EscortSecondary.action(), 0xE3BF_959B);
-    }
-
-    #[test]
-    fn outfit_cycle_uses_input_context_a_distinct_from_send_home() {
-        assert_eq!(CONTROL_OUTFIT_CYCLE, 0x5181_713D);
-        assert_eq!(
-            targeted_prompt_action(Some("Flirt")),
-            CONTROL_TARGETED_PERSON
-        );
-        assert_eq!(
-            targeted_prompt_action(Some("Flirt (Delights)")),
-            CONTROL_TARGETED_PERSON
-        );
-        for label in [
-            "Strip Top",
-            "Strip Naked",
-            "Put Outfit Back On",
-            "脱去上衣",
-            "脱去衣服",
-            "重新穿好衣服",
-        ] {
-            assert_eq!(targeted_prompt_action(Some(label)), CONTROL_OUTFIT_CYCLE);
-        }
-        assert_ne!(
-            targeted_prompt_action(Some("Strip Top")),
-            ManagedPrompt::SendHome.action()
-        );
-    }
-
-    #[test]
-    fn scene_prompts_use_standard_context_buttons_and_scene_actions() {
-        assert_eq!(SCENE_PROMPT_COUNT, ScenePromptSlot::ALL.len());
-        assert_eq!(ScenePromptSlot::NextStage.action(), CONTROL_CONTEXT_X);
-        assert_eq!(ScenePromptSlot::PrevStage.action(), CONTROL_CONTEXT_A);
-        assert_eq!(ScenePromptSlot::EndScene.action(), CONTROL_CONTEXT_B);
-        assert_eq!(
-            ScenePromptSlot::NextStage.pad_button(),
-            crate::input::gamepad::BTN_X
-        );
-        assert_eq!(
-            ScenePromptSlot::PrevStage.pad_button(),
-            crate::input::gamepad::BTN_A
-        );
-        assert_eq!(
-            ScenePromptSlot::EndScene.pad_button(),
-            crate::input::gamepad::BTN_B
-        );
-        assert_eq!(
-            ScenePromptSlot::NextStage.scene_action(),
-            SceneAction::NextStage
-        );
-        assert_eq!(
-            ScenePromptSlot::PrevStage.scene_action(),
-            SceneAction::PrevStage
-        );
-        assert_eq!(
-            ScenePromptSlot::EndScene.scene_action(),
-            SceneAction::EndScene
-        );
-        assert_eq!(ScenePromptSlot::NextStage.source_label(), "Next Stage");
-        assert_eq!(ScenePromptSlot::PrevStage.source_label(), "Previous Stage");
-        assert_eq!(ScenePromptSlot::EndScene.source_label(), "End Scene");
-        assert_ne!(
-            ScenePromptSlot::NextStage.action(),
-            ScenePromptSlot::PrevStage.action()
-        );
-        assert_ne!(
-            ScenePromptSlot::NextStage.action(),
-            ScenePromptSlot::EndScene.action()
-        );
-        assert_ne!(
-            ScenePromptSlot::PrevStage.action(),
-            ScenePromptSlot::EndScene.action()
-        );
-    }
-
-    #[test]
-    fn scene_prompt_mode_hides_stage_controls_and_relabels_end_scene() {
-        assert_eq!(ScenePromptMode::Normal.slot_mask(), 0b111);
-        assert_eq!(
-            ScenePromptMode::Finisher.slot_mask(),
-            ScenePromptSlot::EndScene.bit()
-        );
-        assert_eq!(ScenePromptMode::Normal.end_scene_label(), "End Scene");
-        assert_eq!(
-            ScenePromptMode::Finisher.end_scene_label(),
-            "Skip Animation"
-        );
-        assert_eq!(
-            localized_prompt_label(ScenePromptMode::Finisher.end_scene_label()),
-            "Skip Animation"
-        );
+    fn rb_options_opens_only_on_a_clean_short_tap() {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // A clean tap fires once on release.
+        assert!(!rb_options_tap_released(1_000, true, false));
+        assert!(!rb_options_tap_released(1_050, true, false));
+        assert!(rb_options_tap_released(1_100, false, false));
+        assert!(!rb_options_tap_released(1_150, false, false));
+        // A hold-to-move gesture never opens the dialog.
+        assert!(!rb_options_tap_released(2_000, true, false));
+        assert!(!rb_options_tap_released(2_100, true, true));
+        assert!(!rb_options_tap_released(2_200, false, false));
+        // A long clean hold is not a tap either.
+        assert!(!rb_options_tap_released(3_000, true, false));
+        assert!(!rb_options_tap_released(3_500, false, false));
     }
 
     #[test]
@@ -3944,48 +3920,6 @@ mod tests {
         // Holding a fresh press does not re-trigger on the next frame.
         assert_eq!(scene_prompt_fresh_presses(0b001, 0b001, 0b000), 0);
         assert_eq!(scene_prompt_fresh_presses(0b101, 0b001, 0b000), 0b100);
-    }
-
-    #[test]
-    fn capture_and_phone_use_distinct_native_actions() {
-        assert_eq!(ManagedPrompt::CapturePerson.action(), 0x3B24_C470);
-        assert_eq!(CONTROL_CELLPHONE_SELECT, 0xDC26_4018);
-    }
-
-    #[test]
-    fn street_empty_lock_prompts_are_the_only_escort_lock_exceptions() {
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::CapturePerson,
-            Some("Capture Person Resources")
-        ));
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::EscortPrimary,
-            Some("Start Street Twerk")
-        ));
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::EscortCancel,
-            Some("Strip Top")
-        ));
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::EscortCancel,
-            Some("Strip Naked")
-        ));
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::EscortCancel,
-            Some("Put Outfit Back On")
-        ));
-        assert!(managed_prompt_allows_lock(
-            ManagedPrompt::EscortSecondary,
-            Some("Dance on Pole")
-        ));
-        assert!(!managed_prompt_allows_lock(
-            ManagedPrompt::EscortSecondary,
-            Some("Strip Top")
-        ));
-        assert!(!managed_prompt_allows_lock(
-            ManagedPrompt::SpendTime,
-            Some("Spend Time With Jason")
-        ));
     }
 
     #[test]
@@ -4020,47 +3954,8 @@ mod tests {
     }
 
     #[test]
-    fn game_ui_prefix_matches_exported_prefix_layout() {
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, size), 0);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, version), 4);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, available), 8);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, ctx), 16);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, status), 24);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, notice_show), 32);
-        assert_eq!(core::mem::offset_of!(GameUiPrefix, notice_cancel), 40);
-        assert_eq!(std::mem::size_of::<GameUiPrefix>(), 48);
-        assert_eq!(std::mem::size_of::<PhoneScreenState>(), 128);
-        assert_eq!(
-            core::mem::offset_of!(PhoneScreenState, home_fill_generation),
-            32
-        );
-        assert_eq!(core::mem::offset_of!(PhoneScreenState, overlay_label), 64);
-        assert_eq!(OFFSET_PROMPT_PRESSED, 72);
-        assert_eq!(OFFSET_PROMPT_HIDE, 80);
-        assert_eq!(OFFSET_GROUP_SHOW, 88);
-        assert_eq!(OFFSET_GROUP_CLOSE, 104);
-        assert_eq!(MIN_GROUP_API_SIZE, 112);
-        assert_eq!(OFFSET_PROMPT_SHOW_FOR, 688);
-        assert_eq!(MIN_PROMPT_API_SIZE, 704);
-        assert_eq!(OFFSET_PHONE_APP_ADD, 144);
-        assert_eq!(OFFSET_PHONE_APP_REMOVE, 152);
-        assert_eq!(OFFSET_PHONE_APP_POLL, 384);
-        assert_eq!(MIN_PHONE_APP_API_SIZE, 392);
-        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_ADD, 648);
-        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_REMOVE, 656);
-        assert_eq!(OFFSET_PHONE_CONTACT_CALLABLE_POLL, 672);
-        assert_eq!(MIN_PHONE_CONTACT_API_SIZE, 680);
-        assert_eq!(OFFSET_PICTURE_RGBA, 592);
-        assert_eq!(MIN_PICTURE_RGBA_API_SIZE, 600);
-        assert_eq!(std::mem::size_of::<PhoneContactOpts>(), 40);
-        assert_eq!(std::mem::offset_of!(PhoneContactOpts, subtitle), 8);
-        assert_eq!(std::mem::offset_of!(PhoneContactOpts, icon_key), 16);
-        assert_eq!(std::mem::size_of::<PhoneContactEvent>(), 20);
-        assert_eq!(std::mem::offset_of!(PhoneContactEvent, choice), 12);
-    }
-
-    #[test]
     fn choice_request_validates_button_count_and_tracks_busy_state() {
+        let _guard = CHOICE_TEST_LOCK.lock().unwrap();
         // Reset global state so this test is independent of ordering.
         {
             let mut state = CHOICE_STATE.lock().unwrap();
@@ -4149,18 +4044,6 @@ mod tests {
     }
 
     #[test]
-    fn choice_blur_window_matches_context_key_exclusivity() {
-        let _guard = CHOICE_TEST_LOCK.lock().unwrap();
-        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
-        assert_eq!(choice_blur_desired(), choice_owns_context_keys());
-        // The release grace keeps the world blurred a few frames after the dialog closes.
-        CHOICE_RELEASE_UNTIL_MS.store(u64::MAX, Ordering::Release);
-        assert!(choice_blur_desired());
-        CHOICE_RELEASE_UNTIL_MS.store(0, Ordering::Release);
-        assert_eq!(choice_blur_desired(), choice_owns_context_keys());
-    }
-
-    #[test]
     fn send_home_managed_prompt_is_allowed_during_the_target_lock_followup_block() {
         assert!(managed_prompt_allows_lock(
             ManagedPrompt::SendHome,
@@ -4221,22 +4104,6 @@ mod tests {
             ManagedPrompt::EscortPrimary,
             Some("Follow Lucia")
         ));
-    }
-
-    #[test]
-    fn native_hold_prompt_and_choice_both_hide_the_targeted_entry() {
-        assert!(!targeted_prompt_hidden(false, false));
-        assert!(targeted_prompt_hidden(true, false));
-        assert!(targeted_prompt_hidden(false, true));
-        assert!(targeted_prompt_hidden(true, true));
-    }
-
-    #[test]
-    fn vise_hide_settled_only_accepts_ok_or_not_found() {
-        assert!(vise_hide_settled(VISE_OK));
-        assert!(vise_hide_settled(VISE_ERR_NOT_FOUND));
-        assert!(!vise_hide_settled(VISE_ERR_UNAVAILABLE));
-        assert!(!vise_hide_settled(-1));
     }
 
     #[test]

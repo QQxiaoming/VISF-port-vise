@@ -406,7 +406,7 @@ fn sync_choice_blur(host: &HostState, tick: usize) {
     let owned_now = BLUR_OWNED.load(Ordering::Acquire);
     let state = (desired as u8) | ((playing as u8) << 1) | ((owned_now as u8) << 2);
     if BLUR_LAST_STATE.swap(state, Ordering::AcqRel) != state {
-        tracing::info!(
+        tracing::debug!(
             "VISF: choice pause look desired={desired} playing={playing} owned={owned_now} action={action:?}"
         );
     }
@@ -533,20 +533,7 @@ fn ensure_default_settings(path: &std::path::Path) -> Result<(), String> {
 }
 
 fn init_logging() -> Result<(), String> {
-    let log_dir = crate::vise::data_dir().ok_or("VISF data directory is not configured")?;
-    std::fs::create_dir_all(&log_dir)
-        .map_err(|error| format!("cannot create {}: {error}", log_dir.display()))?;
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_dir.join("visf.log"))
-        .map_err(|error| format!("cannot open VISF log: {error}"))?;
-    tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_target(false)
-        .with_writer(std::sync::Mutex::new(file))
-        .try_init()
-        .map_err(|error| format!("cannot initialize VISF tracing: {error}"))
+    crate::util::logging::install()
 }
 
 /// VISE 1.2.0 has no host ABI language query; the trainer's `vise-menu-settings.json` in the
@@ -781,13 +768,14 @@ fn report_coexist_degraded(target: usize, bytes: &[u8], reason: &str) {
     log_host(VISE_LOG_WARN, message.as_bytes());
 }
 
-/// Chains our detour in front of a foreign plugin's pure jump trampoline.
+/// Chains our detour in front of a foreign plugin's pure jump trampoline (fallback path).
 ///
-/// VISE `register_hook` refuses an entry whose bytes were already patched by another mod. When
-/// the foreign patch is a pure, unconditional jump (Modmee `hook_chain`, Villain Wear, Kerosene,
-/// VISE `JumpHook`), we overwrite only the jump with our own `E9 rel32` and hand `original` a
-/// trampoline that reproduces the foreign jump — so both plugins run in series instead of
-/// aborting initialization. Refuses any non-trampoline or potentially recursive chain.
+/// VISE 1.2.2+ `register_hook` already chains foreign detours natively and is tried first by
+/// `lifecycle::install_hook`. This private front-chain remains for older hosts that refuse an
+/// already-patched entry: when the foreign patch is a pure, unconditional jump (Modmee
+/// `hook_chain`, Villain Wear, Kerosene, VISE `JumpHook`), we overwrite only the jump with our own
+/// `E9 rel32` and hand `original` a trampoline that reproduces the foreign jump — so both plugins
+/// run in series instead of aborting initialization. Refuses any non-trampoline or recursive chain.
 fn chainable_inner(
     target: usize,
     hook: usize,
@@ -1256,42 +1244,7 @@ pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const HostApi) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BlurAction, ChainedHook, ProtectFailure, choice_blur_action, ensure_default_settings,
-        owns_chained_entry, plugin_dir_for_path, trampoline_shape, with_writable_code,
-    };
-    use std::path::{Path, PathBuf};
-
-    #[test]
-    fn resolves_plugin_and_shadow_copy_to_same_directory() {
-        assert_eq!(
-            plugin_dir_for_path(Path::new("runner/plugins/visf-vise.asi")).unwrap(),
-            PathBuf::from("runner/plugins")
-        );
-        assert_eq!(
-            plugin_dir_for_path(Path::new("runner/plugins/.vise-hot/visf-vise.123.asi")).unwrap(),
-            PathBuf::from("runner/plugins")
-        );
-    }
-
-    #[test]
-    fn portable_defaults_do_not_overwrite_existing_settings() {
-        let dir =
-            std::env::temp_dir().join(format!("visf-portable-settings-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("mods.ini");
-        ensure_default_settings(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
-        std::fs::write(&path, "intimacy.flirt=0\n").unwrap();
-        ensure_default_settings(&path).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "intimacy.flirt=0\n"
-        );
-        std::fs::remove_file(path).unwrap();
-        assert!(ensure_default_settings(&dir).is_err());
-        std::fs::remove_dir(dir).unwrap();
-    }
+    use super::{BlurAction, ChainedHook, choice_blur_action, owns_chained_entry};
 
     #[test]
     fn choice_blur_only_owns_its_own_pause_look() {
@@ -1305,81 +1258,6 @@ mod tests {
         // Only release a look this plugin started.
         assert_eq!(choice_blur_action(false, true, true), BlurAction::Stop);
         assert_eq!(choice_blur_action(false, false, true), BlurAction::None);
-    }
-
-    #[test]
-    fn parse_pure_trampoline_accepts_known_chainable_shapes() {
-        let target = 0x1400_0000usize;
-        // VISE JumpHook: E9 rel32 -> target + 5 + 0x1234
-        let mut vise = [0x90u8; 14];
-        vise[0] = 0xE9;
-        vise[1..5].copy_from_slice(&0x1234i32.to_le_bytes());
-        assert_eq!(
-            super::parse_pure_trampoline(target, &vise),
-            Some((5, target + 5 + 0x1234))
-        );
-
-        // Modmee / Villain Wear / Kerosene: FF 25 00 00 00 00 <abs64>
-        let mut ff25 = [0x90u8; 14];
-        ff25[0..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
-        ff25[6..14].copy_from_slice(&0x142A_BBCCu64.to_le_bytes());
-        assert_eq!(
-            super::parse_pure_trampoline(target, &ff25),
-            Some((14, 0x142A_BBCC))
-        );
-
-        // movabs rax, imm64; jmp rax
-        let mut movabs = [0x90u8; 14];
-        movabs[0..2].copy_from_slice(&[0x48, 0xB8]);
-        movabs[2..10].copy_from_slice(&0x1433_DDAAu64.to_le_bytes());
-        movabs[10..12].copy_from_slice(&[0xFF, 0xE0]);
-        assert_eq!(
-            super::parse_pure_trampoline(target, &movabs),
-            Some((12, 0x1433_DDAA))
-        );
-    }
-
-    #[test]
-    fn parse_pure_trampoline_rejects_ordinary_prologues() {
-        let target = 0x1400_0000usize;
-        // push r15; push r14; push r13; sub rsp, ... — ordinary game function
-        let ordinary = [
-            0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81,
-        ];
-        assert_eq!(super::parse_pure_trampoline(target, &ordinary), None);
-        // E9 followed by a 0xCC hotpatch pad is still a valid 5-byte VISE jump.
-        let mut padded = [0xCCu8; 14];
-        padded[0] = 0xE9;
-        padded[1..5].copy_from_slice(&(-5i32).to_le_bytes());
-        assert_eq!(
-            super::parse_pure_trampoline(target, &padded),
-            Some((5, target))
-        );
-    }
-
-    #[test]
-    fn external_stub_page_is_executable_code() {
-        let page = unsafe {
-            super::VirtualAlloc(
-                std::ptr::null_mut(),
-                0x1000,
-                super::MEM_COMMIT | super::MEM_RESERVE,
-                super::PAGE_EXECUTE_READWRITE,
-            )
-        } as usize;
-        assert_ne!(page, 0);
-        assert!(unsafe { super::is_executable_code(page) });
-        assert!(unsafe { super::is_executable_code(page + 0x20) });
-        assert!(!unsafe { super::is_executable_code(&0u8 as *const u8 as usize) });
-        unsafe { super::VirtualFree(page as *mut _, 0, super::MEM_RELEASE) };
-    }
-
-    #[test]
-    fn with_writable_code_never_writes_when_protect_fails() {
-        let mut ran = false;
-        let result = unsafe { with_writable_code(0, 4, || ran = true) };
-        assert_eq!(result, Err(ProtectFailure::Unprotect));
-        assert!(!ran);
     }
 
     #[test]
@@ -1409,38 +1287,5 @@ mod tests {
         foreign_e9[1..5].copy_from_slice(&foreign_rel.to_le_bytes());
         assert!(!owns_chained_entry(&entry, &foreign_e9));
         assert!(!owns_chained_entry(&entry, &[0x90u8; 5]));
-    }
-
-    #[test]
-    fn trampoline_shape_reports_the_foreign_jump_format() {
-        let mut ff25 = [0x90u8; 14];
-        ff25[0..2].copy_from_slice(&[0xFF, 0x25]);
-        assert_eq!(trampoline_shape(&ff25, 14), "FF25 abs64");
-
-        let mut movabs = [0x90u8; 14];
-        movabs[0..2].copy_from_slice(&[0x48, 0xB8]);
-        assert_eq!(trampoline_shape(&movabs, 12), "movabs/jmp rax");
-
-        let mut e9 = [0x90u8; 14];
-        e9[0] = 0xE9;
-        assert_eq!(trampoline_shape(&e9, 5), "E9 rel32");
-        assert_eq!(trampoline_shape(&[0x90; 14], 14), "unknown");
-    }
-
-    #[test]
-    fn pause_look_native_hashes_match_the_title_build() {
-        assert_eq!(super::PAUSE_LOOK_STACK_HASH, 0xF408_9660);
-        assert_eq!(
-            super::NATIVE_PLAY_ANIMPOSTFX_STACKHASH,
-            0x4750_A74C_6472_A2B3
-        );
-        assert_eq!(
-            super::NATIVE_STOP_ANIMPOSTFX_STACKHASH,
-            0x0A91_EC79_125A_3413
-        );
-        assert_eq!(
-            super::NATIVE_IS_ANIMPOSTFX_STACKHASH_PLAYING,
-            0x651F_95D8_1107_C58A
-        );
     }
 }

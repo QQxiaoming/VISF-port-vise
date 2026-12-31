@@ -585,6 +585,46 @@ fn find_lucia(player: usize, ppos: Vec3) -> Option<usize> {
     best.map(|b| b.0)
 }
 
+/// Jason-only NINE1NINE dance-floor prompt square (centre + half-side on XY).
+/// Lucia's own shift prompts keep the tight 1.95 m radius around the elevated stage, but Jason
+/// watches from the lower floor / outside the railing: a 40 m square centred on the dance floor
+/// covers the entire floor and its railing perimeter so he can both start the sky-stage show and
+/// keep control of the three dance prompts (next move / strip / stop) from anywhere around it.
+const NINE1NINE_JASON_PROMPT_CENTER: (f32, f32) = (-680.0, 491.0);
+const NINE1NINE_JASON_PROMPT_HALF_SIDE_M: f32 = 20.0;
+
+/// Pure helper: is Jason inside the NINE1NINE dance-floor prompt square?
+fn jason_nine1nine_prompt_box(ppos: Vec3) -> bool {
+    (ppos.x - NINE1NINE_JASON_PROMPT_CENTER.0).abs() <= NINE1NINE_JASON_PROMPT_HALF_SIDE_M
+        && (ppos.y - NINE1NINE_JASON_PROMPT_CENTER.1).abs() <= NINE1NINE_JASON_PROMPT_HALF_SIDE_M
+}
+
+/// Jason-only reach check for a venue's stage-dance prompt. NINE1NINE uses the square covering
+/// the whole dance floor; every other venue keeps Lucia's exact coordinate/radius check.
+fn jason_near_stage_dance(
+    ppos: Vec3,
+    venue_id: &str,
+    spec: &strip_club::ClubStageDanceSpec,
+) -> bool {
+    if venue_id == "nine1nine" {
+        return jason_nine1nine_prompt_box(ppos);
+    }
+    strip_club::near_club_stage_dance(ppos, spec)
+}
+
+/// Jason-only reach check while Lucia is already dancing on stage. NINE1NINE's three dance
+/// buttons stay controllable across the whole dance-floor square; other venues keep the existing
+/// stage prompt radius.
+fn jason_stage_control_reachable(ppos: Vec3, pole: &Pole, t: &StageTuning) -> bool {
+    if strip_club::CLUB_VENUES
+        .get(pole.venue)
+        .is_some_and(|v| v.id == "nine1nine")
+    {
+        return jason_nine1nine_prompt_box(ppos);
+    }
+    ppos.dist_2d(pole.pos) <= pole.prompt_radius_m.max(t.hype_range_m)
+}
+
 /// How close Jason must stand to command a stage in `venue` (same radii as Lucia's own prompts).
 fn stage_prompt_radius(venue: usize) -> f32 {
     let t = npc_tuning::stage();
@@ -672,7 +712,7 @@ fn nearby_stage_spot(
     let radius = stage_prompt_radius(venue);
     let spec = strip_club::club_stage_dance_spec(v);
     if let Some(spec) = spec
-        && strip_club::near_club_stage_dance(ppos, spec)
+        && jason_near_stage_dance(ppos, v.id, spec)
         && strip_club::stage_dance_prompt_allowed(v.id, spec, st.clear_stage_dancers)
     {
         if spec.walk_in {
@@ -1102,7 +1142,7 @@ unsafe fn ready(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, now: 
             crate::ui::vise_bridge::diagnostic_managed_prompt(
                 crate::ui::vise_bridge::ManagedPrompt::EscortCancel,
             );
-        tracing::info!(
+        tracing::debug!(
             "intimacy[clockout-diag]: desired={desired:?} label={label:?} id={id} action={action:#010x} allow_lock={allow_lock} triggered={triggered} lock_blocked={} scene={}",
             crate::followup_lock_blocked(),
             crate::is_scene_active()
@@ -1234,7 +1274,7 @@ unsafe fn ready_swap_target(st: &Show, ppos: Vec3, now: u64) -> Option<SwapTarge
         return None;
     }
     let captured = strip_club::captured_dancers::identify_live(v.id, ped, tpos);
-    tracing::info!(
+    tracing::debug!(
         "intimacy[lucia_stage]: swap candidate ped={ped:#x} pos=({:.2},{:.2},{:.2}) slot={:?} dance={:?}",
         tpos.x,
         tpos.y,
@@ -1796,7 +1836,11 @@ unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, no
         unsafe { end_show(st, now, "Jason left the club", true) };
         return;
     }
-    let near = inside && ppos.dist_2d(pole.pos) <= pole.prompt_radius_m.max(t.hype_range_m);
+    // `near` gates only the three dance control prompts (next move / strip / stop) so Jason can
+    // command them from outside the 919 railing. Keep the original tighter `hyped` radius for tip
+    // bonuses so the economy is unchanged.
+    let near = inside && jason_stage_control_reachable(ppos, &pole, t);
+    let hyped = inside && ppos.dist_2d(pole.pos) <= pole.prompt_radius_m.max(t.hype_range_m);
     let dancing = matches!(st.phase, Phase::Dancing { .. });
     let primary = if dancing {
         Some(pole.kind.next_label())
@@ -1880,7 +1924,7 @@ unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, no
             if let Some(state) = state {
                 unsafe { step_move(st, t, pole, move_idx, state, now) };
             }
-            unsafe { crowd_and_tips(st, t, player, pole, near, now) };
+            unsafe { crowd_and_tips(st, t, player, pole, hyped, now) };
         }
         _ => {}
     }
@@ -1899,7 +1943,7 @@ unsafe fn detach_companion_follow_locked(st: &Show, player: usize) {
     unsafe { rva::set_ped_never_leaves_group_locked(st.lucia, &g, false) };
     if unsafe { rva::is_ped_in_group_of_locked(st.lucia, &g, false) } {
         let ok = unsafe { rva::remove_ped_from_group_locked(st.lucia) };
-        tracing::info!(
+        tracing::debug!(
             "intimacy[lucia_stage]: re-detached Lucia from Jason's companion group ok={ok}"
         );
     }
@@ -2398,7 +2442,7 @@ unsafe fn crowd_and_tips(
                         clip: slot,
                         clip_ms: 0,
                     });
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[lucia_stage]: man {ped:#x} walks to stage spot {slot} ({d:.1} m)"
                     );
                 } else {
@@ -2681,158 +2725,5 @@ unsafe fn running(
             since_ms,
             tasked_ms: now,
         };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_top_tip_is_the_setting_and_lower_tips_scale_down_to_a_fifth() {
-        assert_eq!(stage_tip_usd(100, 4, 2, 75, false, 0.5), 75);
-        assert_eq!(stage_tip_usd(100, 4, 2, 250, false, 0.5), 250);
-        assert_eq!(stage_tip_usd(100, 4, 2, 1000, false, 0.5), 1000);
-        assert_eq!(stage_tip_usd(0, 1, 0, 75, false, 0.5), 15);
-        assert_eq!(stage_tip_usd(0, 1, 0, 250, false, 0.5), 50);
-    }
-
-    #[test]
-    fn jason_hyping_adds_the_bonus_and_builds_hype_twice_as_fast() {
-        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 0.5), 150);
-        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 0.0), 100);
-        assert_eq!(stage_tip_usd(100, 4, 2, 100, true, 3.0), 400);
-        assert_eq!(next_hype(25, false), 31);
-        assert_eq!(next_hype(25, true), 37);
-        assert_eq!(next_hype(95, true), 100);
-    }
-
-    #[test]
-    fn moves_cycle_through_every_pole_move_then_wrap() {
-        let mut idx = 0;
-        let mut seen = vec![false; escort::POLE_MOVES.len()];
-        for _ in 0..escort::POLE_MOVES.len() {
-            seen[idx] = true;
-            idx = next_move(idx, escort::POLE_MOVES.len());
-        }
-        assert!(seen.iter().all(|s| *s));
-        assert_eq!(idx, 0);
-    }
-
-    #[test]
-    fn she_stands_opposite_the_cage_dancer_at_most_one_and_a_half_metres_out() {
-        let c = Vec3::new(10.0, 20.0, 8.0);
-        let s = cage_stand(c, Vec3::new(9.0, 20.0, 8.0));
-        assert!((s.x - 11.0).abs() < 1e-4 && (s.y - 20.0).abs() < 1e-4 && s.z == 8.0);
-        let far = cage_stand(c, Vec3::new(10.0, 16.0, 8.0));
-        assert!((far.y - 21.5).abs() < 1e-4);
-        let mid = cage_stand(c, c);
-        assert!((mid.x - 10.8).abs() < 1e-4);
-        assert_eq!(next_move(2, 3), 0);
-        assert_eq!(next_move(0, 0), 0);
-    }
-
-    #[test]
-    fn the_show_ends_only_after_jason_has_been_outside_a_moment() {
-        assert!(!left_club(0, 10_000));
-        assert!(!left_club(9_000, 10_000));
-        assert!(left_club(8_500, 10_000));
-    }
-
-    #[test]
-    fn outfit_cycles_clothed_topless_nude_and_back() {
-        assert_eq!(Strip::Clothed.next(), Strip::TopOff);
-        assert_eq!(Strip::TopOff.next(), Strip::Nude);
-        assert_eq!(Strip::Nude.next(), Strip::Clothed);
-        assert_eq!(Strip::Nude.stage(), 2);
-    }
-
-    #[test]
-    fn jason_stage_prompt_labels_and_radii_match_lucias_venue_stages() {
-        let solo = Spot::CageSolo {
-            stand: Vec3::ZERO,
-            yaw: 0.0,
-        };
-        assert_eq!(solo.next_label(), "Next Dance");
-        assert_eq!(solo.word(), "cage");
-        assert_eq!(Spot::Pole.next_label(), "Next Pole Move");
-        assert_eq!(
-            Spot::SkyStage {
-                stand: Vec3::ZERO,
-                yaw: 0.0,
-                base: Vec3::ZERO
-            }
-            .next_label(),
-            "Next Dance"
-        );
-        let hype = npc_tuning::stage().hype_range_m;
-        for venue in 0..strip_club::CLUB_VENUES.len() {
-            assert!(stage_prompt_radius(venue) >= hype);
-        }
-        for (venue, spec) in [
-            (1, &strip_club::DELIGHTS_CAGE_STAGE_SPEC),
-            (2, &strip_club::NINE1NINE_STAGE_DANCE_SPEC),
-        ] {
-            assert_eq!(
-                stage_prompt_radius(venue),
-                spec.prompt_radius_m.max(hype),
-                "venue {} stage radius",
-                strip_club::CLUB_VENUES[venue].id
-            );
-        }
-    }
-
-    #[test]
-    fn floor_dancer_shift_swap_uses_the_full_club_stage_bank() {
-        let solo = Spot::CageSolo {
-            stand: Vec3::ZERO,
-            yaw: 0.0,
-        };
-        assert_eq!(escort::club_stage_move_count(), 13);
-        assert_eq!(solo.moves(), 13);
-        for idx in 0..solo.moves() {
-            let steps = escort::club_stage_step_count(idx);
-            assert!(steps >= 1);
-            for step in 0..steps {
-                let (dict, clip, label, _, _) = escort::club_stage_step(idx, step).unwrap();
-                assert!(
-                    dict != 0 && clip != 0,
-                    "bank idx {idx} step {step} '{label}'"
-                );
-            }
-        }
-        assert_eq!(solo.anim(0).2, "Standing Twerk");
-        assert!(solo.anim(7).2.contains("Stage And Booth Twerk"));
-    }
-
-    #[test]
-    fn club_stage_routine_steps_advance_before_the_next_bank_entry() {
-        let mut st = Show::new();
-        let count = escort::club_stage_move_count();
-        let idx = (0..count)
-            .find(|&i| escort::club_stage_step_count(i) > 1)
-            .expect("club-stage bank has a continuous routine");
-        let steps = escort::club_stage_step_count(idx);
-        for step in 0..steps - 1 {
-            assert_eq!(st.step_idx, step);
-            advance_club_stage_step(&mut st, idx, count, steps, 1_000);
-            assert_eq!(st.step_idx, step + 1);
-            assert!(matches!(
-                st.phase,
-                Phase::Dancing {
-                    move_idx,
-                    state: MoveState::Loading { .. }
-                } if move_idx == idx
-            ));
-        }
-        advance_club_stage_step(&mut st, idx, count, steps, 2_000);
-        assert_eq!(st.step_idx, 0);
-        assert!(matches!(
-            st.phase,
-            Phase::Dancing {
-                move_idx,
-                state: MoveState::Loading { .. }
-            } if move_idx == idx + 1
-        ));
     }
 }

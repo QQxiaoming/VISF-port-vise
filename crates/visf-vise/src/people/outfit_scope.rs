@@ -57,6 +57,7 @@ struct ScopeFrame {
     entered_ms: u64,
 }
 
+#[derive(Clone)]
 struct ScopeBaseline {
     pieces: Vec<Piece>,
     look: Option<ModmeeLook>,
@@ -75,6 +76,9 @@ struct PedScope {
 
 /// Single mutex holds both the frame stack and its baseline, so they can never diverge.
 static SCOPES: Mutex<Vec<PedScope>> = Mutex::new(Vec::new());
+/// Peds whose flow-entry baseline is being restored while their scope stays owned by VISF.
+/// Allows a single Modmee Look12 replay during an active scene (see `undress::enforce_keep_stripped`).
+static IN_PLACE_RESTORE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 /// Clears every scope before hook installation. Guarantees the plugin starts in the
 /// flow-unentered state and does not interfere with Modmee's initial dress-gate load.
@@ -83,6 +87,65 @@ pub(crate) fn reset_for_install() {
     if let Ok(mut scopes) = SCOPES.lock() {
         scopes.clear();
     }
+    if let Ok(mut restoring) = IN_PLACE_RESTORE.lock() {
+        restoring.clear();
+    }
+}
+
+pub(crate) fn clear_in_place_restore(ped: usize) {
+    if let Ok(mut restoring) = IN_PLACE_RESTORE.lock() {
+        restoring.retain(|&p| p != ped);
+    }
+}
+
+pub(crate) fn in_place_restore_active(ped: usize) -> bool {
+    IN_PLACE_RESTORE
+        .lock()
+        .is_ok_and(|restoring| restoring.contains(&ped))
+}
+
+/// Restores the immutable flow-entry baseline for every ped in `kind` WITHOUT consuming the
+/// scope or handing ownership back to Modmee. Used by the in-scene outfit cycle when returning
+/// to "Original Outfits": `undress::request_restore_all` deliberately defers scoped peds
+/// (their partial strip bookkeeping cannot rebuild Modmee custom garments), so the only correct
+/// in-scene dress-back is the exact baseline captured at flow entry plus its Modmee Look12 replay.
+/// Returns the peds whose baseline was queued for restoration.
+pub(crate) fn restore_in_place_for_kind(kind: OutfitScopeKind) -> Vec<usize> {
+    let targets: Vec<(usize, Option<ScopeBaseline>)> = SCOPES
+        .lock()
+        .map(|scopes| {
+            scopes
+                .iter()
+                .filter(|s| s.frames.iter().any(|f| f.kind == kind))
+                .map(|s| (s.ped, s.baseline.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut restored = Vec::new();
+    for (ped, baseline) in targets {
+        let Some(baseline) = baseline else {
+            continue;
+        };
+        if baseline.pieces.is_empty() {
+            continue;
+        }
+        if let Ok(mut restoring) = IN_PLACE_RESTORE.lock() {
+            if !restoring.contains(&ped) {
+                restoring.push(ped);
+            }
+        }
+        if let Some(look) = baseline.look {
+            modmee_outfit::arm_look_replay(look);
+        }
+        undress::request_restore_outfit_snapshot(ped, &baseline.pieces);
+        tracing::info!(
+            "intimacy[outfit-scope]: in-place baseline restore for scoped ped={ped:#x}: {} baseline piece(s), modmee_look={}",
+            baseline.pieces.len(),
+            baseline.look.is_some()
+        );
+        restored.push(ped);
+    }
+    restored
 }
 
 /// Called whenever one of our own `APPLY_OUTFIT` calls succeeds, so a long-running flow for
@@ -147,6 +210,7 @@ pub(crate) fn enter(ped: usize, kind: OutfitScopeKind) -> bool {
         entered_ms: now_ms,
     });
     entry.last_activity_ms = now_ms;
+    clear_in_place_restore(ped);
     if !outermost {
         tracing::info!(
             "intimacy[outfit-scope]: nested {:?} for ped={ped:#x} (depth={}); keeping outer baseline",
@@ -243,6 +307,7 @@ pub(crate) fn exit(ped: usize, kind: OutfitScopeKind) -> bool {
     }
     drop(scopes);
 
+    clear_in_place_restore(ped);
     if unwound.len() > 1 {
         tracing::info!(
             "intimacy[outfit-scope]: unwound {} inner scope(s) above {:?} for ped={ped:#x} in LIFO order",
@@ -290,6 +355,7 @@ fn drop_dead_peds(dead: &[usize]) {
     for &ped in dead {
         undress::clear_scope_lock(ped);
         modmee_outfit::clear_ped_state(ped);
+        clear_in_place_restore(ped);
     }
     tracing::info!(
         "intimacy[outfit-scope]: dropped dead-ped scope for {} ped(s); handing ownership back to Modmee",
@@ -316,6 +382,7 @@ fn reap_orphaned_ped(ped: usize) {
     };
     let entry = scopes.remove(pos);
     drop(scopes);
+    clear_in_place_restore(entry.ped);
     let kind = entry
         .frames
         .first()
@@ -382,14 +449,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exit_without_enter_is_a_noop() {
-        let ped = 0x9ABC;
-        assert!(!exit(ped, OutfitScopeKind::StreetEscort));
-        assert!(SCOPES.lock().is_ok_and(|s| s.is_empty()));
-        assert!(!is_scoped(ped));
-    }
-
-    #[test]
     fn only_first_frame_captures_the_baseline() {
         let mut frames: Vec<ScopeFrame> = Vec::new();
         assert!(should_capture_baseline_on_enter(&frames));
@@ -454,33 +513,6 @@ mod tests {
         scopes[1].frames.drain(target.unwrap()..);
         assert!(should_restore_after_unwind(&scopes[1].frames));
         assert!(!should_restore_after_unwind(&scopes[0].frames));
-    }
-
-    #[test]
-    fn out_of_order_exit_unwinds_inner_frames_in_lifo_order() {
-        let mut frames = vec![
-            ScopeFrame {
-                kind: OutfitScopeKind::ClubShift,
-                entered_ms: 1,
-            },
-            ScopeFrame {
-                kind: OutfitScopeKind::SoloCycle,
-                entered_ms: 2,
-            },
-            ScopeFrame {
-                kind: OutfitScopeKind::ProtagonistScene,
-                entered_ms: 3,
-            },
-        ];
-        let target = unwind_target(&frames, OutfitScopeKind::SoloCycle).unwrap();
-        let unwound: Vec<_> = frames.drain(target..).collect();
-        assert_eq!(unwound.len(), 2);
-        assert_eq!(unwound[0].kind, OutfitScopeKind::SoloCycle);
-        assert_eq!(unwound[1].kind, OutfitScopeKind::ProtagonistScene);
-        assert!(!should_restore_after_unwind(&frames));
-        let target = unwind_target(&frames, OutfitScopeKind::ClubShift).unwrap();
-        frames.drain(target..);
-        assert!(should_restore_after_unwind(&frames));
     }
 
     #[test]

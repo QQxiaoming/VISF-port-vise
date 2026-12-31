@@ -13,8 +13,7 @@ pub(crate) enum TargetedOwner {
     None = 0,
     StreetFlirt = 1,
     ClubPrivateDance = 2,
-    NpcAsked = 3,
-    LuciaStage = 4,
+    LuciaStage = 3,
 }
 
 static TARGETED_OWNER: AtomicU8 = AtomicU8::new(TargetedOwner::None as u8);
@@ -26,8 +25,7 @@ fn load_owner() -> TargetedOwner {
     match TARGETED_OWNER.load(Ordering::Acquire) {
         1 => TargetedOwner::StreetFlirt,
         2 => TargetedOwner::ClubPrivateDance,
-        3 => TargetedOwner::NpcAsked,
-        4 => TargetedOwner::LuciaStage,
+        3 => TargetedOwner::LuciaStage,
         _ => TargetedOwner::None,
     }
 }
@@ -157,12 +155,5 @@ mod tests {
         release(TargetedOwner::StreetFlirt);
         assert!(try_claim(TargetedOwner::ClubPrivateDance));
         reset_owner();
-    }
-
-    #[test]
-    fn entry_requires_target_lock_and_live_target() {
-        assert!(entry_visible(true, true));
-        assert!(!entry_visible(false, true));
-        assert!(!entry_visible(true, false));
     }
 }

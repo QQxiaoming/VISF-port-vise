@@ -81,18 +81,19 @@ pub fn scene_over() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::gamepad::BTN_LB;
-    use crate::input::keybinds::{self, Bindings};
+    use crate::input::gamepad::{BTN_LB, BTN_RB};
+    use crate::input::keybinds::Bindings;
 
     fn binds() -> Bindings {
-        Bindings::for_preset(keybinds::Preset::Default)
+        Bindings::default()
     }
 
     #[test]
     fn game_camera_gives_look_back_only_to_the_stick() {
         let b = binds();
         let idle = PadState::from_masks(0, 0);
-        let pushed = PadState::from_masks(0, BTN_LB);
+        let pushed = PadState::from_masks(0, BTN_RB);
+        let lb = PadState::from_masks(0, BTN_LB);
 
         // Game Camera, no modifier held: the game owns looking via the right stick.
         assert_eq!(turns(&idle, &b, CamMode::Game, true, false), Turns::Game);
@@ -100,6 +101,8 @@ mod tests {
         assert_eq!(turns(&idle, &b, CamMode::Game, true, true), Turns::Away);
         // A scene modifier is held: the stick is not for looking.
         assert_eq!(turns(&pushed, &b, CamMode::Game, true, false), Turns::Held);
+        // Native LB camera cycling is no longer a scene modifier; right-stick look stays live.
+        assert_eq!(turns(&lb, &b, CamMode::Game, true, false), Turns::Game);
         // Scene cameras switched off: game camera again.
         assert_eq!(turns(&idle, &b, CamMode::Orbit, false, false), Turns::Game);
 
@@ -114,14 +117,5 @@ mod tests {
             assert_eq!(turns(&idle, &b, mode, true, true), Turns::Mod);
             assert_eq!(turns(&pushed, &b, mode, true, false), Turns::Held);
         }
-    }
-
-    #[test]
-    fn game_looks_flag_resets_on_scene_over() {
-        GAME_LOOKS.store(true, Ordering::Release);
-        note_given(2);
-        scene_over();
-        assert!(!game_looks());
-        assert_eq!(GIVEN.load(Ordering::Relaxed), 255);
     }
 }

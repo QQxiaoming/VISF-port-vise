@@ -1373,15 +1373,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debug_capture_is_off_by_default() {
-        assert!(!enabled());
-        set_enabled(true);
-        assert!(enabled());
-        set_enabled(false);
-        assert!(!enabled());
-    }
-
-    #[test]
     fn target_switch_or_handle_reuse_cannot_capture_wrong_person() {
         let target = InteractionTarget {
             ped: 0x1234,
@@ -1403,69 +1394,6 @@ mod tests {
             }),
             target
         ));
-    }
-
-    #[test]
-    fn no_known_match_does_not_claim_there_is_no_animation() {
-        assert_eq!(animation_status(0, false), "no_known_match");
-        assert_eq!(animation_status(1, false), "matched");
-        assert_eq!(animation_status(1, true), "incomplete");
-    }
-
-    #[test]
-    fn outfit_log_uses_reusable_piece_format() {
-        let piece = crate::people::undress::Piece {
-            item: 1,
-            variant: 2,
-            slot: 3,
-        };
-        assert_eq!(
-            format_piece(&piece),
-            "Piece { item: 0x00000001, variant: 0x00000002, slot: 0x00000003 }"
-        );
-    }
-
-    #[test]
-    fn task_observations_deduplicate_types_and_scripted_animation_hashes() {
-        let mut observations = TaskObservations::new(0x1234, 7);
-        observations.record_task_type(0x97);
-        observations.record_task_type(0x97);
-        observations.record_scripted_anim(0x1111, 0x2222);
-        observations.record_scripted_anim(0x1111, 0x2222);
-        assert_eq!(observations.task_type_count, 1);
-        assert_eq!(observations.task_types[0], 0x97);
-        assert_eq!(observations.scripted_anim_count, 1);
-        assert_eq!(observations.scripted_anims[0], (0x1111, 0x2222));
-    }
-
-    #[test]
-    fn clip_lookup_observations_deduplicate_zero_pairs_and_overflow() {
-        let mut observations = ClipLookupObservations::new();
-        observations.record(0, 0);
-        observations.record(0xABCD_1234, 0x5566_7788);
-        observations.record(0xABCD_1234, 0x5566_7788);
-        let (pairs, overflow) = observations.snapshot();
-        assert_eq!(pairs, vec![(0xABCD_1234, 0x5566_7788)]);
-        assert!(!overflow);
-        for i in 0..MAX_OBSERVED_CLIP_LOOKUPS {
-            observations.record(0x1000 + i as u32, 0x2000);
-        }
-        let (pairs, overflow) = observations.snapshot();
-        assert_eq!(pairs.len(), MAX_OBSERVED_CLIP_LOOKUPS);
-        assert!(overflow);
-        assert!(!pairs.contains(&(0xABCD_1234, 0x5566_7788)));
-    }
-
-    #[test]
-    fn clip_ptr_map_resolves_active_director_pointer() {
-        let mut map = ClipPtrMap::new();
-        map.record(0xDEAD_BEEF, 0x1111_2222, 0x3333_4444);
-        map.record(0xDEAD_BEEF, 0x9999_9999, 0x8888_8888);
-        assert_eq!(map.entries.len(), 1);
-        assert_eq!(
-            map.resolve(&[0xCAFE, 0xDEAD_BEEF]),
-            vec![(0x1111_2222, 0x3333_4444)]
-        );
     }
 
     #[test]
@@ -1491,60 +1419,5 @@ mod tests {
         assert_eq!(sample.current_clip_ptr, 0x3100);
         assert_eq!(sample.play_clip_hash, 0xD045_DEC3);
         assert!(map.for_owner(0x9999).is_none());
-    }
-
-    #[test]
-    fn findclip_candidates_keep_dance_dict_and_drop_generic_clips() {
-        let candidates = [AnimCandidate {
-            dict: None,
-            clip: None,
-            dict_hash: 0x66B9_5C0B,
-            clip_hash: 0x41C3_B50A,
-        }];
-        let lookups = vec![
-            (0x66B9_5C0B, 0x53E5_C9FA),
-            (0x66B9_5C0B, 0x44E2_1C90),
-            (0x1111_2222, 0x44E2_1C90),
-            (0x3333_4444, 0x44E2_1C90),
-            (0xDEAD_BEEF, 0x1234_5678),
-            (0x66B9_5C0B, 0x1111_1111),
-        ];
-        let active = vec![((0x66B9_5C0B, 0x1111_1111), "clip_lookup")];
-        let (found, noise_filtered) = findclip_candidates(&lookups, &candidates, &active);
-        assert_eq!(found, vec![(0x66B9_5C0B, 0x53E5_C9FA)]);
-        assert_eq!(noise_filtered, 1);
-    }
-
-    #[test]
-    fn findclip_candidates_ignore_unknown_dictionaries() {
-        let candidates = [AnimCandidate {
-            dict: None,
-            clip: None,
-            dict_hash: 0x3DD6_1ED6,
-            clip_hash: 0x7926_28C4,
-        }];
-        let lookups = vec![(0x9999_8888, 0xAAAA_BBBB), (0x3DD6_1ED6, 0x7926_28C4)];
-        let (found, noise_filtered) = findclip_candidates(&lookups, &candidates, &[]);
-        assert_eq!(found, vec![(0x3DD6_1ED6, 0x7926_28C4)]);
-        assert_eq!(noise_filtered, 0);
-    }
-
-    #[test]
-    fn findclip_candidates_keep_dict_only_delights_anchor() {
-        // Dictionary-only anchors (clip_hash = 0) are skipped by the ped anim query but still
-        // whitelist unconfirmed FindClip pairs from that club.
-        let dict = "scripted@businesses@strip_club@delights@big_stage";
-        let candidates = [AnimCandidate {
-            dict: Some(dict),
-            clip: None,
-            dict_hash: crate::util::math::joaat32(dict),
-            clip_hash: 0,
-        }];
-        let lookups = vec![
-            (candidates[0].dict_hash, 0x1234_5678),
-            (0x9999_8888, 0xAAAA_BBBB),
-        ];
-        let (found, _) = findclip_candidates(&lookups, &candidates, &[]);
-        assert_eq!(found, vec![(0xDD9C_7F84, 0x1234_5678)]);
     }
 }

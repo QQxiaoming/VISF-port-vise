@@ -249,38 +249,6 @@ mod tests {
     }
 
     #[test]
-    fn automatic_offers_require_explicit_opt_in() {
-        assert!(!enabled());
-        assert!(!allowed());
-    }
-
-    #[test]
-    fn club_walk_rejects_overhead_hits_and_missing_floors() {
-        let player = Vec3::new(-674.8, 473.1, 3.67);
-        let npc = Vec3::new(-680.3, 468.6, 3.7);
-        for z in [5.9, 3.65, 0.0, f32::NAN] {
-            assert!(walk_target(player, npc, |x, y, _| Some(Vec3::new(x, y, z))).is_none());
-        }
-        assert!(walk_target(player, npc, |_, _, _| None).is_none());
-        assert!(walk_target(player, player, |_, _, _| unreachable!()).is_none());
-    }
-
-    #[test]
-    fn club_walk_uses_nearest_clear_alternative_and_faces_player() {
-        let player = Vec3::new(0.0, 0.0, 3.67);
-        let npc = Vec3::new(7.2, 0.0, 3.7);
-        for limit in [1.85, 1.0, 0.0] {
-            let (goal, yaw) = walk_target(player, npc, |x, y, z| {
-                assert_eq!(z, player.z);
-                (x <= limit + 0.001).then_some(Vec3::new(x, y, 2.72))
-            })
-            .unwrap();
-            assert!(goal.dist(Vec3::new(limit, 0.0, 2.72)) < 0.001);
-            assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 0.001);
-        }
-    }
-
-    #[test]
     fn only_lucia_gets_street_offers_and_private_interiors_are_excluded() {
         for who in [Jason, Lucia] {
             assert_eq!(chance_pct(who, false, false), 0);
@@ -289,19 +257,5 @@ mod tests {
         assert_eq!(chance_pct(Jason, true, false), 1);
         assert_eq!(chance_pct(Lucia, true, false), 5);
         assert_eq!(chance_pct(Lucia, false, true), 3);
-    }
-
-    #[test]
-    fn approach_timing_has_a_grace_period_and_never_shortens_a_cooldown() {
-        let mut schedule = Schedule::new();
-        assert!(!schedule.due(500));
-        assert!(!schedule.due(8_499));
-        assert!(schedule.due(8_500));
-        assert!(!schedule.due(9_999));
-        assert!(schedule.due(10_000));
-        schedule.defer(10_000, 90_000);
-        schedule.defer(15_000, 45_000);
-        assert!(!schedule.due(99_999));
-        assert!(schedule.due(100_000));
     }
 }

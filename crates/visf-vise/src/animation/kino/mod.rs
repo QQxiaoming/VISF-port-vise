@@ -1,5 +1,6 @@
 //! Kino141 fork scene additions (ported from `mods/intimacy/src/kino`):
-//! - `butt_smack.rs`: Y alone during a scene where one actor is behind the other swings the nearer
+//! - `butt_smack.rs`: the VISE native `INPUT_CONTEXT_Y` "Butt Smack" prompt during a scene where
+//!   one actor is behind the other swings the nearer
 //!   hand onto the other's butt, with a slap sound and glute jiggle.
 //! - `suck.rs`: on oral stages where actor 1 gives, `suck*.wav` plays on each inward stroke.
 //! - `wav.rs`: WAV decoding and a one-voice `PlaySoundW` player.

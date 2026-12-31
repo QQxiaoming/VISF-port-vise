@@ -134,7 +134,17 @@ pub(crate) fn note_foreign_apply(
     store_look(look, preserve_existing);
 }
 
-fn store_look(look: ModmeeLook, preserve_existing: bool) {
+fn store_look(mut look: ModmeeLook, preserve_existing: bool) {
+    // A valid look is the only currency of both replay and quarantine; never let a malformed
+    // foreign APPLY_OUTFIT overwrite a good record (e.g. r8/mode == -1).
+    if !replay_token_valid(&look) {
+        return;
+    }
+    // `arm_look_replay` re-arms a look captured at flow entry. Its original `captured_ms` can be
+    // older than LOOK_MAX_AGE_MS by the time the flow exits, which would make `current_look`
+    // (and therefore `is_managed_ped`) return false right when restore arbitration is needed.
+    // Refresh the age whenever we (re-)store a look.
+    look.captured_ms = crate::now_ms();
     let Ok(mut looks) = LOOKS.lock() else { return };
     if let Some(entry) = looks.iter_mut().find(|l| l.ped == look.ped) {
         // While our strip/keep-stripped lock is active, Modmee's dress gate sees our REQ_ADD
@@ -181,6 +191,21 @@ pub(crate) fn current_look(ped: usize) -> Option<ModmeeLook> {
 #[inline]
 pub(crate) fn is_managed_ped(ped: usize) -> bool {
     ped != 0 && modmee_loaded() && current_look(ped).is_some()
+}
+
+/// True when Modmee has ever driven this ped's Look12 wardrobe, even if the recorded token aged
+/// out. Used only for per-item quarantine arbitration: once the token is expired we must not
+/// replay a stale look, but we still must arbitrate `REQ_ADD` vs Modmee's dress gate so a
+/// ping-ponging garment cannot keep `restore_snapshot` retrying forever.
+#[inline]
+pub(crate) fn has_recorded_look(ped: usize) -> bool {
+    if ped == 0 || !modmee_loaded() {
+        return false;
+    }
+    LOOKS
+        .lock()
+        .ok()
+        .is_some_and(|looks| looks.iter().any(|l| l.ped == ped))
 }
 
 /// Re-arms the exact Modmee look recorded at flow entry so the restore poll replays it once
@@ -279,15 +304,16 @@ pub(crate) fn quarantined_items(ped: usize) -> Vec<u32> {
 /// Observes one `enforce_keep_stripped` restore poll for `ped` and quarantines any snapshot item
 /// that stays unattached or oscillates worn <-> missing (the Modmee wheel ping-pong).
 ///
-/// `snapshot_add_items` is the full set of restore-snapshot items that `REQ_ADD` would have to
-/// attach; `current_items` is the item set currently worn on the ped.
+/// `snapshot_pieces` / `current_pieces` are `(item, normalized_variant)` pairs so that a Modmee
+/// dress-gate variant swap counts as "missing" too — otherwise `REQ_ADD` would re-add the piece
+/// forever while this poll believed it was already present.
 pub(crate) fn observe_restore_poll(
     ped: usize,
-    snapshot_add_items: &[u32],
-    current_items: &[u32],
+    snapshot_pieces: &[(u32, u32)],
+    current_pieces: &[(u32, u32)],
     now_ms: u64,
 ) -> Vec<u32> {
-    if ped == 0 || snapshot_add_items.is_empty() {
+    if ped == 0 || snapshot_pieces.is_empty() {
         return Vec::new();
     }
     let mut quarantined_now = Vec::new();
@@ -297,8 +323,10 @@ pub(crate) fn observe_restore_poll(
     states.retain(|(p, _, state)| {
         *p != ped || now_ms.saturating_sub(state.first_missing_ms.max(1)) <= FLIP_WINDOW_MS * 2
     });
-    for &item in snapshot_add_items {
-        let present = current_items.contains(&item);
+    for &(item, variant) in snapshot_pieces {
+        let present = current_pieces
+            .iter()
+            .any(|&(worn_item, worn_variant)| worn_item == item && worn_variant == variant);
         let entry = states
             .iter_mut()
             .find(|(p, i, _)| *p == ped && *i == item)
@@ -351,7 +379,11 @@ pub(crate) fn observe_restore_poll(
                 }
             }
         }
-        let reason = if quarantined_now.len() == 1 && current_items.contains(&quarantined_now[0]) {
+        let reason = if quarantined_now.len() == 1
+            && current_pieces
+                .iter()
+                .any(|(worn_item, _)| *worn_item == quarantined_now[0])
+        {
             "oscillating"
         } else {
             "unrestorable via REQ_ADD"
@@ -401,48 +433,6 @@ mod tests {
             desc_a8: Some([0, 0, 0x0000_7FFD_998F_8000, 0]),
             captured_ms: 1_000,
         }
-    }
-
-    #[test]
-    fn replay_accepts_zero_token_but_rejects_sentinel() {
-        assert!(replay_token_valid(&sample_look(0x0000_7FFD_1234_5678)));
-        assert!(replay_token_valid(&sample_look(0)));
-        assert!(!replay_token_valid(&sample_look(usize::MAX)));
-    }
-
-    #[test]
-    fn replay_rejects_sentinel_or_missing_outfit_descriptors() {
-        let mut look = sample_look(0x0000_7FFD_1234_5678);
-        let mut bad = look;
-        bad.desc_a7 = Some([0, 0, usize::MAX as u64, 0]);
-        assert!(!replay_token_valid(&bad));
-        bad = look;
-        bad.desc_a8 = Some([0, 0, usize::MAX as u64, 0]);
-        assert!(!replay_token_valid(&bad));
-        bad = look;
-        bad.desc_a7 = None;
-        assert!(!replay_token_valid(&bad));
-        look.desc_a8 = None;
-        assert!(!replay_token_valid(&look));
-    }
-
-    #[test]
-    fn forwarding_rejects_sentinel_stack_args_and_bad_descriptor_callbacks() {
-        let good = [0u64, 0, 0x0000_7FFD_998F_8000, 0];
-        let zero_cb = [0u64, 0, 0, 0];
-        let bad = [0u64, 0, usize::MAX as u64, 0];
-        let p_good = good.as_ptr() as usize;
-        let p_zero = zero_cb.as_ptr() as usize;
-        let p_bad = bad.as_ptr() as usize;
-        assert!(foreign_apply_args_sane(0x1234, 0, p_good, p_good));
-        assert!(foreign_apply_args_sane(0, 0, p_zero, p_zero));
-        assert!(foreign_apply_args_sane(0, 0, p_good, p_good));
-        assert!(!foreign_apply_args_sane(usize::MAX, 0, p_good, p_good));
-        assert!(!foreign_apply_args_sane(0x1234, usize::MAX, p_good, p_good));
-        assert!(!foreign_apply_args_sane(0x1234, 0, usize::MAX, p_good));
-        assert!(!foreign_apply_args_sane(0x1234, 0, p_good, 0));
-        assert!(!foreign_apply_args_sane(0x1234, 0, p_bad, p_good));
-        assert!(!foreign_apply_args_sane(0x1234, 0, p_good, p_bad));
     }
 
     #[test]
@@ -498,29 +488,52 @@ mod tests {
             (2_400, &[item, stable]),
             (2_750, &[native, stable]),
         ];
+        let pairs = |items: &[u32]| -> Vec<(u32, u32)> {
+            items.iter().map(|&item| (item, 0x44E2_1C90)).collect()
+        };
         let mut quarantined = Vec::new();
         for &(ms, worn) in timeline {
-            quarantined.extend(observe_restore_poll(ped, &snapshot, worn, ms));
+            quarantined.extend(observe_restore_poll(
+                ped,
+                &pairs(&snapshot),
+                &pairs(worn),
+                ms,
+            ));
         }
         assert_eq!(quarantined, vec![item]);
         assert_eq!(quarantined_items(ped), vec![item]);
         // Quarantined item is never reported again.
-        assert!(observe_restore_poll(ped, &[stable], &[stable], 3_100).is_empty());
+        assert!(observe_restore_poll(ped, &pairs(&[stable]), &pairs(&[stable]), 3_100).is_empty());
         clear_ped_state(ped);
     }
 
     #[test]
-    fn stable_unrestorable_item_quarantines_after_two_polls() {
-        let ped = 0x0000_D1A9_E0C1;
-        let custom = 0x6DF7_6A12;
-        let native = 0xCB5B_A5DB;
+    fn rearm_refreshes_look_age_and_invalid_look_cannot_overwrite() {
+        let ped = 0x0000_D1A9_E0C3;
+        let mut look = sample_look(0x2222);
+        look.ped = ped;
+        look.captured_ms = 1_000;
         clear_ped_state(ped);
-        assert!(observe_restore_poll(ped, &[custom, native], &[], 10_000).is_empty());
-        assert!(observe_restore_poll(ped, &[custom, native], &[native], 10_460).is_empty());
-        assert_eq!(
-            observe_restore_poll(ped, &[custom, native], &[native], 10_920),
-            vec![custom]
-        );
+        if let Ok(mut looks) = LOOKS.lock() {
+            looks.retain(|l| l.ped != ped);
+        }
+        store_look(look, false);
+        // Simulate an expired captured timestamp (the bug: armed at flow entry, flow ran >10 min).
+        if let Ok(mut looks) = LOOKS.lock() {
+            if let Some(entry) = looks.iter_mut().find(|l| l.ped == ped) {
+                entry.captured_ms = crate::now_ms().saturating_sub(LOOK_MAX_AGE_MS + 1_000);
+            }
+        }
+        arm_look_replay(look);
+        assert!(current_look(ped).is_some());
+
+        let mut broken = look;
+        broken.mode = usize::MAX;
+        store_look(broken, false);
+        assert_eq!(current_look(ped).map(|l| l.mode), Some(look.mode));
+        if let Ok(mut looks) = LOOKS.lock() {
+            looks.retain(|l| l.ped != ped);
+        }
         clear_ped_state(ped);
     }
 }

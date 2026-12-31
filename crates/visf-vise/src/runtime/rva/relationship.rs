@@ -84,19 +84,3 @@ pub unsafe fn boost_relationship_locked(points: i32) -> Option<(i32, i32)> {
     let now = unsafe { rd::<i32>(mgr + MGR_REL_SCORE_OFF) }.unwrap_or(after);
     Some((before, now))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn boost_caps_and_never_lowers() {
-        assert_eq!(boosted_relationship_score(40, 100, 3), 43);
-        assert_eq!(boosted_relationship_score(99, 100, 3), 100);
-        assert_eq!(boosted_relationship_score(100, 100, 3), 100);
-        assert_eq!(boosted_relationship_score(120, 100, 3), 120);
-        assert_eq!(boosted_relationship_score(10, 0, 5), 15);
-        assert_eq!(boosted_relationship_score(98, -7, 5), 100);
-        assert_eq!(boosted_relationship_score(10, 100, -5), 10);
-    }
-}

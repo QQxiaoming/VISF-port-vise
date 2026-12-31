@@ -8,9 +8,9 @@
 | Component | Tested version |
 | --- | --- |
 | LarpCity (LARP) | `v1.3.1` Windows NVIDIA (FULL), `release/v1.3.1` (`01a5913`), game build `1.0.2.1` |
-| VISE | `1.2.0` (Host ABI `1.11`) |
+| VISE | `1.2.2` (Host ABI `1.11`) |
 | Modmee Character Editor | `0.42.7` (loader `0.4.4`; defaults `hook_chain=1`, `pose_front=1`, `dress_gate=1`, `editor_key=F5`); `0.42.8` is installed but awaiting in-game verification |
-| VISF-VISE | `feature/vise-port` (`visf-vise.asi`, SHA-256 `42ABFD32DBA05F1B52019E8EB8DCA9AB54411DCAF0B3ACB08D3625D0EA6B0462`, 25 animation packs) |
+| VISF-VISE | `feature/vise-port` (`visf-vise.asi`, SHA-256 `B6EE34A4CFAAF2C7350BB0097F40100785A99E30FC7D6AC0BC54AC3631FC1BDE`, 25 animation packs) |
 
 See [the Modmee coexistence report](docs/modmee-character-editor-coexistence.md) for hook-level details and in-game validation notes. Other third-party mod combinations remain unsupported as stated below.
 
@@ -23,7 +23,7 @@ This branch is based on [VISF](https://github.com/fxceless/VISF) and adapts it i
 
 ## Installation and Build
 
-VISE 1.2.0 with Host ABI 1.11 and the corresponding Game UI interfaces is required. When using a portable package built from this branch, merge its `plugins` directory into the VISE `plugins` directory. The plugin and animation packs are installed at `plugins\visf-vise.asi` and `plugins\visf\packs`, respectively.
+VISE 1.2.2 (1.2.0+ with Host ABI 1.11 and the corresponding Game UI interfaces) is required. When using a portable package built from this branch, merge its `plugins` directory into the VISE `plugins` directory. The plugin and animation packs are installed at `plugins\visf-vise.asi` and `plugins\visf\packs`, respectively.
 
 This branch is VISE-plugin only: the former standalone loader and payload build targets have been removed. The formerly separate support and gameplay crates are merged into the single plugin crate at `crates/visf-vise` (`visf_vise` cdylib).
 
@@ -48,7 +48,7 @@ The following is an itemized comparison with `upstream/main`. "Implemented" does
 - Adapted hook registration, tick registration, unload handling, and log output to the VISE Host API while retaining installation statistics and failure reports.
 - Added hook preflight checks, required-hook failure handling, and partial rollback. Failure of the optional text hook does not prevent gameplay features from starting.
 - Added independent data-directory discovery, default-settings initialization, and VISE log-file output for the plugin.
-- Registered VISF's own native Settings page (switches, choices and all 21 numeric sliders) through the VISE 1.2.0 Native Settings Pages API, with in-game polling and Chinese localization via `need_text`. No `vise-menu` extension is required.
+- Registered VISF's own native Settings page (switches, choices and all 21 numeric sliders) through the VISE 1.2.0+ Native Settings Pages API (1.2.1+ conditional row visibility), with in-game polling and Chinese localization via `need_text`. No `vise-menu` extension is required.
 - Removed the standalone payload path (`payload/`) and universal DLL loader (`loader/`); VISE Host is now the only supported entry point.
 
 ### VISE Game UI Migration
@@ -79,10 +79,10 @@ The following is an itemized comparison with `upstream/main`. "Implemented" does
 - Replaced some direct key-code reads with native `INPUT_*` actions so keyboard, controller, and in-game rebindings can work together.
 - Extracted a scene action-mapping layer that converts previous/next stage, camera switching, outfit cycling, and scene movement into semantic actions.
 - Removed the Spend Time / Send Home custom keybind overrides; both actions now use the native prompt (`INPUT_CONTEXT_Y`) with no configurable key.
-- Choice Dialog (`open_modal`) and Quick Start (`quick_start`) are now debug-only keyboard/mouse keys: unbound by default, old defaults (`F11`/`F5`/`F7` and `F8`) migrate to `None`, and gamepads no longer carry any debug binds.
-- Removed the `next_pack` / `prev_pack` whole-pack jump binds (keyboard, mouse and gamepad). Native Next/Previous Stage prompts already flow seamlessly across packs at stage boundaries; old `intimacy-keys.ini` rows are ignored on load and dropped on the next save.
+- Choice Dialog (`open_modal`) and Quick Start (`quick_start`) debug hotkeys were removed entirely along with custom keybind configuration; all player entry points use VISE native prompts.
+- Removed the `next_pack` / `prev_pack` whole-pack jump binds (keyboard, mouse and gamepad). Native Next/Previous Stage prompts already flow seamlessly across packs at stage boundaries.
 - Removed the `end_scene` / `next_stage` / `prev_stage` custom debug binds; Next Stage, Previous Stage and End Scene use only the native VISE prompts (`INPUT_CONTEXT_A`/`X`/`B`) with no configurable key.
-- Moved scene Next Stage, Previous Stage, and End Scene to standard on-screen VISE prompts bound to `INPUT_CONTEXT_X` / `INPUT_CONTEXT_A` / `INPUT_CONTEXT_B`, with VISF sampling those standard buttons itself under the scene control lock. `INPUT_CONTEXT_Y` is left free because the title's `enter_vehicle = F, E` native hold prompt shares that physical key and crowds out VISE's Y prompt.
+- Moved scene Next Stage, Previous Stage, End Scene, Butt Smack, Cycle Camera, and Scene Options to standard on-screen VISE prompts bound to `INPUT_CONTEXT_X` / `INPUT_CONTEXT_A` / `INPUT_CONTEXT_B` / `INPUT_CONTEXT_Y` / `INPUT_FRONTEND_LB` / `INPUT_FRONTEND_RB`, with VISF sampling those standard buttons itself under the scene control lock. Butt Smack is now the native `INPUT_CONTEXT_Y` scene button instead of a direct Y key sampler. Outfit cycling and playback speed now live in a native **second-level** Scene Options dialog opened by a short RB tap (holding RB stays the move modifier): `group_show` slots A/X/Y/B = Speed Down / Speed Up / Back / Cycle Outfit, independent of the first-level scene prompt bar's A/X/Y/B. `F6` camera cycling and `intimacy-keys.ini` were removed; the Pause Menu no longer offers keybind presets or per-action rebinding, but retains read-only reference rows for Numpad fine-tuning, I/J/K/L + O/U, and mouse/right-stick continuous camera input that the VISE standard prompt API does not yet cover.
 - Added a unified targeted-interaction entry point that prioritizes the game's native locked-person target.
 - Added a limited position-and-facing fallback when the native target is temporarily unavailable during cold start, preventing person interactions from disappearing entirely.
 - Changed the street-twerking entry interaction to use native `Aim/Lock + Interact` semantics for both keyboard and controller.
@@ -90,7 +90,7 @@ The following is an itemized comparison with `upstream/main`. "Implemented" does
 - Blocked new VISF interaction entry points during a scene to prevent a second scene from starting.
 - Changed Raw Input mouse capture to prefer the host input path and only take temporary control during scene capture when necessary, restoring it afterward.
 - Added diagnostics for mouse movement, wheel packets, camera frames, and Raw Input sources to investigate broken scene-orbit controls.
-- Retained configurable keys, keyboard combinations, mouse-wheel actions, and DualSense haptics for VISF-specific operations that have no native semantic equivalent; the legacy custom Next Stage / Previous Stage / End Scene keys are now debug-only and unbound by default.
+- Retained fixed (non-configurable) Numpad positioning and continuous camera input (I/J/K/L + O/U, mouse/wheel, right stick/LT/RT) plus DualSense haptics for VISF-specific operations that have no native semantic equivalent; all player-facing discrete controls follow the VISE standard.
 
 ### Flirting, Following, and Street Interactions
 

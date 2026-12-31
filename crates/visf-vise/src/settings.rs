@@ -11,11 +11,12 @@ pub(crate) fn register_switches() {
         Choice, Slider, Switch, register, register_choice, register_slider,
     };
 
+    crate::util::logging::register_persisted_choice();
     register(Switch {
         group: "Intimacy",
         key: "intimacy.escort_dance",
         label: "Pole Dance & Street Twerk (Lucia)",
-        help: "Let Lucia/Mandy/Vicki dance on real stripper poles (~INPUT_CONTEXT_X~) and street-twerk on foot (hold RMB + F / LT + Y).",
+        help: "Let Lucia/Mandy/Vicki dance on real stripper poles and street-twerk on foot.",
         get: escort::enabled,
         set: escort::set_enabled,
     });
@@ -487,7 +488,7 @@ pub(crate) fn register_switches() {
         group: "Intimacy",
         key: "intimacy.scene_camera",
         label: "Scene Orbit & POV Camera",
-        help: "Allow F6 / L1+R1 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
+        help: "Cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes with the native LB prompt.",
         get: camera::enabled,
         set: camera::set_enabled,
     });
@@ -594,7 +595,7 @@ pub(crate) fn register_switches() {
         group: "Intimacy",
         key: "intimacy.pack",
         label: "Animation Pack",
-        help: "Choose which drop-in animation pack from mods/intimacy/packs/ plays when a scene starts.",
+        help: "The opening animation is picked at random from the packs allowed for this scene (and a random stage within it); this shows the pack currently in use.",
         values: || {
             let Ok(g) = packs().lock() else {
                 return vec!["default".into()];
@@ -618,186 +619,45 @@ pub(crate) fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
-        key: "intimacy.device_view",
-        label: "Show Keybinds",
-        help: "Shows only keyboard & mouse binds or only controller binds. Does not change presets or intimacy-keys.ini.",
-        values: || vec!["Keyboard & Mouse".to_owned(), "Controller".to_owned()],
-        get: device_view_get,
-        set: device_view_set,
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_preset",
-        label: "KB+M Preset",
-        help: "Switch all VISF keyboard & mouse binds at once (Default, TKL/60% without Numpad, VODKA-compatible aliases, or Custom in intimacy-keys.ini).",
+        key: "intimacy.log_level",
+        label: "Log Level",
+        help: "Normal (default) writes startup, scene transitions, settings and warnings/errors to visf.log with reduced per-frame diagnostics; Verbose writes full diagnostics for troubleshooting; Off disables logging for best performance. Takes effect immediately.",
         values: || {
-            vec![
-                keybinds::Preset::Default.label().to_owned(),
-                keybinds::Preset::Tkl.label().to_owned(),
-                keybinds::Preset::VodkaSafe.label().to_owned(),
-                keybinds::Preset::VodkaTkl.label().to_owned(),
-                keybinds::Preset::Custom.label().to_owned(),
-            ]
+            crate::util::logging::LogLevel::LABELS
+                .iter()
+                .map(|&s| s.to_owned())
+                .collect()
         },
-        get: || keybinds::current().preset as usize,
-        set: |i| keybinds::apply_preset(keybinds::Preset::from_choice_idx(i)),
+        get: crate::util::logging::level_idx,
+        set: crate::util::logging::set_level_idx,
+    });
+    // Continuous / fine-tuning inputs not yet exposed through VISE's standard prompt API
+    // remain documented here as read-only reference rows (no editable keybind config).
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.controls_position_numpad",
+        label: "KB+M: Position Fine-Tune",
+        help: "Fixed Numpad controls not yet covered by VISE standard prompts: 0 target, 4/6/8/2 X/Y, 7/9 Z, / and * rotate, 5 reset, 1/3 erection angle.",
+        values: || vec!["Numpad 0-9 / *".to_owned()],
+        get: || 0,
+        set: |_| {},
     });
     register_choice(Choice {
         group: "Intimacy",
-        key: "intimacy.controller_swap",
-        label: "Controller Preset",
-        help: "Switch all VISF controller binds at once (Standard L1/LB Actions & R1/RB Move, Swapped R1/RB Actions & L1/LB Move, or Custom in intimacy-keys.ini). Supports Xbox and PlayStation DualSense.",
-        values: || {
-            vec![
-                "Standard (L1/LB Actions / R1/RB Move)".to_owned(),
-                "Swapped (R1/RB Actions / L1/LB Move)".to_owned(),
-                "Custom (intimacy-keys.ini)".to_owned(),
-            ]
-        },
-        get: || match keybinds::current().detect_pad_preset() {
-            "standard" => 0,
-            "swapped" => 1,
-            _ => 2,
-        },
-        set: |i| match i {
-            0 => keybinds::set_controller_swap(false),
-            1 => keybinds::set_controller_swap(true),
-            _ => {}
-        },
+        key: "intimacy.controls_camera_keys",
+        label: "KB+M: Continuous Camera",
+        help: "Fixed orbit/zoom keys not yet covered by VISE standard prompts: J/L yaw, I/K pitch, O/U zoom.",
+        values: || vec!["I/J/K/L + O/U".to_owned()],
+        get: || 0,
+        set: |_| {},
     });
     register_choice(Choice {
         group: "Intimacy",
-        key: "intimacy.pad_speed_up",
-        label: "Pad: Speed Up",
-        help: "Controller combo to increase scene playback speed.",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::SpeedUp),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::SpeedUp),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::SpeedUp, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.pad_speed_down",
-        label: "Pad: Speed Down",
-        help: "Controller combo to decrease scene playback speed.",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::SpeedDown),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::SpeedDown),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::SpeedDown, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.pad_cycle_camera",
-        label: "Pad: Cycle Camera",
-        help: "Controller combo to cycle Orbit / POV / Close-Up camera angles.",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::CycleCamera),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::CycleCamera),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::CycleCamera, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.pad_cycle_outfit",
-        label: "Pad: Cycle Outfit",
-        help: "Controller combo to cycle Bikini / Top Off / Full Nude / Original Outfits.",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::CycleOutfit),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::CycleOutfit),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::CycleOutfit, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.pad_move_mod",
-        label: "Pad: Move Scene (Hold)",
-        help: "Controller button held with sticks/D-pad to move, lift, and rotate the whole scene.",
-        values: || keybinds::pad_choice_values(keybinds::PadAction::MoveMod),
-        get: || keybinds::pad_choice_get(keybinds::PadAction::MoveMod),
-        set: |i| keybinds::pad_choice_set(keybinds::PadAction::MoveMod, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_quick_start",
-        label: "Debug: KB+M: Quick Start",
-        help: "Debug only. Legacy KB+M key, combo, or mouse button to quick-start or replay a scene near Mandy or an escort (saved in intimacy-keys.ini); off by default. Gamepads do not support debug binds.",
-        values: || keybinds::choice_values(keybinds::Action::QuickStart),
-        get: || keybinds::choice_get(keybinds::Action::QuickStart),
-        set: |i| keybinds::choice_set(keybinds::Action::QuickStart, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_open_modal",
-        label: "Debug: KB+M: Choice Dialog",
-        help: "Debug only. Legacy KB+M key or combo to open the native Choice Dialog (saved in intimacy-keys.ini); off by default. Gamepads do not support debug binds.",
-        values: || keybinds::choice_values(keybinds::Action::OpenModal),
-        get: || keybinds::choice_get(keybinds::Action::OpenModal),
-        set: |i| keybinds::choice_set(keybinds::Action::OpenModal, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_speed_up",
-        label: "KB+M: Speed Up",
-        help: "KB+M key, combo, or scroll wheel to increase scene playback speed.",
-        values: || keybinds::choice_values(keybinds::Action::SpeedUp),
-        get: || keybinds::choice_get(keybinds::Action::SpeedUp),
-        set: |i| keybinds::choice_set(keybinds::Action::SpeedUp, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_speed_down",
-        label: "KB+M: Speed Down",
-        help: "KB+M key, combo, or scroll wheel to decrease scene playback speed.",
-        values: || keybinds::choice_values(keybinds::Action::SpeedDown),
-        get: || keybinds::choice_get(keybinds::Action::SpeedDown),
-        set: |i| keybinds::choice_set(keybinds::Action::SpeedDown, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_cycle_camera",
-        label: "KB+M: Cycle Camera",
-        help: "KB+M key, combo, or mouse button to cycle Orbit / POV / Close-Up camera angles.",
-        values: || keybinds::choice_values(keybinds::Action::CycleCamera),
-        get: || keybinds::choice_get(keybinds::Action::CycleCamera),
-        set: |i| keybinds::choice_set(keybinds::Action::CycleCamera, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_cycle_outfit",
-        label: "KB+M: Cycle Outfit",
-        help: "KB+M key, combo, or mouse button to cycle Bikini / Top Off / Full Nude / Original Outfits.",
-        values: || keybinds::choice_values(keybinds::Action::CycleOutfit),
-        get: || keybinds::choice_get(keybinds::Action::CycleOutfit),
-        set: |i| keybinds::choice_set(keybinds::Action::CycleOutfit, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_move_mod",
-        label: "KB+M: Move Scene (Hold)",
-        help: "Optional KB+M modifier (Alt, Ctrl, Shift, RMB, Mouse4/5) held with WASD / E / Q + mouse drag to move, lift, and rotate the whole scene.",
-        values: || keybinds::choice_values(keybinds::Action::MoveMod),
-        get: || keybinds::choice_get(keybinds::Action::MoveMod),
-        set: |i| keybinds::choice_set(keybinds::Action::MoveMod, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_nudge_reset",
-        label: "KB+M: Reset Position",
-        help: "KB+M key, combo, or mouse button to reset scene & actor alignment offsets.",
-        values: || keybinds::choice_values(keybinds::Action::NudgeReset),
-        get: || keybinds::choice_get(keybinds::Action::NudgeReset),
-        set: |i| keybinds::choice_set(keybinds::Action::NudgeReset, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_erect_up",
-        label: "KB+M: Erection Up",
-        help: "KB+M key or combo to angle male genital pose upward during active scenes.",
-        values: || keybinds::choice_values(keybinds::Action::ErectUp),
-        get: || keybinds::choice_get(keybinds::Action::ErectUp),
-        set: |i| keybinds::choice_set(keybinds::Action::ErectUp, i),
-    });
-    register_choice(Choice {
-        group: "Intimacy",
-        key: "intimacy.key_erect_down",
-        label: "KB+M: Erection Down",
-        help: "KB+M key or combo to angle male genital pose downward during active scenes.",
-        values: || keybinds::choice_values(keybinds::Action::ErectDown),
-        get: || keybinds::choice_get(keybinds::Action::ErectDown),
-        set: |i| keybinds::choice_set(keybinds::Action::ErectDown, i),
+        key: "intimacy.controls_camera_analog",
+        label: "Camera: Mouse & Right Stick",
+        help: "Fixed continuous mouse move/wheel and controller right stick / LT / RT look and zoom not yet covered by VISE standard prompts.",
+        values: || vec!["Mouse + Wheel / Right Stick + LT / RT".to_owned()],
+        get: || 0,
+        set: |_| {},
     });
 }

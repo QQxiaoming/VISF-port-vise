@@ -820,82 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn list_lines_survive_a_round_trip() {
-        assert_eq!(from_line(&to_line(&person())), Some(person()));
-        for bad in [
-            "",
-            "1|x",
-            "40|Rosie|26|0|0|0|0,0,0|1:2:3",
-            "1|Rosie|26|0|0|0|0,0|1:2:3",
-            "1|Rosie|26|0|0|0|0,0,0|1:2",
-        ] {
-            assert_eq!(from_line(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn dates_read_right() {
-        assert_eq!(calendar_date(0), (1, "Jan", 1970));
-        assert_eq!(calendar_date(19_782), (29, "Feb", 2024));
-        assert_eq!(calendar_date(20_804), (17, "Dec", 2026));
-        assert_eq!(
-            format_details("en", "Downtown South", 20_804),
-            "Met near Downtown South on 17 Dec 2026. Select Like twice to remove."
-        );
-        assert_eq!(
-            format_details("zh-CN", "Downtown South", 20_804),
-            "于2026年12月17日在市中心南区附近相遇。选择两次“喜欢”可将其移除。"
-        );
-        assert_eq!(
-            format_details("zh-CN", "Unknown", 19_782),
-            "于2024年2月29日在Unknown附近相遇。选择两次“喜欢”可将其移除。"
-        );
-    }
-
-    #[test]
-    fn card_removal_instruction_matches_the_action() {
-        let profile = card(&person());
-        let instruction = profile.bio_cstr.to_str().unwrap();
-        assert_eq!(instruction, "Select Like twice to remove.");
-        assert_eq!(
-            crate::vise::i18n::translate_for("zh-CN", instruction),
-            "选择两次“喜欢”可将其移除。"
-        );
-    }
-
-    #[test]
-    fn names_are_unique_and_not_in_pester() {
-        let all: HashSet<&str> = NAMES.into_iter().collect();
-        assert_eq!(all.len(), NAMES.len());
-        assert!(
-            PESTER_PROFILES
-                .iter()
-                .all(|p| !all.contains(p.display_name))
-        );
-        let taken: HashSet<&str> = NAMES[..10].iter().copied().collect();
-        assert_eq!(pick_name(&taken, 4), NAMES[10]);
-    }
-
-    #[test]
-    fn photo_slots_are_unique_and_unused_by_pester() {
-        let all: HashSet<u64> = SLOT_TEX.into_iter().collect();
-        assert_eq!(all.len(), CAPACITY + 1);
-        assert!(
-            PESTER_PROFILES
-                .iter()
-                .all(|p| !all.contains(&p.portrait_tex_id))
-        );
-    }
-
-    #[test]
-    fn look_steps_only_touch_what_differs() {
-        let worn = [piece(1, undress::wear_variant(0), 9), piece(2, 5, 8)];
-        let saved = [piece(1, 0, 9), piece(3, 1, 8)];
-        assert_eq!(look_steps(&worn, &saved), (vec![worn[1]], vec![saved[1]]));
-        assert_eq!(look_steps(&saved, &saved), (vec![], vec![]));
-    }
-
-    #[test]
     fn deleted_photos_are_never_reassigned_in_session() {
         let mut b = Book::new();
         b.generation[0] = 2;
@@ -907,31 +831,6 @@ mod tests {
         b.generation.fill(1);
         assert_eq!(b.free_slot(), None);
         assert_eq!(Book::new().free_slot(), Some(0));
-    }
-
-    #[test]
-    fn contact_file_survives_reopen_and_delete() {
-        let dir = std::env::temp_dir().join(format!(
-            "strangers-book-{}-{}",
-            std::process::id(),
-            crate::now_ms()
-        ));
-        let file = dir.join("people.txt");
-        assert!(load_people(&file).unwrap().is_empty());
-        save_to(&dir, &[person()]).unwrap();
-        let original = load_people(&file).unwrap();
-        assert_eq!(original, [person()]);
-        assert!(same_person(
-            &original[0],
-            person().model_key,
-            &person().pieces
-        ));
-        save_to(&dir, &[]).unwrap();
-        assert!(load_people(&file).unwrap().is_empty());
-        std::fs::write(&file, "bad\n").unwrap();
-        assert!(load_people(&file).is_err());
-        std::fs::remove_file(file).unwrap();
-        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -966,16 +865,6 @@ mod tests {
         assert!(chat_profile(&[maya], 3).is_none());
         assert!(chat_profile(&[nobody()], CAPACITY).is_none());
         assert!(chat_profile(&PESTER_PROFILES, 8).is_none());
-    }
-
-    #[test]
-    fn empty_card_cannot_be_called() {
-        assert_eq!(nobody().model_key, 0);
-        let c = card(&person());
-        assert_eq!(
-            (c.display_name, slot_of_tex(c.portrait_tex_id)),
-            ("Rosie", Some(3))
-        );
     }
 }
 

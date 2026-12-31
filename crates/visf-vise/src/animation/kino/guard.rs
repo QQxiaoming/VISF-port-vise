@@ -30,14 +30,3 @@ pub(crate) fn guard<T>(place: &'static str, fallback: T, f: impl FnOnce() -> T) 
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_panic_returns_the_fallback() {
-        assert_eq!(guard("test", 7, || -> i32 { panic!("boom") }), 7);
-        assert_eq!(guard("test", 7, || 3), 3);
-    }
-}

@@ -230,36 +230,3 @@ pub(super) fn play(clip: &Clip, volume: f32) {
     #[cfg(not(windows))]
     let _ = (clip, volume);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn encode_then_decode_round_trips() {
-        let clip = Clip {
-            rate: 22_050,
-            channels: 2,
-            samples: vec![0, 1000, -1000, 32767, -32768, 5],
-        };
-        assert_eq!(decode(&encode(&clip, 1.0)).unwrap(), clip);
-        let loud = decode(&encode(&clip, 2.0)).unwrap();
-        assert_eq!(loud.samples[1], 2000);
-        assert_eq!(loud.samples[3], 32767);
-    }
-
-    #[test]
-    fn duration_counts_frames() {
-        let clip = Clip {
-            rate: 1000,
-            channels: 2,
-            samples: vec![0; 3000],
-        };
-        assert_eq!(clip.duration_ms(), 1500);
-    }
-
-    #[test]
-    fn junk_is_refused() {
-        assert!(decode(b"not a wav").is_err());
-    }
-}

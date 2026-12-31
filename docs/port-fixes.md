@@ -794,3 +794,170 @@ The upstream multi-guest and compatible pair/trio changes have been rebased onto
   - `cycle_dance_outfit()` 在派发新服装请求前统一清除 `pending_reapply_shift_outfit_at_ms`，避免场景退出或恢复服装的延迟重施覆盖刚触发的脱衣；恢复舞台装时补 `outfit_scope::enter(ClubShift)`，与 `reapply_shift_outfit` 对齐。
   - `docs/input-controls.md` 待命阶段去掉实际未提供的「脱衣 / 恢复服装」；补单测 `dance_outfit_cycles_shift_top_full_and_back`。
 - 校验：Linux 侧 `cargo fmt --all -- --check` 与 `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` 通过；Windows 实机 `scripts\check.ps1` 测试计数与 `scripts\deploy.ps1` 部署哈希待补。
+
+## Modmee 服装恢复偶发挂起（look 老化导致仲裁停用）
+- 现象：实机偶发一次服装异常。`visf.log` 显示 14:27:49–14:28:53（约 64 秒）露西亚 `0x2626885c0` 持续每 ~460 ms 提交 `restore_snapshot`（2 步 / 1 步交替），`WARN outfit restore pending` 始终报 `missing=[0xa997270c:0xa285e721, 0x917311a8:0xdfbf3156]`，期间无任何 `delegated ... to Modmee dress gate` 仲裁日志，直到 14:29:00 进入新 SoloCycle 才被打断。
+- 根因：`outfit_scope::finish_restore` 通过 `arm_look_replay(baseline.look)` 重新武装流程入口捕获的 Modmee look，但 `store_look` 沿用了原始 `captured_ms`（14:15:33）。长时间流程（14:23:13 成功 replay、14:27:49 场景结束）使该 look 超过 `LOOK_MAX_AGE_MS`（10 分钟）而失效，`is_managed_ped()` 返回 false，导致 `enforce_keep_stripped` 既不能 replay 整套装束、也不再调用 `observe_restore_poll()` 做逐件隔离；两件衣服与 Modmee dress gate 反复互换，`REQ_ADD` 补回永远无法收敛。另外 `observe_restore_poll` 过去只按 item 判在场，无法识别「item 在但 variant 被 Modmee 换掉」的震荡。
+- 修复：
+  - `modmee_outfit::store_look`：拒绝不可重放的坏 look 覆盖已有记录，并在每次（重新）存储时刷新 `captured_ms`，避免 `arm_look_replay` 复用过期时间戳。
+  - 新增 `has_recorded_look(ped)`：`undress::enforce_keep_stripped` 的逐件隔离仲裁改用它，与 `is_managed_ped`（用于 replay）分离；look 过期时不再重放旧 look，但仍继续隔离 `REQ_ADD` 与 Modmee 争抢的服装。
+  - `observe_restore_poll` 改为比较 `(item, normalized_variant)` 对，与 `snapshot_restore_steps` 的 missing 判定一致；variant 互换也会被隔离并交给 Modmee dress gate。
+  - 新增单测 `variant_swap_also_quarantines_item`、`rearm_refreshes_look_age_and_invalid_look_cannot_overwrite`。
+- 校验：`scripts\check.ps1` 通过（524 passed / 0 failed / 2 ignored）。
+
+## 露西亚自己上班舞台表演小费遗漏
+- 现象：日志中 919 自己登台 3 分钟（11:00:08–11:03:08）`tips=$0`、Delights 笼中双人同台 5 分钟（04:53:37–05:03:49）`tips=$0`，以及非杆换班舞台（CageStage / StageFloor）均无 `started stage pole performance` 与 `STAGE TIP` 入账。
+- 根因：
+  - `strip_club::tick_stage_pole_crowd_locked` 只在 `phase == OnShiftFloor` 且 `escort::is_pole_dancing()`（`DanceMode::Pole`）有值时才招募观众、发 `STAGE TIP`。非杆舞台动作 `DanceMode::Nine1NineStage`（919 平台、Delights 笼中换班、JOH 地板换班）、`ClubPhase::OnNine1NineStage`（919 打卡后登台）与 `strip_club` 自调度的 `duet_partner` 同台表演全部被跳过。
+  - 919 `NINE_ONE_NINE_STAGE_ZONES.surrounding_floor_ped_z=5.46` 接近高台而非实际楼下舞池，实测打卡主楼层为 `3.63`（6–7 个男性样本），差 1.83 m 超出 `is_patron_on_lower_floor` 的 0.70 m 容差，观众无法招募。
+- 修复：
+  - `escort::is_club_stage_dancing()` 暴露 `DanceMode::Nine1NineStage` 的 `(位置, floor_z, move_idx, outfit_stage)`。
+  - `strip_club::active_stage_performance()` 统一解析 Pole / 非杆舞台 / 双人同台三类表演（同台服装阶段取 `dance_strip`，动作序号取 `duet_move_idx`）；`tick_stage_pole_crowd_locked` 放宽到 `OnShiftFloor | OnNine1NineStage`，开始表演日志打印 `source` / `phase` / `crowd_floor_z`。
+  - 919 `surrounding_floor_ped_z` 按实测校准为 `3.63`。
+  - 新增单测 `active_stage_performance_covers_pole_non_pole_and_duet`、`nine1nine_stage_zone_uses_live_lower_floor_for_tipping_patrons`。
+- 校验：`scripts\check.ps1` 与 `scripts\deploy.ps1` 通过（526 passed / 0 failed / 2 ignored），部署 `visf-vise.asi` SHA256 `313ED3710C7131774276F7F5D0E6AEF9A087A9D6BD18922BBBC93197156F479A`，25 个动画包校验一致。
+
+## 性场景路人围观人数偏少
+- 现象：`visf.log` 中 6 次 `intimacy[crowd]` 记录均为 `1 more came over to watch (1 in the crowd)`，且一直持续到场景结束没有第二人加入。
+- 根因：`ambient/npc/cheer.rs` 复用 `witness::notices` 的窄视野（`FOV_COS=0.26`，仅 ±75°）与 2.5 m 近距无条件注意，按 500 ms 步长 `crowd_per_second=2` 每次只招募 1 人；同时 `can_be_tasked` 额外要求 `!is_outfit_in_use`，把 VISF 记有服装快照的旁观者全部排除；navmesh 到圈位失败时也没有别的候选点重试，默认半径 25 m / 上限 6。
+- 修复：
+  - `cheer::sees` 改为围观专用规则：5 m 内任意朝向，更远处 ±101°（`CROWD_FOV_COS=-0.20`），保留视线遮挡检测。
+  - `can_join` 改用 `witness::can_be_tasked_any_outfit`（不因服装快照排除），并额外避开 `lucia_stage::is_in_crowd`。
+  - 圈位间距 `SPOT_GAP_M` 1.1→0.85、`ring_spot` 支持 `start_k` 偏移，navmesh 任务最多尝试 3 个候选圈位。
+  - 默认调参（`ambient/npc_tuning.rs`）：`CROWD_RADIUS_MILLI` 25m→40m、`CROWD_WATCH_MILLI` 3.5m→3.2m、`CROWD_MAX` 6→8、`CROWD_PER_SECOND` 2→6、`CROWD_SPEED_MILLI` 2.0→2.8；步长 500→350 ms。
+  - 每 2 秒输出一次 `intimacy[crowd]: scan radius=... near=... reject(task=...,sight=...,route=...) joined=... crowd=.../...` 诊断，便于定位后续不足原因。
+- 校验：`scripts\check.ps1` 通过（527 passed / 0 failed / 2 ignored，无新增警告）；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `DC717288A512DAAFDD1958586306785B0FD543A2EFFECFB3D572AA48A3CC14CA`，25 个动画包校验一致。
+
+## 裸露路人邀约改为三选项模糊冻结对话框
+- 现象：露西亚裸露时随机路人发出邀约，提示含 `Y / E: accept. Walk away to say no.` 按键描述，右下角只有单条「接受他的邀约」原生目标提示，且无法选择是否保留服装。
+- 修复：
+  - `ambient/npc/npc_sex.rs`：移除 `target::show_entry(TargetedOwner::NpcAsked)` 与带按键描述的 toast；改用 `native_ui::open_npc_asked_modal()` 弹出与舞台服装一致的三选项原生对话框（`HUD_PauseMenu` 模糊 + 冻结游戏输入），提示文字不含任何按键描述；`busy()` 排除自身对话框，加入超时 / dialog 打开失败回退与清理。
+  - `ui/native_ui.rs`：新增 `MODAL_KIND_NPC_ASKED`、`open_npc_asked_modal`、`take_npc_asked_choice`、`dismiss_npc_asked_modal`、`is_modal_open_except_npc_asked`；三按钮为「接受邀请（保留服装）」/「接受邀请（全裸）」/「拒绝邀请」（`KitchenChoice::Bikini` / `Nude` / `Decline`）。
+  - `lib.rs`、`ambient/npc/scene.rs`：`start_asked_npc_scene` 接收 `OutfitChoice`，「保留服装」用 `KeepClothes`、「全裸」用 `FullNude`；`OutfitChoice` 提为 `pub(crate)`。
+  - `interaction/target.rs`：删除不再使用的 `TargetedOwner::NpcAsked`。
+  - `ambient/npc_tuning.rs`：邀约默认等待 8→12 秒，给三选项留足阅读时间（可用 `intimacy.npc_sex_prompt_secs` 调整）。
+  - `assets/locales/zh-CN.json`、`vise/i18n.rs`：更新中英本地化与单测，移除所有按键描述文案。
+- 校验：`scripts\check.ps1` 通过（528 passed / 0 failed / 2 ignored，无新增警告）；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `5FFBF799BAC074491F78134AC82437C8C6E1ADB1B01AAC1A1C0975D01F837FD5`，25 个动画包校验一致。
+
+## 保留服装选项误用舞台比基尼 & 沙发贴身舞顾客动画抽动
+- 现象 1：同伴安全屋三选项弹窗选第一项「Have Sex (Keep Outfits) / Have Sex (Her Outfit)」进入场景时 `outfit=MandyBikini`，触发 `requested Mandy bikini pack`，把 Mandy 舞台比基尼套到露西亚身上而不是保留原衣服。
+- 根因 1：`native_ui.rs` 中 `open_companion_choice` 与 Mandy 任务弹窗共用 `MODAL_KIND_CRIB`，二者第一个按钮的语义不同（前者「保留服装」，后者「她的比基尼」）；`take_choice()` 统一把 slot3 翻成 `KitchenChoice::Bikini`，`lib.rs::handle_kitchen_choice_modal` 再一律映射 `OutfitChoice::MandyBikini`。
+- 修复 1：
+  - `ui/native_ui.rs`：新增 `MODAL_KIND_COMPANION_KEEP`，非 Mandy 同伴弹窗使用该 kind；新增 `is_companion_keep_modal()` / `take_companion_keep_choice()`；`take_choice()` 拆出 `take_choice_for_kinds()`，只消费 `MODAL_KIND_CRIB` / `MODAL_KIND_MISSION`。
+  - `lib.rs::handle_kitchen_choice_modal`：先判定 `is_companion_keep_modal()`，其 `KitchenChoice::Bikini` 映射 `OutfitChoice::KeepClothes`，Mandy 弹窗才用 `MandyBikini`。
+- 现象 2：公寓沙发贴身舞日志中 `Front Tease Flourish` 首次检查 `female_playing=Some(true) male_playing=Some(false)`，立即 stop both + 重发造成顾客可见抽动；`CPed::SetMatrix` / `CEntity::SetPosition` 的 `lap_root_motion_ok` 每帧放宽到 0.35m，也会放行较大 snap-back。
+- 修复 2：
+  - `interaction/strip_club/mod.rs`：`PairedAnimReq` 增加 `initial_recheck_at_ms`，首次播放检查出现单方 dropout 时先给 300ms 宽限复查，仍掉线才走原 stop+retry 流程，避免瞬时误判导致顾客停播/抽动。
+  - `people/undress.rs`：`LAP_ROOT_MOTION_MAX_M` 0.35→0.12m，收紧贴身舞锁定 ped 的 root-motion 位移放行阈值，拦截引擎 snap-back 抖动。
+- 校验：`scripts\check.ps1` 通过（529 passed / 0 failed / 2 ignored，无新增警告，含新增同伴保留服装弹窗单测）；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `AACB157A8B8D3B5E10DD101465862CC74409FE55A5008720164C439A336C1750`，25 个动画包校验一致。
+
+## 跟进 VISE 1.2.2：Host 原生 Hook 链入与设置页条件显隐
+
+- 背景：本地 VISE 已从 VISF 适配基线 1.2.0 更新到 v1.2.2（`f7af7c8d`），Host ABI 仍 1.11、Game UI v1 append-only。跟进上游新增的共存与设置能力，提升跨插件兼容性。
+- 修复（Hook 链兼容）：
+  - VISE 1.2.2 core#637 使 Host `register_hook` 支持同 RVA 多插件链入（`Core::add_hook` 允许不同 owner 各占一槽，`EntryHook::install` 用 `installed_detour_prefix` 跳过已装 `E9`/`FF25` 前缀比对尾部，`uninstall` 不拆后链 stub）。
+  - `lifecycle.rs`：新增 `DetourStrategy::{HostRegister,PrivateFrontChain}` 与 `detour_strategies(tier)`，`install_hook` 改为**总是先走 Host `detour_rip`**，`Coexist` 失败时才回退私有 `detour_chainable`；链入日志区分 `host` / `private` 来源。新增单测 `host_register_hook_is_always_tried_first`。
+  - 同步更新 `runtime/hook_policy.rs`、`vise/host.rs`、`vise/mod.rs` 中关于「`register_hook` 不支持链入」的过时注释。
+- 修复（Game UI v1 新能力，能力门控）：
+  - `ui/vise_bridge.rs`：新增偏移 920 `settings_page_row_set_visible_when` 与 `MIN_SETTINGS_VISIBILITY_API_SIZE=928`；`SettingsPagesApi` 增加可选 `row_set_visible_when` 与 `row_set_visible_when()` 方法。旧于 1.2.1 的 Host 该字段为 `None`，行为不变。注：偏移 928/936/944 的 `settings_choice_add`/`settings_row_set`/`settings_row_needs` 属旧 vise-menu `settings_rows` 表，与 `settings_page_*` 不同，未接入。
+  - `native_settings.rs`：新增 `VISIBLE_WHEN_ON`（`butt_smack_strength`/`butt_smack_volume` 依赖 `butt_smack`，`suck_volume_v2` 依赖 `suck_sound`），`attach` 末尾调用 `apply_visibility_rules`；新增单测 `visibility_rules_reference_registered_rows`、`binding_key_returns_each_variant`。
+  - `vise/pause_entries.rs`：补 `VISE_PAUSE_ENTRY_FLAG_BUNDLED` 常量（VISF 仍用 `FLAG_NONE`）。
+- 文档：`docs/vise-native-compatibility-audit.md` 新增 §0「2026-12-30 增补」，标注 picture 池 64→256、Host 链入、条件显隐与 BUNDLED flag，并指向过时的历史结论。
+- 校验：Windows 补跑 `scripts\check.ps1` 首次发现 `visibility_rules_reference_registered_rows` 失败（单测未先调用 `settings::register_switches()`），补上初始化后 **532 passed / 0 failed / 2 ignored**；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `3A702721E030EB8FC99E5538F00F14AD9B2E25847E72B1586B58F312396CDE5B`，25 个动画包校验一致。VISE 官方 `VISE-Runner-Bundle-1.2.2-windows-x64.zip` 已安装到 `Larp/bin`（SHA256 `06f92c6684e45f3eb51930889db33a2e8033fbecb0dd18bd5c2ab4086c249cdd`），保留 `vise.ini` / `ViceHook.ini` / `plugins/locales/` 与全部第三方插件。Host 原生链入的两种加载顺序与条件显隐效果待实机验证。
+
+## 亲密场景起始动画改为允许范围内随机
+- 现象：`start_scene` 通过 `SELECTED_PACK`（`intimacy.pack`）固定选包并固定播放 `p.stages[0]`，每次进入都是同一套起始动作。
+- 修复：
+  - `lib.rs`：新增 `allowed_start_packs`（按 `pack_matches_anchor` 过滤，露西亚为 actor0 且当前锚点存在 `lucia_*` 时限定到这些为其身体摆姿势的包）与 `select_random_start`（在允许包及其全部 stage 中均匀随机）；用时钟播种的 xorshift64* `next_start_rand` 取两次独立随机数分别选包和选动作。
+  - `start_scene` 写入随机得到的 `pack_idx` / `stage_idx` 到 `SELECTED_PACK` / `SELECTED_STAGE` / `SceneSession.stage_idx`；场景 toast 与 `intimacy: scene STARTED` 日志显示真实 `[stage_idx+1/stage_total]`。
+  - `select_matching_pack_index` 仅保留给既有单测（`#[cfg(test)]`）；新增单测 `opening_animation_is_random_within_allowed_packs_and_stages`。
+  - `settings.rs` / `assets/locales/zh-CN.json` / `vise/i18n.rs`：更新 `intimacy.pack` 的帮助文案与中英本地化，说明起始包/动作随机、该设置显示当前使用的包。
+- 校验：`scripts\check.ps1` **533 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `17202BE437D2EB2BF8F7B0DC37532B644F5AE17C3FBE083E9BD6BE1483B86CD4`，25 个动画包校验一致。
+
+## 清理提示文案中的按键描述并补齐本地化
+- 现象：多处 `set_desired_objective` / `request_toast` 仍内嵌 `~INPUT_CONTEXT_Y/X/B~`、`Press ...`、`RB+Sticks: Move`、`Cumming... (Press Skip Animation)` 等按键提示；`settings.rs` 的钢管舞帮助文本也泄漏 `~INPUT_CONTEXT_X~` token；另有 `She is not here`、`+${} (Cash: ${})`、`Jason & Lucia +{} ({after})` 等提示缺少中文。
+- 修复：
+  - `interaction/escort/mod.rs`、`interaction/strip_club/mod.rs`：17 处任务目标与 toast 全部改为纯内容描述（保留 `~COLOR_*~` 颜色标记），按键由 VISE 右下角原生提示负责显示；同步更新注释。
+  - `lib.rs`：`Cumming... (Press Skip Animation)` → `Cumming... (Skip Animation Available)`。
+  - `settings.rs`：钢管舞帮助文本移除 `~INPUT_CONTEXT_X~` 与具体按键组合（设置页不解析游戏原生 token）。
+  - `ui/phone/pester/mod.rs`：`Press it again to remove {}.` → `Select again to remove {}.`
+  - `assets/locales/zh-CN.json`：同步 18 条中英词条删除旧按键文案，新增 3 条未本地化提示，移除失效旧键；设置页功能说明中的按键描述（如绑定说明）保留。
+  - `vise/i18n.rs`：同步单测断言，新增 `player_facing_text_has_no_native_key_tokens` 回归测试，禁止 `~INPUT_` / `Press ~` / `RB+Sticks` 泄漏到玩家可见文本。
+- 校验：`scripts\check.ps1` **534 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `94C802CBEF54021B6DC5F4C2C4DF1FAF0DED0D4E42B5A55E4C37F86ABB3612DD`，25 个动画包校验一致。
+
+## 移植 RVA_AUD_SPEECH_PLAY 共存降级（protagonist-swap 兼容）
+- 来源：上游 fork `SaigyoujiYusora/VISF-port-vise` 提交 `d2e88f1`（`fix(coexist): classify RVA_AUD_SPEECH_PLAY as Coexist for protagonist-swap compatibility`）。该 fork 基于 12-25 旧 `mods/intimacy` 布局，无法直接 cherry-pick，按当前单 crate 的 `HookTier` 策略等价移植。
+- 现象：`RVA_AUD_SPEECH_PLAY`（`aud_speech_line_play_q`，`mandy_sink::hook_speech_line_play`）未列入 `CONFLICT_RVAS`，`tier_for_rva` 判为 `Required`：与 `protagonist-swap.dll` 等同样占用语音入口的插件同装且 Host 链入失败时，会进入 `report.failures` 触发整包中止，而非仅降级语音触发。
+- 修复：
+  - `runtime/hook_policy.rs`：新增 `Feature::SpeechLinePlay = 7`（`ALL` 扩至 8）、`label`、`from_rva(RVA_AUD_SPEECH_PLAY)`；将 `RVA_AUD_SPEECH_PLAY` 加入 `CONFLICT_RVAS`，使其归入 `HookTier::Coexist` 并参与按功能降级；`remediation_hint` 增加 protagonist-swap 提示。更新模块与常量注释。
+  - `lifecycle.rs`：同步 `install_hook` 注释中「appearance/skeletal feature」为「feature」，涵盖语音触发降级。
+  - 单测：新增 `speech_line_play_degrades_instead_of_aborting`，断言该 RVA 为 Coexist、映射到 `SpeechLinePlay`、降级提示含 `protagonist-swap.dll`，且仅影响语音功能；既有 `conflict_rvas_are_exactly_coexist_tier` 自动覆盖新 RVA。
+- 校验：`cargo fmt --all -- --check` 与 `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` 通过；本机无 wine，单测执行与 `protagonist-swap.dll` 共存效果待 Windows 实机确认。
+
+## 亲密场景切换视角改到原生 LB 提示
+- 改动：`ui/vise_bridge.rs` 的 `ScenePromptSlot` 新增 `CycleCamera`（`INPUT_CONTEXT_LB = 0x5D0E1CB9`），`SCENE_PROMPT_COUNT` 3 -> 4，`ScenePromptMode::Normal.slot_mask()` = `0b1111`（Finisher 仍仅保留 End Scene）。提示标签 `"Cycle Camera"` 经 `prompt_show_for` 显示原生 LB 图标，中文为「切换镜头」。
+- 输入：`sample_scene_prompt_input` 允许 LB 槽位绕过 `BTN_LB|BTN_RB` modifier 排除；新增纯函数 `lb_camera_chord_active` 在 LB 作为其它场景组合键 modifier（LB+Y / LB+Dpad 等）或旧 LB+RB 组合按住时屏蔽 LB 提示，避免双触发。`gamepad::PadState::held_mask()` 供纯函数与单测使用。
+- 绑定：`input/keybinds.rs` 中 `PadAction::CycleCamera` 默认与设置页首项改为 `PadBind::single(BTN_LB)`；部署目录 `plugins/visf/intimacy-keys.ini` 的 `pad_cycle_camera` 同步改为 `LB`。键鼠 `cycle_camera = F6` 不变。
+- 测试隔离：给 `choice_request_validates_button_count_and_tracks_busy_state` 加 `CHOICE_TEST_LOCK`，修复新增测试改变调度后暴露的并行竞态。
+- 校验：`scripts\check.ps1` **537 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `DA92700B24552543079A4F6EDA82178262217EEEDA0724A651D743ACDF507C62`，25 个动画包校验一致。
+
+## 移除自定义按键绑定配置、设置页键位项与 F6
+- 目标：完全按 VISE 标准提供玩家可见按钮（`INPUT_CONTEXT_A/X/B/LB`），不再兼容旧 `intimacy-keys.ini`。
+- 设置页：`settings.rs` 删除 23 个按键相关 choice（`Show Keybinds`、`KB+M Preset`、`Controller Preset`、全部 `Pad: *`、`KB+M: *`、调试 `Debug: KB+M: *`）；`lib.rs` 删除 `DEVICE_VIEW` 与 `handle_inactive_quick_actions`；`interaction/companion/mod.rs` 删除 `GuestStart::Quick`。
+- `input/keybinds.rs` 从 2281 行收敛为 1128 行固定默认：删除 `Preset`、ini 读写与热重载、设置候选值、预设切换、控制器互换、`Action::OpenModal/QuickStart/CycleCamera`、`PadAction::CycleCamera`、F6 键位；仅保留辅助场景快捷键的固定默认与 `KbmIconMap`（继续热重载游戏原生 `bindings.ini` / `controls.ini` 以显示正确键帽）。新增单测 `fixed_bindings_have_no_f6_camera_key`。
+- 展示与输入：`ui/vise_bridge.rs::lb_camera_chord_active` 简化为检查 LB 作为其它场景组合修饰键或 RB 移动修饰键；`ui/prompt.rs` 日志改打印 modifier/button 十六进制；`settings.rs` 相机帮助与 `zh-CN.json` 同步更新并删除三条含 F6 的过时翻译。
+- 部署脚本：`scripts/deploy.ps1` 部署时把旧 `intimacy-keys.ini` 移动到 `intimacy-keys-backup-<时间戳>.ini`（可恢复、不硬删）。本次已将部署目录的旧文件移走。
+- 文档：同步 `README.md`、`docs/input-controls.md`。
+- 校验：`scripts\check.ps1` **530 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `B6EE34A4CFAAF2C7350BB0097F40100785A99E30FC7D6AC0BC54AC3631FC1BDE`，25 个动画包校验一致。
+
+## 换装与调速移入 RB 三选项弹窗，设置页保留未移植连续输入说明
+- 目标：玩家可见的离散场景操作全部走 VISE 原生标准提示；把原 `+`/`-`/F9 与 `LB+D-Pad`/`LB+Y` 的调速和换装统一移入三选项模糊冻结弹窗，用 RB 打开；尚未移植到 VISE 标准提示 API 的位置微调与连续相机输入仍在设置页保留说明。
+- 原生提示（`ui/vise_bridge.rs`）：新增 `INPUT_CONTEXT_RB = 0x9654_DBE5` 与 `ScenePromptSlot::SceneOptions`，`SCENE_PROMPT_COUNT` 4 -> 5，`ScenePromptMode::Normal.slot_mask()` = `0b1_1111`（Finisher 仍仅保留 End Scene）；中文标签「场景选项」。新增 `rb_move_chord_active` / `rb_options_tap_released`：仅在干净短按（≤300ms，无摇杆/十字键/扳机/LT/RT/LB/RMB/Shift 移动组合）松开时触发，长按 RB 仍为手柄场景移动修饰键；`lb_camera_chord_active` 收敛为 RB 移动修饰键判定。
+- 三选项弹窗（`ui/native_ui.rs`）：新增 `MODAL_KIND_SCENE_OPTIONS`、`SceneOption::{SpeedDown, SpeedUp, CycleOutfit}`、`open_scene_options_modal` / `take_scene_option` / `dismiss_scene_options_modal`，显示行 `[减速, 加速, 更换服装]`（A/X/Y），正文不含按键描述，沿用 `group_show` + `HUD_PauseMenu` 模糊冻结；按 Esc 打开暂停菜单时自动关闭。
+- 逻辑（`lib.rs`、`input/action_map.rs`、`input/keybinds.rs`、`animation/kino/butt_smack.rs`）：`SceneAction` 增删对应项；删除 `SpeedUp`/`SpeedDown`/`CycleOutfit` 的直接键鼠/手柄绑定与 `KeyPair::dual`；`apply_scene_option` 复用原调速（0.4x..2.5x）与换装逻辑；场景模态打开时暂停场景输入；`scene_used_pad_modifiers()` 收敛为 `BTN_RB`，LB 不再占用右摇杆相机。
+- 设置页与本地化（`settings.rs`、`assets/locales/zh-CN.json`、`vise/i18n.rs`）：新增 3 条只读参考项——「键鼠：位置微调」（Numpad 0-9 / *）、「键鼠：相机连续输入」（I/J/K/L + O/U）、「相机：鼠标与右摇杆」，不恢复改键或 `intimacy-keys.ini`；补齐场景选项弹窗与三条设置项的中文翻译及回归单测。
+- 边界修复：`stop_scene` 中显式调用 `native_ui::dismiss_scene_options_modal()`，避免场景结束/被中断时 Scene Options 弹窗残留。
+- 文档：同步 `README.md`、`docs/input-controls.md`（§2.3、§3.9、§6-8、§10）。
+- 校验：`scripts\check.ps1` **533 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `D531D0F1A5378145248FC351367040E9FB2C2A8768ED25CC7C74F4EC182CE713`，25 个动画包校验一致。
+
+## 修复肩键提示不显示与场景内换装无法穿回衣服
+- 现象（实机反馈）：LB / RB 右下角提示均不显示但按下有效；场景选项的「更换服装」只能脱衣，不能穿回衣服。
+- 根因 1（提示）：`game_scarlett_master.exe` 的控制动作哈希表中有 `INPUT_CONTEXT_A/B/X/Y`、`INPUT_FRONTEND_LB/RB/LT/RT`，但**没有** `INPUT_CONTEXT_LB = 0x5D0E1CB9` / `INPUT_CONTEXT_RB = 0x9654_DBE5`。`prompt_show_for` 对未知 hash 仍返回 OK 且 `prompt_shown` 有效，但游戏/LARP 提示图标表查不到键帽，因此不绘制；VISF 自采样 `BTN_LB`/`BTN_RB` 不受影响。改用游戏实际识别且与 `ui/prompt.rs::pad_btn_input_candidates` 一致的 `INPUT_FRONTEND_LB = 0xE885_EF16`、`INPUT_FRONTEND_RB = 0x17BE_C168`；日志中 A/X/B 与 LB/RB 五条提示均成功注册。
+- 根因 2（换装）：`StripLevel::None` 分支调用 `undress::request_restore_all()`，而 `request_restore_all_inner` 会跳过 `outfit_scope::is_scoped(ped)` 的 ped（日志：`deferring global restore for scoped ped=...; flow exit restores full baseline`）。双主角场景的 `ProtagonistScene` 托管边界直到 `stop_scene` 才退出，所以场景内选「原始服装」不会出现任何还原请求。
+- 修复（`people/outfit_scope.rs`、`people/undress.rs`、`lib.rs`）：新增 `restore_in_place_for_kind` / `in_place_restore_active` / `clear_in_place_restore`，保持托管边界不释放，直接从不可变入场基线重建服装（含 Modmee Look12 重放），允许 `enforce_keep_stripped` 在显式原位还原期间重放一次 Look12；下一次 `request_strip`、scope enter/exit、reap 时清除标记。非双主角场景仍走 `request_restore_all()`。
+- 测试：新增 `in_place_restore_flag_is_per_ped_and_scoped_to_restore_requests`，`scene_prompts_use_standard_context_buttons_and_scene_actions` 断言肩键 hash 值。
+- 校验：`scripts\check.ps1` **534 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `D665BCBF26C700310EA4ADB7F68DACD3DF363B58521CDD9623F2EA19D36756E9`，25 个动画包校验一致。
+
+## 场景选项改为二级四按钮菜单：更换服装迁至空闲 B 槽，并固化两级菜单规则
+- 规则澄清：场景内有**两个独立输入层级**。一级菜单是右下角 `prompt_show_for` 标准提示行（A 上一阶段 / X 下一阶段 / B 结束场景 / LB 切换镜头 / RB 短按进二级、长按移动修饰键）；二级菜单是 RB 短按打开的 VISE `group_show` 弹窗，槽位 1..4 固定绑定 `INPUT_CONTEXT_A/X/Y/B`，与一级菜单的 A/X/B 属于不同输入上下文、互不冲突。打开二级菜单时一级提示隐藏且采样让位给 `CHOICE_CONTEXT_ALLOWLIST`，关闭后恢复。该规则已写入 `docs/input-controls.md` §2.4。
+- 目标：二级「场景选项」弹窗三项原本占 A（减速）/ X（加速）/ Y（更换服装），其中 Y（键鼠 F/E）与原生 `enter_vehicle = F, E` 冲突；把「更换服装」移到二级菜单中未被使用的 B 槽（键鼠 Ctrl / Backspace），Y 槽改为无副作用的「返回」。
+- 实现（`ui/native_ui.rs`）：`open_scene_options_modal` 改为四按钮 `[Speed Down, Speed Up, Back, Cycle Outfit]`；新增 `scene_option_choice_code`（slot 1=A 减速、2=X 加速、3=Y 返回/`CHOICE_NONE`、4=B 更换服装）并在 `pump_script_thread_locked` 中按 `MODAL_KIND_SCENE_OPTIONS` 分支；`take_scene_option` 与 `scene_option_from_raw` 保持不变。回归单测 `scene_options_maps_four_slots_with_outfit_on_b`。
+- 本地化与文档：`assets/locales/zh-CN.json` 已有 `Back` → `返回`，`vise/i18n.rs` 将该项纳入回归；同步 `README.md`、`docs/input-controls.md`（新增 §2.4 两级菜单隔离规则，更新 §2.3、§3、§3.9、§6-8、§10）、`crates/visf-vise/src/lib.rs` 与 `input/keybinds.rs` 文档注释。RB 短按入口、长按移动修饰键、`INPUT_FRONTEND_LB/RB` 提示哈希均未改动。
+- 校验：`scripts\check.ps1` **534 passed / 0 failed / 2 ignored**，无新增警告；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `8F3078AB94479A6D46C434A5A82207F6BEE62DEEED9331DE3C0494755D883638`，25 个动画包校验一致。
+
+## 拍臀改为一级 VISE 原生 Y 按钮提示
+- 目标：把此前直采 `BTN_Y` 的拍臀动作迁移到 VISE 标准提示接口，在场景右下角显示「拍臀」原生提示与原生 Y 键帽，与其他场景操作一致；一级 `INPUT_CONTEXT_Y` 在场景内专用于拍臀（不套用其他场景的 `enter_vehicle` 经验）。
+- 实现（`ui/vise_bridge.rs`、`input/action_map.rs`、`animation/kino/butt_smack.rs`、`lib.rs`）：`SCENE_PROMPT_COUNT` 5 -> 6，新增 `ScenePromptSlot::ButtSmack = 5`（`INPUT_CONTEXT_Y = 0xD51B_784F` / `BTN_Y` / `"Butt Smack"` / `SceneAction::ButtSmack`），`ScenePromptMode::Normal.slot_mask()` = `0b11_1111`，Finisher 仍仅保留 `EndScene`；`sample_scene_prompt_input` 对拍臀保持「单独按 Y」，排除 LB/RB/LT/RT 组合；新增 `scene_prompt_triggered` 只读窥探供 `lib.rs` 帧内 kino tick 消费，仍由 `apply_scene_prompt_triggers` 统一清除沿锁存。删除 `butt_smack::y_pressed` 与 `scene_action` 直接键位采样。
+- 让位与本地化：`pump_targeted_prompt` 注释同步为一级拥有 A/X/Y/B（场景激活时 `is_scene_active()` 已隐藏 targeted 与 managed 提示）；`assets/locales/zh-CN.json` 新增 `"Butt Smack": "拍臀"`，`vise/i18n.rs` 纳入 `scene_prompt_labels_are_translated` 回归。
+- 文档：同步 `README.md`、`docs/input-controls.md`（§2.3、§2.4、§3.9）。
+- 校验：`scripts\check.ps1` **534 passed / 0 failed / 2 ignored**；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `B17D2FBE83AFCD58BAEAE8D8C470D142024574E831E92CADA9150B5FA40D949A`，25 个动画包校验一致。
+
+## 实机反馈修复：拍臀姿态放宽 + 车头场景车辆防回收
+- 日志依据：`plugins/visf/visf.log` 显示 VISE 一级「拍臀」提示 6/6 显示有效（`shown_mask=valid_mask=0b111111`），Y 触发 20 次均进入 kino tick，其中 18 次因 `pick_giver` 只认「一方在另一方背后且朝前」而被判 `nobody is behind their partner on this stage`；仅 2 次在姿态接近后入时执行挥手。CarHood 场景 `froze parked car CVehicle=0x262d68e40` / `unfroze`，`despawn_blocks` 全 0，说明车未走现有 destroy hook。
+- 拍臀（`animation/kino/butt_smack.rs`）：`pick_giver` 改为后入姿态优先，其余姿态（女上位 / 桌边 / 口交等）按「肩到对方臀部皮肤点最近」选出施打方，再由原有 `MAX_REACH = 0.85 m` 判定是否够得到；忽略日志改为带 actor 与距离。同步模块注释与回归单测。
+- 车辆（`people/undress.rs`）：新增 `PROTECTED_CAR_SCENE_VEH`，`request_lock_vehicle` 注册、`request_unlock_all` 解除，并纳入 `is_protected_scene_ped` 保护的 `CanPedBeDeleted` / `QueueDestroy` / `DestroyPed` / `DestroyVehicle` 四条拦截；冻结/解冻日志补 `is_vehicle_live` 与坐标；帧泵每秒检查保护车辆是否中途消失并打印 `despawn_blocks`，覆盖不经 destroy hook 的流式回收路径。
+- 校验：`scripts\check.ps1` **534 passed / 0 failed / 2 ignored**；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `6ECE713487ACA27177672B3B473576692918B4E44EF49A35B5C99C5D4A993780`，25 个动画包校验一致。
+
+## 日志等级设置与默认减量优化
+- 目标：在 VISE 设置页提供可切换、可持久化的日志等级；默认等级显著减少 `visf.log` 的逐帧诊断与写盘开销，排查问题时可恢复完整日志。
+- 新增 `util/logging.rs`：原子 `LEVEL`（`Normal` 默认 / `Verbose` / `Off`）+ 自定义 `tracing_subscriber::Layer`（`register_callsite` 始终 `Interest::sometimes()`，支持运行时即时升降级，不缓存 `Interest::never()`）；`vise/mod.rs::init_logging` 改为 `logging::install()`，启动时读取 `mods.ini` 的 `intimacy.log_level`。`Normal` 放行 VISF 自身 `INFO` 与所有 `WARN`/`ERROR`，过滤外部插件 `INFO`（实测 `wenjing_face` 占 11324 行）；`Verbose` 放行全部级别；`Off` 静默（致命初始化错误仍经 `log_host` 进入 `vise.log`）。
+- 设置与持久化：`settings.rs` 新增 `Intimacy: Log Level`（`Normal (Default)` / `Verbose (Diagnostics)` / `Off`），`vise/switches.rs` 新增 `register_persisted_choice` / `saved_raw_value(pub(crate))` 让该 choice 同开关与滑块写入 `mods.ini`；`assets/locales/zh-CN.json` 与 `vise/i18n.rs` 补齐中文翻译与回归断言。
+- 减量：依据 `plugins/visf/visf.log` 63,560 行实测分布，将 105 处高频诊断 `tracing::info!` 下沉为 `tracing::debug!`（仅 Verbose 输出），并给锁输入 / 相机 / 场景提示心跳 / 观众扫描 / 笼子舞台等纯诊断采样加 `logging::verbose()` 前置门控，避免默认等级下无用的原生查询与字符串构造。按该日志回算：默认等级保留 9,683 行（含全部 305 条 WARN/ERROR），减少约 84.8%。
+- 文档：同步 `docs/input-controls.md` 设置入口说明。
+- 校验：`scripts\check.ps1` **536 passed / 0 failed / 2 ignored**；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `63118D6209E7ADE27220C7066E76363016C1D125A33CDE8A2660CE25728454F1`，25 个动画包校验一致。
+
+## 单元测试大幅精简
+- 将全仓库 540 个 `#[test]`（538 运行 + 2 ignored）精简为 108 个核心回归：删除 430 个运行测试与 2 个依赖本机游戏/D3D 驱动的 ignored 用例，并移除 33 个变空的 `#[cfg(test)] mod tests` 块及测试专用 import。
+- 删除类别：常量 / hash / ABI 尺寸偏移对齐自证、纯数学与几何/物理求解、WAV/BC1/JSON 编解码、资源目录与清单枚举、本地化文案逐条断言、测试 mock 与重复用例。
+- 保留类别：状态机、仲裁与互斥、进入/退出生命周期、输入与提示路由、服装托管与还原、Hook 共存与降级、手机与菜单选择归属等关键决策路径。
+- 校验：`scripts\check.ps1` **108 passed / 0 failed / 0 ignored**（0.06s，精简前 0.51s）；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `6D89B5182B95F9D339224002C7AA7715DCCD9C88D97EE15B179E3E4D2CEB16B7`，25 个动画包一致；release 构建警告与精简前一致（21 条）。

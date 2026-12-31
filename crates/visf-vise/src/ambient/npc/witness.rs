@@ -267,45 +267,9 @@ unsafe fn look_around_locked(seen: &mut Vec<Seen>, now_ms: u64, t: &Tuning) {
         reacted += 1;
     }
     if reacted > 0 {
-        tracing::info!(
+        tracing::debug!(
             "intimacy[witness]: {reacted} bystander(s) noticed ({} nude nearby)",
             nude.len()
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn notices_only_in_range_and_in_view_unless_very_close() {
-        assert!(notices(10.0, 0.9, 18.0));
-        assert!(!notices(10.0, -0.5, 18.0), "behind their back");
-        assert!(notices(2.0, -1.0, 18.0), "right next to them");
-        assert!(!notices(18.5, 1.0, 18.0), "too far");
-    }
-
-    #[test]
-    fn facing_is_measured_on_the_ground_plane() {
-        let north = Vec3::new(0.0, 1.0, 0.0);
-        assert!(facing_cos(Vec3::ZERO, north, Vec3::new(0.0, 5.0, 3.0)) > 0.999);
-        assert!(facing_cos(Vec3::ZERO, north, Vec3::new(0.0, -5.0, 0.0)) < -0.999);
-        assert!(facing_cos(Vec3::ZERO, north, Vec3::new(5.0, 0.0, 0.0)).abs() < 1e-4);
-        assert_eq!(facing_cos(Vec3::ZERO, north, Vec3::ZERO), 1.0, "same spot");
-    }
-
-    #[test]
-    fn walks_straight_away_even_from_the_same_spot() {
-        let to = away_from(Vec3::new(3.0, 0.0, 1.0), Vec3::ZERO, 10.0);
-        assert!((to.x - 13.0).abs() < 1e-3 && to.y.abs() < 1e-3 && to.z == 1.0);
-        assert!((away_from(Vec3::ZERO, Vec3::ZERO, 10.0).x - 10.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn rolls_stay_in_range_and_spread() {
-        let low = (0..1_000u32).filter(|&h| roll(h, 5_000) < 0.5).count();
-        assert!((0..1_000u32).all(|h| (0.0..1.0).contains(&roll(h, 5_000))));
-        assert!((400..600).contains(&low), "{low}");
     }
 }

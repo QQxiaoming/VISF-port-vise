@@ -17,8 +17,8 @@ pub type DetourFn = fn(
 /// Optional chainable detour: like `DetourFn`, but only accepted when `target` already holds a
 /// pure jump trampoline installed by another plugin. The host must chain *in front* of that
 /// trampoline and point `original` at a trampoline reproducing the foreign jump, so both plugins
-/// observe the call. Used for coexistence with Modmee / Villain Wear / AnimPoseBridge, whose
-/// hook sites overlap ours and whose VISE `register_hook` API does not support chaining.
+/// observe the call. Fallback for older VISE hosts whose `register_hook` cannot chain; VISE 1.2.2+
+/// chains foreign detours natively in `register_hook`, which is always tried first.
 pub type ChainableDetourFn =
     fn(target: usize, hook: usize, original: &AtomicUsize) -> Result<(), String>;
 

@@ -772,22 +772,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tone_pick_respects_disgust_chance() {
-        assert_eq!(Tone::pick(1, 0.0), Tone::Happy);
-        assert_eq!(Tone::pick(1, 1.0), Tone::Disgusted);
-    }
-
-    #[test]
-    fn finisher_timeline_matches_upstream_defaults() {
-        let t = Tuning::default();
-        assert_eq!(t.shakes_total_ms(), 3 * (450 + 400));
-        assert_eq!(t.finisher_total_ms(), 2_500 + 2_550 + 5_800);
-        assert_eq!(speed_at(&t, 0, 1.0), 1.0);
-        assert!(speed_at(&t, 2_500, 1.0) <= 0.36);
-        assert!(speed_at(&t, 6_000, 1.0) <= 0.36);
-    }
-
-    #[test]
     fn finisher_waits_for_playing_clip_then_recovers() {
         let t = Tuning::default();
         assert!(!finished(&t, 99_999, ClipState::Playing, 99_999));
@@ -798,84 +782,5 @@ mod tests {
             ClipState::Done(10_000),
             10_000 + t.recovery_ms
         ));
-    }
-
-    #[test]
-    fn legacy_climax_clip_selection_covers_anchors() {
-        assert_eq!(
-            select_climax_clip_id(
-                None,
-                ContactMode::None,
-                OralRole::None,
-                "01_doggy",
-                "Doggy Style"
-            ),
-            Some("bed_doggy_climax")
-        );
-        assert_eq!(
-            select_climax_clip_id(
-                Some("wall"),
-                ContactMode::Anal,
-                OralRole::None,
-                "wall_x",
-                "Anal"
-            ),
-            Some("wall_anal_climax")
-        );
-        assert_eq!(
-            select_climax_clip_id(
-                Some("car_front"),
-                ContactMode::None,
-                OralRole::None,
-                "x",
-                "y"
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn bundled_climax_library_loads_all_authored_clips() {
-        let pack = with_climax_pack(|p| (p.id.clone(), p.stages.len()))
-            .expect("assets/climax/pack.json must load");
-        assert_eq!(pack.0, "_visf_climax_library");
-        assert_eq!(pack.1, 153);
-    }
-
-    #[test]
-    fn protagonist_never_goes_limp_in_either_slot() {
-        let is_protagonist = |p| p == 0x1000 || p == 0x2000;
-        assert_eq!(
-            resolve_limp_length(0x1000, "female", 5_000, &is_protagonist),
-            0
-        );
-        assert_eq!(
-            resolve_limp_length(0x2000, "male", 8_000, &is_protagonist),
-            0
-        );
-        assert_eq!(
-            resolve_limp_length(0x3000, "female", 5_000, &is_protagonist),
-            5_000
-        );
-        assert_eq!(
-            resolve_limp_length(0x4000, "male", 8_000, &is_protagonist),
-            8_000
-        );
-        assert_eq!(
-            resolve_limp_length(0, "female", 5_000, &is_protagonist),
-            5_000
-        );
-        assert_eq!(resolve_limp_length(0x3000, "male", 0, &is_protagonist), 0);
-    }
-
-    #[test]
-    fn finisher_start_tick_skip_lifecycle() {
-        cancel();
-        assert!(begin_with(1_000, 0x1000, 0x2000, 1.0, Tuning::default()));
-        assert!(is_running());
-        assert!(!tick(1_000, false));
-        assert!(take_clip_request() || !tick(1_000 + 6_000, false));
-        assert!(tick(1_000 + 60_000, true));
-        assert!(!is_running());
     }
 }

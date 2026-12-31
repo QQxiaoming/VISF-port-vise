@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$DeployRoot = $env:VISF_DEPLOY_ROOT,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$PruneUnknownPacks
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -95,6 +96,37 @@ foreach ($name in @($packNames) + @($reservedDirs)) {
         Copy-Item -LiteralPath $_.FullName -Destination $target -Force
     }
 }
+
+# VISE-standard controls no longer read intimacy-keys.ini; move any legacy file aside
+# (recoverable, never hard-delete) so it cannot mislead users or debugging.
+$legacyKeysIni = Join-Path $dataRoot "intimacy-keys.ini"
+if (Test-Path -LiteralPath $legacyKeysIni) {
+    $backupIni = Join-Path $dataRoot ("intimacy-keys-backup-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".ini")
+    Move-Item -LiteralPath $legacyKeysIni -Destination $backupIni
+    Write-Host "Moved obsolete keybind config to $backupIni"
+}
+
+# VISE loads every directory under packs/ that contains pack.json, so stale test packs
+# remain active unless explicitly moved out. Never hard-deploy-delete; move to a backup.
+$expectedPackDirs = @($packNames) + @($reservedDirs)
+$unknownPacks = @(Get-ChildItem -LiteralPath $packRoot -Directory |
+    Where-Object { $expectedPackDirs -notcontains $_.Name -and
+                   (Test-Path -LiteralPath (Join-Path $_.FullName "pack.json")) })
+if ($unknownPacks.Count -gt 0) {
+    $names = @($unknownPacks | Select-Object -ExpandProperty Name)
+    if ($PruneUnknownPacks) {
+        $backupDir = Join-Path $dataRoot ("packs-backup-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        New-Item -ItemType Directory -Force $backupDir | Out-Null
+        foreach ($dir in $unknownPacks) {
+            Move-Item -LiteralPath $dir.FullName -Destination (Join-Path $backupDir $dir.Name)
+        }
+        Write-Host "Moved $($unknownPacks.Count) unknown pack(s) to $backupDir : $($names -join ', ')"
+    } else {
+        Write-Warning ("Unknown animation pack(s) in $packRoot will be loaded by VISE: " +
+            "$($names -join ', '). Re-run with -PruneUnknownPacks to move them to a backup.")
+    }
+}
+
 if (Test-Path -LiteralPath $climaxSrc) {
     $climaxDst = Join-Path $dataRoot "climax"
     New-Item -ItemType Directory -Force $climaxDst | Out-Null

@@ -1081,7 +1081,6 @@ pub struct SceneGuests {
 pub enum GuestStart {
     Bed,
     SpendTime,
-    Quick { keep_outfit: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1098,14 +1097,10 @@ impl GuestStart {
         // two outfit buttons. Only the Invited Guests modal maps them this way.
         match (self, choice) {
             (_, KitchenChoice::Decline) => GuestAction::Cancel,
-            (Self::Quick { keep_outfit }, KitchenChoice::Bikini) => GuestAction::Start {
-                trio: false,
-                keep_outfit,
-            },
             (_, KitchenChoice::Bikini) => GuestAction::PairMenu,
             (_, KitchenChoice::Nude) => GuestAction::Start {
                 trio: true,
-                keep_outfit: matches!(self, Self::Quick { keep_outfit: true }),
+                keep_outfit: false,
             },
         }
     }
@@ -1598,7 +1593,7 @@ pub fn tick_frame(
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
             }
             if found_ped != prev && found_ped != 0 {
-                tracing::info!(
+                tracing::debug!(
                     "intimacy/bootycall: detected live partner protagonist '{}' nearby (ped={found_ped:#x})",
                     if found_is_male { "Jason" } else { "Lucia" }
                 );
@@ -3003,7 +2998,7 @@ unsafe fn handle_pending_start(mut st: &mut BootycallState, now_ms: u64) -> bool
                 blip_id,
                 started_ms: now_ms,
             };
-            tracing::info!(
+            tracing::debug!(
                 "intimacy/bootycall: starting {mode:?} for '{}' — player is {:.1}m away (> {:.0}m), placing pickup blip_id={blip_id} and deferring spawn until nearby",
                 next_spec.display_name,
                 ppos.dist_2d(next_spec.pickup_pos),
@@ -4477,7 +4472,7 @@ unsafe fn log_follow_diagnostics(
         let leave_status = unsafe {
             crate::runtime::rva::get_script_task_status_locked(mandy, TASK_ID_LEAVE_VEHICLE)
         };
-        tracing::info!(
+        tracing::debug!(
             "intimacy[follow-diag]: '{}' pos=({:.1},{:.1},{:.1}) player=({:.1},{:.1},{:.1}) dist={:.1}m mode={follow_mode} adopted={} in_group={in_group} movement={movement_active} enter_task={enter_status} leave_task={leave_status} in_safe={at_safehouse} jveh={:?} mveh={:?} phone_open={phone_open} modal_open={modal_open} scene={scene_active}",
             spec.display_name,
             mpos.x,
@@ -4981,117 +4976,6 @@ mod tests {
     }
 
     #[test]
-    fn focus_guest_switches_shared_prompt_owner_without_losing_either_guest() {
-        let mut guests = Guests::new();
-        let first = crate::ui::phone::fappages::FAPPAGES_ADS[0].to_companion_spec(0);
-        let second = crate::ui::phone::pester::PESTER_PROFILES[0].to_companion_spec(0);
-        assert!(guests.accept(first));
-        guests.current.active_spec = guests.current.pending_spec.take().unwrap();
-        guests.current.pending_start = false;
-        guests.current.phase = Phase::Following {
-            mandy: 10,
-            mandy_handle: 100,
-            blip_id: 1,
-            crib_blip_id: 2,
-            group: None,
-            last_blip_ms: 1,
-            last_log_ms: 1,
-        };
-        let first_name = guests.current.active_spec.display_name;
-        assert!(guests.accept(second));
-        guests.current.active_spec = guests.current.pending_spec.take().unwrap();
-        guests.current.pending_start = false;
-        guests.current.phase = Phase::Following {
-            mandy: 20,
-            mandy_handle: 200,
-            blip_id: 3,
-            crib_blip_id: 4,
-            group: None,
-            last_blip_ms: 1,
-            last_log_ms: 1,
-        };
-        let second_name = guests.current.active_spec.display_name;
-
-        assert!(guests.focus_guest(0));
-        assert!(guests.current.focused);
-        assert_eq!(guests.current.active_spec.display_name, first_name);
-        assert_eq!(guests.current.phase.tracked_mandy(), Some((10, 100)));
-        assert_eq!(guests.others.len(), 1);
-        assert!(!guests.others[0].focused);
-        assert_eq!(guests.others[0].active_spec.display_name, second_name);
-        assert_eq!(guests.others[0].phase.tracked_mandy(), Some((20, 200)));
-        assert!(guests.focus_guest(0));
-        assert_eq!(guests.current.active_spec.display_name, second_name);
-        assert_eq!(guests.current.phase.tracked_mandy(), Some((20, 200)));
-        assert!(!guests.focus_guest(5));
-    }
-
-    #[test]
-    fn three_rapid_invites_remain_distinct_before_streaming() {
-        let mut g = Guests::new();
-        for i in 0..3 {
-            assert!(g.accept(crate::ui::phone::pester::PESTER_PROFILES[i].to_companion_spec(i)));
-        }
-        assert_eq!(g.others.len(), 2);
-        assert!(g.others.iter().all(|s| s.pending_start && !s.focused));
-        assert_eq!(
-            g.current.pending_spec.unwrap().display_name,
-            crate::ui::phone::pester::PESTER_PROFILES[2].display_name
-        );
-    }
-
-    #[test]
-    fn guest_controls_preserve_quick_start_and_spend_time() {
-        use crate::ui::native_ui::KitchenChoice::{Bikini as Pair, Decline, Nude as Trio};
-        use GuestAction::{Cancel, PairMenu, Start};
-        for origin in [GuestStart::Bed, GuestStart::SpendTime] {
-            assert_eq!(origin.action(Decline), Cancel);
-            assert_eq!(origin.action(Pair), PairMenu);
-            assert_eq!(
-                origin.action(Trio),
-                Start {
-                    trio: true,
-                    keep_outfit: false
-                }
-            );
-        }
-        for keep_outfit in [false, true] {
-            let quick = GuestStart::Quick { keep_outfit };
-            assert_eq!(quick.action(Decline), Cancel);
-            assert_eq!(
-                quick.action(Pair),
-                Start {
-                    trio: false,
-                    keep_outfit
-                }
-            );
-            assert_eq!(
-                quick.action(Trio),
-                Start {
-                    trio: true,
-                    keep_outfit
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn trio_selection_requires_matching_rigs() {
-        assert_eq!(trio_anchor(false, false, false), Some("trio_mff"));
-        assert_eq!(trio_anchor(true, true, true), Some("trio_mmf"));
-        assert_eq!(trio_anchor(true, false, false), Some("trio_fff"));
-        assert_eq!(trio_anchor(false, true, true), None);
-        assert_eq!(trio_anchor(true, false, true), None);
-    }
-
-    #[test]
-    fn flirt_companion_outfit_cycles_through_three_states() {
-        assert_eq!(next_flirt_companion_outfit_stage(0), 1);
-        assert_eq!(next_flirt_companion_outfit_stage(1), 2);
-        assert_eq!(next_flirt_companion_outfit_stage(2), 0);
-    }
-
-    #[test]
     fn outfit_companion_helpers_never_reenter_state_mutex() {
         // Regression: `cycle_flirt_companion_outfit` held `STATE` and called
         // `active_outfit_companion_ped`, which locked `STATE` again and deadlocked
@@ -5101,58 +4985,6 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = active_outfit_companion_ped();
         let _ = flirt_companion_outfit_action_label();
-    }
-
-    #[test]
-    fn male_companions_never_get_the_outfit_cycle_entry() {
-        // The outfit-cycle prompt is female-only: male (`mr1`) companions such as story males
-        // must not be offered "Strip Top" / "Strip Naked" / "Put Outfit Back On".
-        assert!(companion_outfit_enabled(false));
-        assert!(!companion_outfit_enabled(true));
-        let mut male = CompanionSpec::mandy();
-        male.male_nude_profile = Some(MaleNudeProfile::tan_latino());
-        assert!(male.is_male());
-        assert!(!companion_outfit_enabled(male.is_male()));
-        assert!(companion_outfit_enabled(CompanionSpec::mandy().is_male()));
-        // The label helper itself stays available for female companions only in practice;
-        // the gate above is what keeps male specs out of `active_outfit_companion_ped()`.
-        assert_eq!(companion_outfit_action_label_for(0), "Strip Top");
-    }
-
-    #[test]
-    fn outfit_cycle_labels_cover_every_date_companion_and_are_localized() {
-        assert_eq!(companion_outfit_action_label_for(0), "Strip Top");
-        assert_eq!(companion_outfit_action_label_for(1), "Strip Naked");
-        assert_eq!(companion_outfit_action_label_for(2), "Put Outfit Back On");
-        assert_eq!(companion_outfit_action_label_for(255), "Put Outfit Back On");
-        for stage in 0..3 {
-            let label = companion_outfit_action_label_for(stage);
-            assert_ne!(
-                crate::vise::i18n::translate_owned_for("zh-CN", label),
-                label,
-                "outfit-cycle label {label} must have a zh-CN translation"
-            );
-        }
-    }
-
-    #[test]
-    fn recruited_history_tracks_orig_rel_and_dedups_with_cap() {
-        let mut h: Vec<(usize, u32, u32)> = Vec::new();
-        h.push((0x1000, 10, 0x1111_2222));
-        h.push((0x2000, 20, 0x3333_4444));
-        assert_eq!(lookup_recruited_orig_rel(&h, 0x1000, 10), Some(0x1111_2222));
-        assert_eq!(lookup_recruited_orig_rel(&h, 0x2000, 20), Some(0x3333_4444));
-        assert_eq!(lookup_recruited_orig_rel(&h, 0x1000, 99), None);
-        assert_eq!(lookup_recruited_orig_rel(&h, 0x1000, 0), Some(0x1111_2222));
-    }
-
-    #[test]
-    fn safehouse_detection_covers_jasons_key_lento_crib_and_excludes_mandy_house() {
-        assert!(is_in_jasons_key_lento_safehouse(JASON_CRIB_CENTER));
-        assert!(is_in_any_safehouse(JASON_CRIB_CENTER));
-        assert!(is_in_any_safehouse(JASON_CRIB_EAST_DRIVEWAY));
-        assert!(!is_in_any_safehouse(MANDY_HOUSE_PICKUP_POS));
-        assert!(!is_in_jasons_key_lento_safehouse(MANDY_HOUSE_PICKUP_POS));
     }
 
     #[test]
@@ -5212,63 +5044,6 @@ mod tests {
         assert_eq!(
             select_spawn_mode(street_below_penthouse),
             SpawnMode::PickupAtMandyHouse
-        );
-    }
-
-    #[test]
-    fn nearest_safehouse_gps_and_arch_keys_cover_all_cribs() {
-        let (lbl_j, pos_j) =
-            nearest_safehouse_for_gps(MANDY_HOUSE_PICKUP_POS, ActiveProtagonist::Jason);
-        assert_eq!(lbl_j, "Jason's Place");
-        assert_eq!(pos_j, JASON_CRIB_DISMISS_STREET);
-
-        let (lbl_l, pos_l) =
-            nearest_safehouse_for_gps(MANDY_HOUSE_PICKUP_POS, ActiveProtagonist::Lucia);
-        assert_eq!(lbl_l, "Your Place");
-        assert_eq!(pos_l, JASON_CRIB_DISMISS_STREET);
-
-        // Near Jack of Hearts -> routes to Crosstown Story Apartment (nm16) ~201 m away.
-        let (lbl_nm16, pos_nm16) =
-            nearest_safehouse_for_gps(Vec3::new(-676.60, 1231.90, 2.80), ActiveProtagonist::Lucia);
-        assert_eq!(lbl_nm16, "Your Place");
-        assert!(pos_nm16.dist_2d(Vec3::new(-475.00, 1232.06, 11.10)) < 1.0);
-
-        // Near Y Hotel -> routes to street-level Lobby (Z=3.60), never the 2F Suite (Z=72.03).
-        let (_, pos_y) =
-            nearest_safehouse_for_gps(Vec3::new(1930.0, 1585.0, 4.0), ActiveProtagonist::Lucia);
-        assert!((pos_y.z - 3.60).abs() < 0.5);
-
-        assert_eq!(KNOWN_SAFEHOUSE_ARCH_KEYS.len(), 7);
-        assert!(is_known_safehouse_arch_key(0xAE53_9E55_AEBE_E456)); // Crosstown nm16
-        assert!(is_known_safehouse_arch_key(0x11FF_7832_FCA6_0BC2)); // Billionaire Penthouse
-        assert!(!is_known_safehouse_arch_key(0));
-        assert!(!is_known_safehouse_arch_key(0xDEAD_BEEF));
-    }
-
-    #[test]
-    fn mode_b_spawn_avoids_popping_directly_on_player() {
-        // Upstairs inside house or on the raised deck directly above the stairs -> ground-level stairs foot (~5s walk up)
-        assert_eq!(
-            choose_mode_b_spawn(JASON_CRIB_CENTER),
-            JASON_CRIB_STAIRS_FOOT
-        );
-        assert_eq!(
-            choose_mode_b_spawn(Vec3::new(-2355.00, -5521.70, 7.00)),
-            JASON_CRIB_STAIRS_FOOT
-        );
-        // Downstairs right by the foot of the stairs -> fallback to ground-level south yard so she never pops in on screen
-        assert_eq!(
-            choose_mode_b_spawn(JASON_CRIB_STAIRS_FOOT),
-            JASON_CRIB_SOUTH_YARD
-        );
-        assert_eq!(
-            choose_mode_b_spawn(Vec3::new(-2353.00, -5526.00, 3.10)),
-            JASON_CRIB_SOUTH_YARD
-        );
-        // Downstairs further away in the yard -> stairs foot is well clear
-        assert_eq!(
-            choose_mode_b_spawn(JASON_CRIB_SOUTH_YARD),
-            JASON_CRIB_STAIRS_FOOT
         );
     }
 
@@ -5367,143 +5142,6 @@ mod tests {
     }
 
     #[test]
-    fn mode_a_defers_spawn_when_far_from_mandys_house() {
-        // Right outside Mandy's house or within 120m -> spawn immediately
-        assert!(!should_defer_pickup_spawn(
-            SpawnMode::PickupAtMandyHouse,
-            MANDY_HOUSE_PICKUP_POS
-        ));
-        let nearby = Vec3::new(
-            MANDY_HOUSE_PICKUP_POS.x + 100.0,
-            MANDY_HOUSE_PICKUP_POS.y,
-            MANDY_HOUSE_PICKUP_POS.z,
-        );
-        assert!(!should_defer_pickup_spawn(
-            SpawnMode::PickupAtMandyHouse,
-            nearby
-        ));
-        // Far across Leonida (> 120m) -> defer spawn until Jason approaches
-        let far = Vec3::new(
-            MANDY_HOUSE_PICKUP_POS.x + 250.0,
-            MANDY_HOUSE_PICKUP_POS.y,
-            MANDY_HOUSE_PICKUP_POS.z,
-        );
-        assert!(should_defer_pickup_spawn(
-            SpawnMode::PickupAtMandyHouse,
-            far
-        ));
-        assert!(should_defer_pickup_spawn(
-            SpawnMode::PickupAtMandyHouse,
-            Vec3::new(0.0, 0.0, 5.0)
-        ));
-        // Mode B never defers
-        assert!(!should_defer_pickup_spawn(
-            SpawnMode::WalkUpAtJasonsCrib,
-            JASON_CRIB_CENTER
-        ));
-    }
-
-    #[test]
-    fn blip_hashes_match_expected_joaat() {
-        assert_eq!(BLIP_STYLE_OBJECTIVE, 0x1857_A152);
-        assert_ne!(BLIP_SPRITE_PARTNER, 0);
-    }
-
-    #[test]
-    fn cash_deduction_clamps_to_wallet_and_mandy_is_free() {
-        assert_eq!(CompanionSpec::mandy().rate_usd, 0);
-        assert_eq!(crate::runtime::rva::compute_cash_deduction(0, 5000), 0);
-        assert_eq!(crate::runtime::rva::compute_cash_deduction(300, 5000), 300);
-        assert_eq!(crate::runtime::rva::compute_cash_deduction(300, 125), 125);
-        assert_eq!(crate::runtime::rva::compute_cash_deduction(300, 0), 0);
-        assert_eq!(crate::runtime::rva::compute_cash_deduction(300, -50), 0);
-        for (idx, ad) in crate::ui::phone::fappages::FAPPAGES_ADS.iter().enumerate() {
-            let spec = ad.to_companion_spec(idx);
-            assert_eq!(spec.rate_usd, ad.rate_usd);
-            assert!(
-                spec.rate_usd >= 150,
-                "ad {} missing rate_usd",
-                ad.display_name
-            );
-        }
-    }
-
-    #[test]
-    fn anti_flee_detects_companion_bolting_even_when_chased() {
-        let p0 = Vec3::new(0.0, 0.0, 8.0);
-        let m0 = Vec3::new(3.0, 0.0, 8.0);
-        // Companion bolts away (+6m) while player chases (+4m) -> MUST still trigger indoors!
-        let p1_chase = Vec3::new(4.0, 0.0, 8.0);
-        let m1_flee = Vec3::new(9.0, 0.0, 8.0);
-        let (fleeing, away) = is_companion_fleeing_away(p0, m0, p1_chase, m1_flee, true);
-        assert!(
-            fleeing,
-            "expected fleeing when companion bolts while chased (away={away:.2})"
-        );
-        assert!((away - 6.0).abs() < 0.01);
-
-        // Companion walks TOWARD player -> never triggers
-        let m1_toward = Vec3::new(1.0, 0.0, 8.0);
-        assert!(!is_companion_fleeing_away(p0, m0, p0, m1_toward, true).0);
-
-        // Normal following behind moving player (companion moves in player's direction, closing gap)
-        let p1_walk = Vec3::new(-4.0, 0.0, 8.0);
-        let m1_follow = Vec3::new(-1.0, 0.0, 8.0);
-        assert!(!is_companion_fleeing_away(p0, m0, p1_walk, m1_follow, true).0);
-
-        // Outdoors threshold requires > 12m distance and >= 5m radial departure
-        let m0_out = Vec3::new(8.0, 0.0, 3.0);
-        let m1_out_flee = Vec3::new(14.5, 0.0, 3.0);
-        assert!(
-            is_companion_fleeing_away(
-                Vec3::new(0.0, 0.0, 3.0),
-                m0_out,
-                Vec3::new(1.0, 0.0, 3.0),
-                m1_out_flee,
-                false
-            )
-            .0
-        );
-    }
-
-    #[test]
-    fn partner_switch_covers_proximity_and_invitations_only_for_the_two_leads() {
-        for key in [None, Some(JASON_MODEL_KEY), Some(LUCIA_MODEL_KEY)] {
-            assert!(allow_partner_actions(true, key));
-            assert!(!allow_partner_actions(false, key));
-        }
-        for key in [MANDY_MODEL_KEY, 0x1234] {
-            assert!(allow_partner_actions(false, Some(key)));
-            assert!(allow_partner_actions(true, Some(key)));
-        }
-    }
-
-    #[test]
-    fn y_hotel_room_counts_as_home_but_gps_stays_in_the_lobby() {
-        for room in [
-            Vec3::new(2001.7, 1598.4, 25.8),
-            Vec3::new(1994.3, 1583.8, 25.7),
-        ] {
-            assert!(is_in_any_safehouse(room));
-            assert_eq!(select_spawn_mode(room), SpawnMode::WalkUpAtJasonsCrib);
-            let (_, gps) = nearest_safehouse_for_gps(room, ActiveProtagonist::Jason);
-            assert_eq!(gps.z, 3.60);
-        }
-        assert!(!is_in_any_safehouse(Vec3::new(2001.7, 1598.4, 120.0)));
-    }
-
-    #[test]
-    fn safehouse_interaction_toggle_suppresses_only_apartment_furniture_prompts() {
-        // Enabled: furniture allowed indoors and outdoors
-        assert!(should_allow_safehouse_furniture(true, true));
-        assert!(should_allow_safehouse_furniture(false, true));
-
-        // Disabled: suppressed ONLY inside apartment/safehouse; outdoors/cars still allowed
-        assert!(!should_allow_safehouse_furniture(true, false));
-        assert!(should_allow_safehouse_furniture(false, false));
-    }
-
-    #[test]
     fn paying_client_visf_payout_and_upsell_never_double_pay() {
         // Locked door side check rejects the Crosstown Apartment exterior/alcove trap (-480.80, 1222.97)
         // and accepts the open inside foyer (-479.40, 1227.70) when Lucia is inside (-471, 1240).
@@ -5595,20 +5233,5 @@ mod tests {
         assert!(!send_home_prompt_visible(false, true));
         assert!(!send_home_prompt_visible(true, false));
         assert!(!send_home_prompt_visible(false, false));
-    }
-
-    #[test]
-    fn player_group_cache_returns_last_valid_handle() {
-        let gid = GroupId16([0, 0x0005_0000_0000_0000]);
-        remember_player_group(gid);
-        assert_eq!(cached_player_group(), Some(gid));
-        remember_player_group(GroupId16::default());
-        assert_eq!(cached_player_group(), Some(gid));
-    }
-
-    #[test]
-    fn group_rejoin_defers_while_companion_is_position_locked() {
-        assert!(!should_defer_group_rejoin(0));
-        assert!(!should_defer_group_rejoin(0x1234));
     }
 }

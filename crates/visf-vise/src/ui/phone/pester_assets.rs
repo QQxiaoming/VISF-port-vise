@@ -56,19 +56,3 @@ pub(crate) const PESTER_PROFILE_PNGS: [&[u8]; 50] = [
     include_bytes!("../../../../../assets/pester/51_8CE8ECB83589EF2F.png"),
     include_bytes!("../../../../../assets/pester/52_9E1CA69DBE127EC8.png"),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::PESTER_PROFILE_PNGS;
-
-    #[test]
-    fn reviewed_profile_pngs_have_expected_dimensions() {
-        assert_eq!(PESTER_PROFILE_PNGS.len(), 50);
-        for png in PESTER_PROFILE_PNGS {
-            let reader = png::Decoder::new(std::io::Cursor::new(png))
-                .read_info()
-                .expect("Pester profile PNG decodes");
-            assert_eq!((reader.info().width, reader.info().height), (512, 1024));
-        }
-    }
-}

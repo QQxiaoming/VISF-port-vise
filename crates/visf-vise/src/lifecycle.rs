@@ -60,11 +60,36 @@ pub fn pump_vise_game_ui() {
     }
 }
 
+/// Ordered detour strategies for a hook, most-preferred first.
+///
+/// Since VISE 1.2.2 (core#637), the Host's own `register_hook` can chain onto another plugin's
+/// `E9 rel32` / `FF25 abs64` trampoline: `EntryHook::install` skips the installed detour prefix
+/// when comparing expected bytes, and `uninstall` refuses to unarm a stub a later hook depends on.
+/// That gives us Host-managed trampoline ownership and works in both load orders, so it is always
+/// tried first — even when the entry is not pristine. VISF's private front-chain remains a
+/// `Coexist`-only fallback for older hosts and trampoline shapes the Host will not chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DetourStrategy {
+    HostRegister,
+    PrivateFrontChain,
+}
+
+fn detour_strategies(tier: hook_policy::HookTier) -> &'static [DetourStrategy] {
+    match tier {
+        hook_policy::HookTier::Coexist => &[
+            DetourStrategy::HostRegister,
+            DetourStrategy::PrivateFrontChain,
+        ],
+        hook_policy::HookTier::Required => &[DetourStrategy::HostRegister],
+    }
+}
+
 /// Installs one detour under the coexistence policy.
 ///
-/// `Required` hooks abort initialization on failure. `Coexist` hooks first try a clean detour,
-/// then a front-chain on top of a foreign plugin's pure jump trampoline, and finally degrade only
-/// the associated appearance/skeletal feature instead of taking down the whole plugin.
+/// `Required` hooks abort initialization on failure. Every hook first tries the Host's
+/// `register_hook` (which natively chains foreign trampolines on VISE 1.2.2+); `Coexist` hooks
+/// then fall back to a private front-chain on a foreign plugin's pure jump trampoline, and finally
+/// degrade only the associated feature instead of taking down the whole plugin.
 fn install_hook(
     base: usize,
     name: &str,
@@ -77,18 +102,31 @@ fn install_hook(
 ) {
     let target = base + rva;
     let tier = hook_policy::tier_for_rva(rva);
-    let chainable = tier == hook_policy::HookTier::Coexist;
     let pristine = rva::check_bytes(target, entry);
 
-    let mut result = if pristine {
-        crate::vise::host::detour_rip(target, entry, rip_rel, hook_fn, orig)
-    } else if chainable && crate::vise::host::chainable_detour_available() {
-        crate::vise::host::detour_chainable(target, hook_fn, orig)
-    } else {
-        Err(format!("entry bytes changed at +{rva:#x}"))
-    };
-    if result.is_err() && pristine && chainable && crate::vise::host::chainable_detour_available() {
-        result = crate::vise::host::detour_chainable(target, hook_fn, orig);
+    let mut result = Err(format!("entry bytes changed at +{rva:#x}"));
+    let mut chained_by = None;
+    for strategy in detour_strategies(tier) {
+        result = match strategy {
+            DetourStrategy::HostRegister => {
+                crate::vise::host::detour_rip(target, entry, rip_rel, hook_fn, orig)
+            }
+            DetourStrategy::PrivateFrontChain => {
+                if !crate::vise::host::chainable_detour_available() {
+                    continue;
+                }
+                crate::vise::host::detour_chainable(target, hook_fn, orig)
+            }
+        };
+        if result.is_ok() {
+            if !pristine {
+                chained_by = Some(match strategy {
+                    DetourStrategy::HostRegister => "host",
+                    DetourStrategy::PrivateFrontChain => "private",
+                });
+            }
+            break;
+        }
     }
 
     match result {
@@ -98,7 +136,8 @@ fn install_hook(
                 hook_policy::note_coexist_entry();
                 report.chained.push(format!("{name} (+{rva:#x})"));
                 tracing::info!(
-                    "intimacy: front-chained {name} (+{rva:#x}) ahead of foreign trampoline"
+                    "intimacy: chained {name} (+{rva:#x}) onto foreign trampoline via {} register_hook",
+                    chained_by.unwrap_or("host")
                 );
             }
         }
@@ -585,265 +624,29 @@ pub fn shutdown() {
 }
 
 #[cfg(test)]
-mod anchor_filter_tests {
+mod detour_strategy_tests {
     use super::*;
 
-    fn stub_actor(rig_kind: u16) -> crate::animation::pack::ActorClip {
-        crate::animation::pack::ActorClip {
-            root_offset: Vec3::ZERO,
-            root_yaw: 0.0,
-            rig_kind,
-            butt_jiggle_limit_pct: None,
-            tracks: vec![],
-        }
-    }
-
-    fn stub_pack(id: &str, anchor_type: &str) -> AnimPack {
-        AnimPack {
-            id: id.into(),
-            name: id.into(),
-            anchor_type: anchor_type.into(),
-            first_person_pack: false,
-            stages: vec![crate::animation::pack::Stage {
-                id: "initial".into(),
-                label: "Initial".into(),
-                strip: crate::animation::pack::StripLevel::Full,
-                default_speed: 1.0,
-                penis_bend_deg: 0.0,
-                oral_mouth_open: 0.0,
-                oral_role: crate::animation::pack::OralRole::None,
-                contact_mode: crate::animation::pack::ContactMode::Vaginal,
-                depth_limit_m: 0.145,
-                baked_alignment: false,
-                clip: crate::animation::pack::PanimClip {
-                    fps: 30.0,
-                    frame_count: 1,
-                    looping: true,
-                    actors: vec![stub_actor(0), stub_actor(1)],
-                },
-            }],
-        }
-    }
-
     #[test]
-    fn new_foot_packs_share_navigation_with_existing_packs() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
-        let packs: Vec<_> = [
-            "foot_pleasure",
-            "crib_table",
-            "pair_ff",
-            "threesome_mff",
-            "foot_balance",
-            "foot_edge",
-            "foot_tandem",
-        ]
-        .into_iter()
-        .map(|id| pack::load_pack_dir(&root.join(id)).unwrap())
-        .collect();
-        for (old, new, filter, count, first) in [
-            (0, 4, None, 14, "Raised Leg"),
-            (0, 4, Some("bed"), 14, "Raised Leg"),
-            (1, 5, Some("table"), 1, "Table Edge"),
-            (2, 6, Some("pair_ff"), 1, "Kneeling Kiss"),
+    fn host_register_hook_is_always_tried_first() {
+        assert_eq!(
+            detour_strategies(hook_policy::HookTier::Required),
+            &[DetourStrategy::HostRegister]
+        );
+        assert_eq!(
+            detour_strategies(hook_policy::HookTier::Coexist),
+            &[
+                DetourStrategy::HostRegister,
+                DetourStrategy::PrivateFrontChain,
+            ]
+        );
+        // VISE 1.2.2+ chains foreign trampolines in the Host, so the private front-chain
+        // is only a fallback — never the first attempt, and never used for Required hooks.
+        for tier in [
+            hook_policy::HookTier::Required,
+            hook_policy::HookTier::Coexist,
         ] {
-            assert_eq!(packs[new].stages[0].label, first);
-            for stage in 0..count {
-                let next = if stage + 1 == count {
-                    (old, 0, 1, 2)
-                } else {
-                    (new, stage + 1, 2, 2)
-                };
-                assert_eq!(
-                    step_stage_across_packs(&packs, new, stage, filter, 1),
-                    Some(next)
-                );
-                assert_eq!(
-                    step_stage_across_packs(&packs, next.0, next.1, filter, -1),
-                    Some((new, stage, 2, 2))
-                );
-            }
+            assert_eq!(detour_strategies(tier)[0], DetourStrategy::HostRegister);
         }
-        assert_eq!(packs[4].stages[13].label, "Shoulder Rest");
-    }
-
-    #[test]
-    fn actual_guest_packs_stay_with_the_selected_cast() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
-        let mut packs: Vec<_> = [
-            "foot_pleasure",
-            "pair_ff",
-            "threesome_mff",
-            "threesome_mmf",
-            "threesome_fff",
-            "foot_worship",
-        ]
-        .into_iter()
-        .map(|id| pack::load_pack_dir(&root.join(id)).unwrap())
-        .collect();
-        for (index, anchor, count) in [(2, "trio_mff", 23), (3, "trio_mmf", 3), (4, "trio_fff", 3)]
-        {
-            let filter = Some(anchor);
-            assert!(roster_matches(Some(anchor), filter));
-            assert!(!roster_matches(Some(anchor), None));
-            assert!(!roster_matches(Some(anchor), Some("bed")));
-            assert!(!roster_matches(None, Some(anchor)));
-            for preferred in 0..packs.len() {
-                assert_eq!(
-                    select_matching_pack_index(&packs, preferred, filter, true),
-                    Some(index)
-                );
-            }
-            for stage in 0..count {
-                for delta in [-1, 1] {
-                    let expected = (stage as isize + delta).rem_euclid(count as isize) as usize;
-                    assert_eq!(
-                        step_stage_across_packs(&packs, index, stage, filter, delta),
-                        Some((index, expected, 1, 1))
-                    );
-                }
-            }
-            assert_eq!(step_stage_across_packs(&packs, 0, 0, filter, 1), None);
-        }
-        assert!(!roster_matches(Some("trio_mff"), Some("trio_fff")));
-        assert_eq!(select_matching_pack_index(&packs, 2, None, false), Some(0));
-        assert_eq!(
-            select_matching_pack_index(&packs, 4, Some("pair_ff"), true),
-            Some(1)
-        );
-        packs[2].stages[1].clip.actors.pop();
-        assert_eq!(
-            select_matching_pack_index(&packs, 2, Some("trio_mff"), false),
-            None
-        );
-    }
-
-    #[test]
-    fn anchor_filter_selects_strictly_matching_packs() {
-        let list = vec![
-            stub_pack("mandy_bedroom_core", "bed"),
-            stub_pack("crib_couch", "couch"),
-            stub_pack("crib_chair", "chair"),
-            stub_pack("crib_table", "table"),
-            stub_pack("crib_bed_extra", "bed"),
-            stub_pack("public_wall", "wall"),
-            stub_pack("car_front", "car_front"),
-            stub_pack("car_rear", "car_rear"),
-        ];
-        // Standing/free-roam (`None`) must return bed/general packs, never couch/chair/table/wall/car.
-        assert_eq!(select_matching_pack_index(&list, 1, None, false), Some(0));
-        assert_eq!(select_matching_pack_index(&list, 4, None, false), Some(4));
-        // Context-specific furniture, wall & car filters strictly select matching anchor_type.
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("couch"), false),
-            Some(1)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("chair"), false),
-            Some(2)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("table"), false),
-            Some(3)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 1, Some("bed"), false),
-            Some(0)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("wall"), false),
-            Some(5)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("car_front"), false),
-            Some(6)
-        );
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("car_rear"), false),
-            Some(7)
-        );
-        // Unknown anchor_type must return None (zero silent fallback).
-        assert_eq!(
-            select_matching_pack_index(&list, 0, Some("hot_tub"), false),
-            None
-        );
-
-        // Role-decoupled pairing check: Jason -> (player, partner), Lucia -> (partner, player)
-        let j_roles = resolve_scene_roles_for(0x1000, 0x2000, false);
-        assert_eq!(
-            j_roles,
-            SceneRoles {
-                actor0: 0x1000,
-                actor1: 0x2000,
-                player_is_actor1: false
-            }
-        );
-        let l_roles = resolve_scene_roles_for(0x1000, 0x2000, true);
-        assert_eq!(
-            l_roles,
-            SceneRoles {
-                actor0: 0x2000,
-                actor1: 0x1000,
-                player_is_actor1: true
-            }
-        );
-
-        // Lucia auto-prioritizes `lucia_*` packs (manual whole-pack jumps were removed).
-        let mut with_lucia = list;
-        with_lucia.push(stub_pack("lucia_pleasure_bed", "bed"));
-        with_lucia.push(stub_pack("lucia_furniture_pleasure", "couch"));
-        assert_eq!(
-            select_matching_pack_index(&with_lucia, 0, None, true),
-            Some(8)
-        );
-        assert_eq!(
-            select_matching_pack_index(&with_lucia, 0, Some("bed"), true),
-            Some(8)
-        );
-        assert_eq!(
-            select_matching_pack_index(&with_lucia, 1, Some("couch"), true),
-            Some(9)
-        );
-        assert_eq!(
-            select_matching_pack_index(&with_lucia, 0, None, false),
-            Some(0)
-        );
-
-        // Seamless cross-pack stage cycling across matching bed packs (Lucia -> Jason bedroom packs).
-        let stub_with_stages = |id: &str, anchor: &str, count: usize| {
-            let mut p = stub_pack(id, anchor);
-            p.stages.resize(count, p.stages[0].clone());
-            p
-        };
-        let multi = vec![
-            stub_with_stages("mandy_bedroom_core", "bed", 11),
-            stub_with_stages("lucia_pleasure_bed", "bed", 14),
-            stub_with_stages("crib_couch", "couch", 10),
-            stub_with_stages("lucia_femdom_riding", "bed", 12),
-        ];
-        // Within `lucia_pleasure_bed` (idx 1, bed pack 2/3)
-        assert_eq!(
-            step_stage_across_packs(&multi, 1, 0, None, 1),
-            Some((1, 1, 2, 3))
-        );
-        // Past last stage of `lucia_pleasure_bed` -> seamlessly enters `lucia_femdom_riding` (idx 3, stage 0)
-        assert_eq!(
-            step_stage_across_packs(&multi, 1, 13, None, 1),
-            Some((3, 0, 3, 3))
-        );
-        // Past last stage of `lucia_femdom_riding` -> seamlessly enters `mandy_bedroom_core` (idx 0, stage 0)
-        assert_eq!(
-            step_stage_across_packs(&multi, 3, 11, None, 1),
-            Some((0, 0, 1, 3))
-        );
-        // Stepping backward from stage 0 of `mandy_bedroom_core` -> wraps to last stage of `lucia_femdom_riding`
-        assert_eq!(
-            step_stage_across_packs(&multi, 0, 0, None, -1),
-            Some((3, 11, 3, 3))
-        );
-        // Single matching couch pack wraps within itself
-        assert_eq!(
-            step_stage_across_packs(&multi, 2, 9, Some("couch"), 1),
-            Some((2, 0, 1, 1))
-        );
     }
 }

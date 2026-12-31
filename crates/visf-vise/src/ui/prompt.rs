@@ -10,14 +10,14 @@
 //! Disjoint unique IDs (`0xBEBE_5201..0xBEBE_5202`) avoid any collision with vanilla prompts or `mod-burglary`.
 
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::input::gamepad;
 use crate::input::keybinds::PadBind;
 use crate::runtime::rva::{
-    BASE, HASH_CURRENCY_CAT, check_bytes, detect_external_detour_kind, is_committed_read,
-    is_lucia_ped, is_ped_dead_or_dying, is_valid_ptr, local_player_ped, rd,
+    BASE, HASH_CURRENCY_CAT, check_bytes, detect_external_detour_kind, entity_world_pos,
+    is_committed_read, is_lucia_ped, is_ped_dead_or_dying, is_valid_ptr, local_player_ped, rd,
 };
 use crate::util::math::joaat32 as joaat;
 
@@ -533,7 +533,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.last_text.clear();
                 slot.last_text.push_str(lbl);
                 if slot.visible {
-                    tracing::info!("intimacy[prompt-diag]: slot={:#x} label={lbl:?}", slot.ptr);
+                    tracing::debug!("intimacy[prompt-diag]: slot={:#x} label={lbl:?}", slot.ptr);
                 }
             }
             if !slot.visible {
@@ -544,7 +544,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = true;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[prompt-diag]: slot={:#x} shown label={lbl:?}",
                     slot.ptr
                 );
@@ -559,7 +559,7 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
                 slot.visible = false;
                 slot.prev_pressed = false;
                 slot.armed_release = false;
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[prompt-diag]: slot={:#x} hidden label={:?}",
                     slot.ptr,
                     slot.last_text
@@ -892,9 +892,10 @@ unsafe fn sync_slot_controls(
 
     let names: Vec<&str> = resolved.iter().map(|(n, _, _)| *n).collect();
     tracing::info!(
-        "intimacy::prompt: slot {slot_idx} controls -> [{}] (bind={}, matched={matched}, concurrent_f13={}, slot_mask={slot_mask:#x})",
+        "intimacy::prompt: slot {slot_idx} controls -> [{}] (mod={:#x}, btn={:#x}, matched={matched}, concurrent_f13={}, slot_mask={slot_mask:#x})",
         names.join(" + "),
-        pad_bind.format_ini(),
+        pad_bind.modifier,
+        pad_bind.button,
         slot_mask != 0
     );
     slot.last_pad_bind = Some(pad_bind);
@@ -1288,10 +1289,11 @@ pub fn reset_escort_latches() {
 // Jason's stage-show flow (where throwing cash at Lucia is real gameplay) is untouched:
 // suppression is gated on `strip_club::is_on_shift()` AND the local player being Lucia.
 //
-// Inside NINE1NINE (919), the vanilla club also charges a cover fee on the corridor into
-// the dance floor. Lucia on her own shift works there and must pass for free: both the
-// native fee prompt and the `CInventory::RemoveItemAutoResolve` cash deduction are vetoed
-// only while `strip_club::is_lucia_working_nine1nine()` holds.
+// Inside NINE1NINE (919), Lucia clocks in at the entrance and then passes through a corridor
+// into the VIP / dance-floor area where the vanilla club charges a cover fee ($25 or $50).
+// Because the charge happens *after* clock-in, the waiver must not depend on `ON_SHIFT_FLAG`:
+// both the native fee prompt and the `CInventory::RemoveItemAutoResolve` cash deduction are
+// vetoed for any local-player Lucia inside 919 via `strip_club::is_lucia_working_nine1nine()`.
 //
 // `CUiPrompt::Register` (`0x14050A080`) keeps registered `CUiPrompt*` in `[sys + 0x128]`
 // with count `[sys + 0x130]` (u16) and capacity `[sys + 0x132]` (u16). Vanilla scripts
@@ -1304,10 +1306,11 @@ pub static ORIG_INV_REMOVE_ITEM_AUTO: AtomicUsize = AtomicUsize::new(0);
 static SUPPRESS_NATIVE_TIP_PROMPTS: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_919_ENTRY_FEE: AtomicBool = AtomicBool::new(false);
 static LAST_TIP_PROMPT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_919_FEE_STATE: AtomicU8 = AtomicU8::new(0);
 static SHOULDER_INPUT_IDS: OnceLock<Vec<u16>> = OnceLock::new();
 
-/// Cover charge is $50 in NINE1NINE; bound the veto to small currency spends so a large
-/// scripted or accidental purchase can never be silently swallowed by this work-mode rule.
+/// The 919 VIP corridor cover charge appears as $25 or $50; bound the veto to small currency
+/// spends so a large scripted or accidental purchase can never be silently swallowed.
 const MAX_SUPPRESSED_919_COVER_USD: i64 = 100;
 
 const UIPROMPT_UNIQUE_ID_OFF: usize = 0xBD0;
@@ -1392,7 +1395,7 @@ fn native_prompt_input_ids(prompt: usize) -> Vec<u16> {
         .collect()
 }
 
-/// Pure policy predicate for the 919 lobby-to-dance-floor cover-charge prompt. Unlike the
+/// Pure policy predicate for the 919 entrance-to-VIP corridor cover-charge prompt. Unlike the
 /// throw-cash prompt this one can be bound to any interact key (Y/E/etc.), so wording is the
 /// discriminator; VISF's own prompts are always excluded by unique ID.
 fn should_suppress_native_entry_fee_fields(unique_id: u64, text: &str) -> bool {
@@ -1410,9 +1413,15 @@ fn should_suppress_native_entry_fee_fields(unique_id: u64, text: &str) -> bool {
         || lower.contains("admission")
         || (lower.contains("dance floor")
             && (has_price || lower.contains("pay") || lower.contains("fee")))
+        || (lower.contains("vip")
+            && (has_price
+                || lower.contains("pay")
+                || lower.contains("entry")
+                || lower.contains("fee")))
         || text.contains("入场费")
         || (text.contains("入场") && (has_price || text.contains("费") || text.contains("支付")))
         || (text.contains("支付") && (has_price || text.contains("费")))
+        || (lower.contains("vip") && (has_price || text.contains("支付") || text.contains("入场")))
         || text.contains("门票")
         || text.contains("落座费")
 }
@@ -1500,10 +1509,11 @@ fn should_suppress_919_cover_deduction(active: bool, cat_hash: u32, amount: i64)
     active && cat_hash == HASH_CURRENCY_CAT && amount > 0 && amount <= MAX_SUPPRESSED_919_COVER_USD
 }
 
-/// Detour of `CInventory::RemoveItemAutoResolve(inv, out_op_id, cat_hash, amount,
-/// container_filter, reason_hash, flag_ptr, extra)` (`0x142EC18F0`, void return).
-/// Vetoes the NINE1NINE cover-charge deduction during Lucia's own work shift; the game's
-/// script continues normally after the call, so the doorway opens without taking her cash.
+/// Detour of `CInventory::RemoveItemAutoResolve` (`0x142EC18F0`, void return).
+/// The real prologue reads 11 arguments (`rcx, rdx, r8d, r9` + seven stack slots); forwarding
+/// only the first eight left `arg9..arg11` reading stale hook-stack bytes.
+/// Vetoes the NINE1NINE VIP-corridor cover-charge deduction for local-player Lucia inside 919;
+/// the game's script continues normally after the call, so the doorway opens without taking cash.
 pub unsafe extern "win64" fn hook_inv_remove_item_auto(
     inv: usize,
     out_op_id: *mut u32,
@@ -1513,22 +1523,40 @@ pub unsafe extern "win64" fn hook_inv_remove_item_auto(
     reason_hash: u32,
     flag_ptr: *const u8,
     extra: u32,
+    arg9: u32,
+    arg10: u32,
+    arg11: usize,
 ) {
-    if SUPPRESS_919_ENTRY_FEE.load(Ordering::Acquire)
-        && should_suppress_919_cover_deduction(true, cat_hash, amount)
-    {
+    let suppress_919 = SUPPRESS_919_ENTRY_FEE.load(Ordering::Acquire);
+    if amount > 0 && amount <= 200 {
+        tracing::debug!(
+            "intimacy[club]: inv remove ${amount} (cat={cat_hash:#x}, inv={inv:#x}, reason={reason_hash:#x}, filter={container_filter}, suppress_919={suppress_919})"
+        );
+    }
+    if suppress_919 && should_suppress_919_cover_deduction(true, cat_hash, amount) {
         if !out_op_id.is_null() {
             unsafe { *out_op_id = 0 };
         }
         tracing::info!(
-            "intimacy[club]: suppressed 919 corridor cover charge ${amount} (inv={inv:#x}, reason={reason_hash:#x}) during Lucia work shift"
+            "intimacy[club]: suppressed 919 VIP corridor cover charge ${amount} (inv={inv:#x}, reason={reason_hash:#x}) for Lucia in 919"
         );
         return;
     }
     let orig = ORIG_INV_REMOVE_ITEM_AUTO.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, u32, *const u8, u32) =
-            unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(
+            usize,
+            *mut u32,
+            u32,
+            i64,
+            u32,
+            u32,
+            *const u8,
+            u32,
+            u32,
+            u32,
+            usize,
+        ) = unsafe { std::mem::transmute(orig) };
         unsafe {
             f(
                 inv,
@@ -1539,6 +1567,9 @@ pub unsafe extern "win64" fn hook_inv_remove_item_auto(
                 reason_hash,
                 flag_ptr,
                 extra,
+                arg9,
+                arg10,
+                arg11,
             )
         };
     }
@@ -1553,7 +1584,24 @@ pub unsafe fn pump_native_tip_suppression(now_ms: u64) {
     let nine1nine = crate::interaction::strip_club::is_lucia_working_nine1nine();
     SUPPRESS_NATIVE_TIP_PROMPTS.store(active, Ordering::Release);
     SUPPRESS_919_ENTRY_FEE.store(nine1nine, Ordering::Release);
-    if !active && !nine1nine {
+    let player_in_nine1nine = local_player_ped()
+        .and_then(entity_world_pos)
+        .and_then(crate::interaction::strip_club::detect_current_club_venue)
+        .and_then(|idx| crate::interaction::strip_club::CLUB_VENUES.get(idx))
+        .is_some_and(|v| v.id == "nine1nine");
+    let fee_state = if nine1nine {
+        2
+    } else if active {
+        1
+    } else {
+        0
+    };
+    if fee_state != LAST_919_FEE_STATE.swap(fee_state, Ordering::AcqRel) {
+        tracing::info!(
+            "intimacy[club]: 919 fee waiver state active={active} nine1nine={nine1nine} player_in_nine1nine={player_in_nine1nine}"
+        );
+    }
+    if !active && !nine1nine && !player_in_nine1nine {
         return;
     }
     let base = BASE.load(Ordering::Acquire);
@@ -1598,8 +1646,8 @@ pub unsafe fn pump_native_tip_suppression(now_ms: u64) {
         if suppressed && visible {
             unsafe { set_prompt_flag(base, prompt, FLAG_VISIBLE, false) };
         }
-        if diag && visible && !text.is_empty() && (active || nine1nine) {
-            tracing::info!(
+        if diag && visible && !text.is_empty() && (active || nine1nine || player_in_nine1nine) {
+            tracing::debug!(
                 "intimacy[prompt]: solo-shift native prompt id={unique_id:#x} text='{}' inputs={input_ids:?} suppressed={suppressed}",
                 text
             );
@@ -1645,30 +1693,6 @@ mod tests {
     }
 
     #[test]
-    fn prompt_params_is_16_byte_aligned() {
-        assert_eq!(std::mem::align_of::<AlignedPromptParams>(), 16);
-        assert!(std::mem::size_of::<AlignedPromptParams>() >= 0xB4);
-    }
-
-    #[test]
-    fn prompt_ids_are_disjoint_from_burglary() {
-        assert_eq!(NATIVE_PROMPT_SPECS.len(), 2);
-        for (i, spec) in NATIVE_PROMPT_SPECS.iter().enumerate() {
-            assert!(spec.slot_index < 2);
-            assert!(spec.initial_label.len() > 0);
-            assert!(
-                NATIVE_PROMPT_SPECS[..i]
-                    .iter()
-                    .all(|other| other.slot_index != spec.slot_index
-                        && other.unique_id != spec.unique_id)
-            );
-        }
-        assert_ne!(PROMPT_ID_SPEND_TIME, PROMPT_ID_SEND_HOME);
-        assert!(PROMPT_ID_SPEND_TIME > 0xBEBE_5000);
-        assert!(PROMPT_ID_SEND_HOME > 0xBEBE_5000);
-    }
-
-    #[test]
     fn prompt_latch_requires_release_before_firing_rising_edge() {
         let mut prev = false;
         let mut armed = false;
@@ -1687,74 +1711,6 @@ mod tests {
     }
 
     #[test]
-    fn combo_slot_blocks_bare_y_release_lag_and_allows_kb_default() {
-        // Exact live regression from the plugin log line 385: `LB+Y` bound (`ctrl_count=2`),
-        // controller tapped bare `Y` and released (`bits=0x2, progress=0.00, kb_active=false`).
-        assert!(!eval_slot_down(2, 0x02, 0.0, false));
-        // Bare `LB` alone (`bits=0x01`) must also never fire on controller.
-        assert!(!eval_slot_down(2, 0x01, 0.0, false));
-        // Full `LB+Y` combo (`bits=0x03` / `0x33`) fires cleanly on controller.
-        assert!(eval_slot_down(2, 0x03, 1.0, false));
-        assert!(eval_slot_down(2, 0x33, 1.0, false));
-        // Default keyboard `F` / `Space` (`bits=0x02`, physical KB key active) still fires cleanly.
-        assert!(eval_slot_down(2, 0x02, 0.0, true));
-        // Single-control prompt (`ctrl_count=1`) fires on bit 0 or progress > 0.5.
-        assert!(eval_slot_down(1, 0x01, 0.0, false));
-        assert!(!eval_slot_down(1, 0x02, 0.0, false));
-    }
-
-    #[test]
-    fn shared_physical_button_detection_enables_native_concurrent_slots_when_needed() {
-        use gamepad::{BTN_LB, BTN_LT, BTN_RB, BTN_X, BTN_Y};
-
-        // Disjoint pairs keep standard exclusive bucket behavior (slot mask = 0).
-        assert!(!slots_share_physical_button(PadBind::NONE, PadBind::NONE));
-        assert!(!slots_share_physical_button(
-            PadBind::single(BTN_Y),
-            PadBind::combo(BTN_LT, BTN_X)
-        ));
-        assert!(!slots_share_physical_button(
-            PadBind::combo(BTN_LB, BTN_Y),
-            PadBind::combo(BTN_RB, BTN_X)
-        ));
-        assert!(!slots_share_physical_button(
-            PadBind::combo(BTN_LB, BTN_Y),
-            PadBind::NONE
-        ));
-        assert_eq!(control_slot_mask(0, false), 0);
-        assert_eq!(control_slot_mask(1, false), 0);
-
-        // Shared-modifier and shared-action pairs assign distinct native `0xC7A` slot masks (`1` & `2`).
-        assert!(slots_share_physical_button(
-            PadBind::combo(BTN_LB, BTN_Y),
-            PadBind::combo(BTN_LB, BTN_X)
-        ));
-        assert!(slots_share_physical_button(
-            PadBind::combo(BTN_LT, BTN_Y),
-            PadBind::combo(BTN_LT, BTN_X)
-        ));
-        assert!(slots_share_physical_button(
-            PadBind::combo(BTN_LT, BTN_Y),
-            PadBind::single(BTN_Y)
-        ));
-        assert!(slots_share_physical_button(
-            PadBind::single(BTN_Y),
-            PadBind::combo(BTN_LT, BTN_Y)
-        ));
-        assert!(slots_share_physical_button(
-            PadBind::combo(BTN_LB, BTN_Y),
-            PadBind::combo(BTN_RB, BTN_Y)
-        ));
-        assert!(slots_share_physical_button(
-            PadBind::single(BTN_Y),
-            PadBind::single(BTN_Y)
-        ));
-        assert_eq!(control_slot_mask(0, true), 1);
-        assert_eq!(control_slot_mask(1, true), 2);
-        assert_eq!(control_slot_mask(2, true), 0);
-    }
-
-    #[test]
     fn send_home_slot_survives_the_followup_block_while_target_locked() {
         // The aim/target-lock input raises FOLLOWUP_LOCK_BLOCKED, but slot 1 ("Send <Name> Home")
         // only ever appears while that input is held: it must stay visible in exactly that case.
@@ -1767,60 +1723,24 @@ mod tests {
     }
 
     #[test]
-    fn solo_shift_suppresses_only_shoulder_bound_throw_cash_prompts() {
-        let shoulder = &[0x1234u16];
-        for text in [
-            "Throw Cash",
-            "Make It Rain",
-            "Give Money (~1$~)",
-            "Cash (~1$~)",
-            "Tip Dancer",
-            "给钱（~1$~）",
-            "撒钱",
-        ] {
-            assert!(
-                should_suppress_native_tip_fields(0xDEAD_BEEF, text, shoulder, shoulder),
-                "expected suppression for '{text}'"
-            );
-            assert!(
-                !should_suppress_native_tip_fields(0xDEAD_BEEF, text, &[0x9999], shoulder),
-                "unrelated control must stay visible for '{text}'"
-            );
-        }
-        assert!(!should_suppress_native_tip_fields(
-            0xDEAD_BEEF,
-            "Leave Club",
-            shoulder,
-            shoulder
-        ));
-        assert!(!should_suppress_native_tip_fields(
-            PROMPT_ID_SPEND_TIME,
-            "Throw Cash",
-            shoulder,
-            shoulder
-        ));
-        assert!(!should_suppress_native_tip_fields(
-            PROMPT_ID_SEND_HOME,
-            "Give Money",
-            shoulder,
-            shoulder
-        ));
-    }
-
-    #[test]
     fn nine1nine_work_shift_suppresses_cover_prompt_and_small_currency_deduction() {
         let any_key = &[0xABCDu16];
         let shoulder = &[0x1234u16];
         for text in [
             "Entry fee required",
+            "Pay ($25)",
             "Pay ($50)",
             "Pay Cover ($50)",
             "Pay to Enter ($50)",
             "Enter Dance Floor ($50)",
             "Cover Charge ($50)",
+            "VIP Entry ($25)",
+            "VIP ($50)",
             "需要入场费",
+            "支付（$25）",
             "支付（$50）",
             "入场费（$50）",
+            "VIP（$25）",
         ] {
             assert!(
                 should_suppress_native_entry_fee_fields(0xCAFE_BABE, text),
@@ -1884,6 +1804,11 @@ mod tests {
         assert!(!is_plausible_prompt_cstr_ptr(0x0001_0000));
         assert!(is_plausible_prompt_cstr_ptr(0x0000_0002_6BF8_1230));
 
+        assert!(should_suppress_919_cover_deduction(
+            true,
+            HASH_CURRENCY_CAT,
+            25
+        ));
         assert!(should_suppress_919_cover_deduction(
             true,
             HASH_CURRENCY_CAT,

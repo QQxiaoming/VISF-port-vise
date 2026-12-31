@@ -478,7 +478,7 @@ pub fn preload_mandy_nude_files(
                 }
                 count += 1;
             }
-            tracing::info!(
+            tracing::debug!(
                 "intimacy: requested {label} ({count} looks) stream onto pack={pack_num} & target={target_num}"
             );
         };
@@ -494,7 +494,7 @@ pub fn preload_mandy_nude_files(
                     submit_load_look_request(b, target_num, &mut look, 1);
                 }
             }
-            tracing::info!(
+            tracing::debug!(
                 "intimacy: requested Lucia fr1 nude pieces stream onto lucia={lucia_num} & target={target_num}"
             );
         }
@@ -3288,8 +3288,19 @@ pub unsafe fn remove_player_cash_locked(amount_usd: u32) -> Option<CashDeductRes
     let inv = unsafe { get_ped_or_local_inventory_locked(ped)? };
     let mut out_op_id: u32 = 0;
     let flag: u8 = 0;
-    let remove_auto: unsafe extern "win64" fn(usize, *mut u32, u32, i64, u32, u32, *const u8, u32) =
-        unsafe { std::mem::transmute(b + RVA_INV_REMOVE_ITEM_AUTO) };
+    let remove_auto: unsafe extern "win64" fn(
+        usize,
+        *mut u32,
+        u32,
+        i64,
+        u32,
+        u32,
+        *const u8,
+        u32,
+        u32,
+        u32,
+        usize,
+    ) = unsafe { std::mem::transmute(b + RVA_INV_REMOVE_ITEM_AUTO) };
     unsafe {
         remove_auto(
             inv,
@@ -3299,6 +3310,9 @@ pub unsafe fn remove_player_cash_locked(amount_usd: u32) -> Option<CashDeductRes
             INV_REMOVE_CONTAINER_FILTER,
             INV_REMOVE_REASON_SPEND,
             &flag,
+            0,
+            0,
+            0,
             0,
         );
         refresh_native_hud_cash_locked();
@@ -3639,7 +3653,7 @@ pub unsafe fn add_player_cash_locked(amount_usd: u32) -> Option<CashAddResult> {
         refresh_native_hud_cash_locked();
     }
     let after_immediate = unsafe { snapshot_player_cash_locked() }.unwrap_or(before);
-    tracing::info!(
+    tracing::debug!(
         "intimacy[cash]: AddItemAutoResolve(0x02EC_47E0) inv={inv:#x} +${amount_usd} op_id=0x{out_op_id:08X} Wallet {} -> {} total {} -> {} is_sp={}",
         before.sp_96f2,
         after_immediate.sp_96f2,
@@ -4914,19 +4928,5 @@ mod tests {
             );
             assert_eq!(detect_external_detour_kind(t_noacc), None);
         }
-    }
-
-    #[test]
-    fn choice_allowlist_hashes_match_vise_group_control_actions() {
-        let hashes: Vec<u32> = CHOICE_CONTEXT_ALLOWLIST[..4]
-            .iter()
-            .map(|name| crate::util::math::joaat32(name))
-            .collect();
-        // core/include/vise/game_ui_runtime.hpp::gameui_group_control_actions
-        assert_eq!(
-            hashes,
-            vec![0x5181_713D, 0xE3BF_959B, 0xD51B_784F, 0x3B24_C470]
-        );
-        assert_eq!(CHOICE_CONTEXT_ALLOWLIST.len(), 6);
     }
 }

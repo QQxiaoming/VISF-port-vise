@@ -496,7 +496,7 @@ unsafe fn log_active_conversations(tag: &str) -> usize {
         let line_idx = unsafe { rd::<i32>(conv + 0x1E4) }.unwrap_or(-1);
         let line_cnt = unsafe { rd::<u16>(conv + 0x30) }.unwrap_or(0);
         let dl = unsafe { rd::<u32>(conv + 0x1AC) }.unwrap_or(0);
-        tracing::info!(
+        tracing::debug!(
             "intimacy[diag] {tag} conv[{i}]={conv:#x} state={state} line={line_idx}/{line_cnt} deadline_1ac={dl}"
         );
     }

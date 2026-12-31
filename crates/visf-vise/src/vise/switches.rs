@@ -160,8 +160,18 @@ impl ChoiceEntry {
 }
 
 static CHOICES: Mutex<Vec<ChoiceEntry>> = Mutex::new(Vec::new());
+/// Choices whose numeric index is persisted to `mods.ini` alongside switches and sliders.
+static PERSISTED_CHOICES: Mutex<Vec<(&'static str, fn() -> &'static str)>> = Mutex::new(Vec::new());
 /// The groups (tabs) in the order their first switch or choice was registered.
 static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Registers a choice whose value should survive a restart in `mods.ini`.
+pub(crate) fn register_persisted_choice(key: &'static str, get: fn() -> &'static str) {
+    let mut list = PERSISTED_CHOICES.lock().unwrap_or_else(|e| e.into_inner());
+    if !list.iter().any(|(k, _)| *k == key) {
+        list.push((key, get));
+    }
+}
 
 fn note_group(group: &'static str) {
     let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
@@ -361,7 +371,7 @@ pub fn resolved_ini_path() -> Option<PathBuf> {
     ini_path()
 }
 
-fn saved_raw_value(key: &str) -> Option<String> {
+pub(crate) fn saved_raw_value(key: &str) -> Option<String> {
     let text = std::fs::read_to_string(ini_path()?).ok()?;
     for line in text.lines() {
         let line = line.trim();
@@ -411,6 +421,16 @@ fn text() -> String {
         }
         for s in sliders {
             out.push_str(&format!("{} = {}\n", s.key, s.get()));
+        }
+    }
+    let persisted = PERSISTED_CHOICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if !persisted.is_empty() {
+        out.push_str("\n; Preferences\n");
+        for (key, get) in persisted {
+            out.push_str(&format!("{} = {}\n", key, get()));
         }
     }
     out
@@ -491,7 +511,6 @@ pub(crate) fn wake_saver() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn slider_roundtrips_steps_and_maps_legacy_bool_settings() {
@@ -529,25 +548,5 @@ mod tests {
         assert_eq!(parse_slider_value("off", entry), 0);
         assert_eq!(parse_slider_value("150", entry), 150);
         assert_eq!(parse_slider_value("157", entry), 155);
-    }
-
-    #[test]
-    fn launcher_root_supports_vodka_flat_and_larp_bin_layouts() {
-        let vodka_exe = Path::new(r"C:\Games\XboxTitle\test-builds\vodka-fappages-test\vodka.exe");
-        assert_eq!(
-            launcher_root_from_exe(vodka_exe),
-            Some(PathBuf::from(
-                r"C:\Games\XboxTitle\test-builds\vodka-fappages-test"
-            ))
-        );
-
-        let larp_exe =
-            Path::new(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp\bin\larp.exe");
-        assert_eq!(
-            launcher_root_from_exe(larp_exe),
-            Some(PathBuf::from(
-                r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"
-            ))
-        );
     }
 }

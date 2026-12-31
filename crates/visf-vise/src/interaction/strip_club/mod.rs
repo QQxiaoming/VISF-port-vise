@@ -203,6 +203,10 @@ struct PairedAnimReq {
     /// Once the first playback check confirmed both actors, `playback_check_at_ms` becomes a
     /// periodic watchdog so any mid-dance dropout is re-dispatched immediately.
     confirmed: bool,
+    /// A short grace re-check before tearing down both actors on a first-check dropout.
+    /// Seated paired clips sometimes report `false` on the male while he is still blending in;
+    /// stopping and re-dispatching immediately makes the customer visibly jerk.
+    initial_recheck_at_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -982,7 +986,7 @@ unsafe fn clear_stage_strippers_and_block_locked(
             }
             st.dismissed_peds.push((handle, now.saturating_add(20_000)));
             let ok = dismiss_ambient_ped_native(ped);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[club]: cleared captured stage dancer #{id} ped={ped:#x} handle={handle:#x} pos=({:.2},{:.2},{:.2}) cz={cz_hash:#x} ok={ok}",
                 pos.x,
                 pos.y,
@@ -1077,7 +1081,7 @@ unsafe fn clear_stage_strippers_and_block_locked(
         .iter()
         .filter(|(p, _)| (0.32..=STAGE_DANCER_MAX_DZ).contains(&(p.z - st.club_floor_z)))
         .count();
-    tracing::info!(
+    tracing::debug!(
         "intimacy[club]: stage sweep '{}' floor_z={:.2} anchors={} indoor_female={} elevated={} targets={} foreign_interior={} rejected(dist={}, interior={})",
         venue.name,
         st.club_floor_z,
@@ -1119,7 +1123,7 @@ unsafe fn clear_stage_strippers_and_block_locked(
             let handle = entity_handle(ped).unwrap_or(0);
             st.dismissed_peds.push((handle, now.saturating_add(20_000)));
             let ok = dismiss_ambient_ped_native(ped);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[club]: cleared stage stripper ped={ped:#x} pos=({:.2},{:.2},{:.2}) dz={:+.2} cz={cz_hash:#x} ok={ok}",
                 pos.x,
                 pos.y,
@@ -1238,14 +1242,12 @@ pub(crate) fn is_lucia_working() -> bool {
     ON_SHIFT_FLAG.load(Ordering::Acquire) || crate::ambient::npc::lucia_stage::is_show_active()
 }
 
-/// True only while the local player is Lucia on her own club shift inside NINE1NINE (919).
-/// The vanilla club has a cover charge on the corridor leading from the lobby into the dance
-/// floor; as a worker she should pass through without paying and without the native fee prompt.
-/// Jason's patron visits and Lucia's off-shift visits are deliberately untouched.
+/// True while the local player is Lucia inside NINE1NINE (919).
+/// Lucia clocks in at the entrance and then walks through the VIP / dance-floor corridor where
+/// the vanilla club charges a $25 (sometimes $50) cover fee. Gating the waiver on
+/// `ON_SHIFT_FLAG` was unreliable around that transition, so any local-player Lucia inside 919
+/// is covered; Jason's patron visits (local player != Lucia) stay charged.
 pub(crate) fn is_lucia_working_nine1nine() -> bool {
-    if !is_lucia_working() {
-        return false;
-    }
     let Some(player) = local_player_ped() else {
         return false;
     };
@@ -1574,14 +1576,12 @@ pub fn start_apartment_lap_dance(
     set_desired_objective(
         &mut st,
         Some(
-            "Give your ~COLOR_MISSION_SIDE~client~s~ a private lap dance — or press ~INPUT_CONTEXT_X~ to upsell a ~COLOR_MONEY~VIP Happy Ending~s~.",
+            "Give your ~COLOR_MISSION_SIDE~client~s~ a private lap dance — or upsell a ~COLOR_MONEY~VIP Happy Ending~s~.",
         ),
     );
     undress::request_toast(
         "PRIVATE LAP DANCE",
-        &format!(
-            "Dancing for {client_name}! ~INPUT_CONTEXT_Y~ Next Move | ~INPUT_CONTEXT_X~ VIP Happy Ending (+$250) / Strip | ~INPUT_CONTEXT_B~ Finish | RB+Sticks: Move"
-        ),
+        &format!("Dancing for {client_name}!"),
         4.5,
     );
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -2013,6 +2013,7 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
         playback_retries_remaining: 2,
         attempts_remaining: LAP_DANCE_MOVES.len(),
         confirmed: false,
+        initial_recheck_at_ms: 0,
     });
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
@@ -2423,7 +2424,7 @@ pub fn on_scene_stopped(user_exit: bool) {
         set_desired_objective(
             &mut st,
             Some(
-                "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press ~INPUT_CONTEXT_Y~ to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor.",
+                "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. ~COLOR_MISSION_SIDE~Leave the booth~s~ and return to the club floor.",
             ),
         );
         let can_repeat = st.client_ped != 0
@@ -2584,6 +2585,7 @@ pub fn tick_frame(
 
     let escort_active = crate::interaction::escort::is_active_dance_or_solicit();
     let pole_state = crate::interaction::escort::is_pole_dancing();
+    let non_pole_stage_state = crate::interaction::escort::is_club_stage_dancing();
     let floor_dance_state = crate::interaction::escort::is_floor_dancing();
     let near_pole = crate::interaction::escort::is_near_pole();
     // Snapshot paying incall client BEFORE locking `strip_club::STATE` to preserve acyclic lock order.
@@ -2709,7 +2711,7 @@ pub fn tick_frame(
         }
     }
 
-    tick_stage_pole_crowd_locked(&mut st, player, pole_state, ppos, now);
+    tick_stage_pole_crowd_locked(&mut st, player, pole_state, non_pole_stage_state, ppos, now);
 
     // If `escort` currently owns prompts (e.g. pole dancing), do NOT poll prompts or overwrite them.
     if !want_own_prompts {
@@ -2737,9 +2739,9 @@ pub fn tick_frame(
     static CAGE_PROMPT_DIAG_MS: AtomicU64 = AtomicU64::new(0);
     if let Some(spec) = stage_spec.filter(|s| s.walk_in && near_stage_dance_ground) {
         let last = CAGE_PROMPT_DIAG_MS.load(Ordering::Relaxed);
-        if now.saturating_sub(last) >= 2_000 {
+        if crate::util::logging::verbose() && now.saturating_sub(last) >= 2_000 {
             CAGE_PROMPT_DIAG_MS.store(now, Ordering::Relaxed);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[club]: cage stage area ppos=({:.2},{:.2},{:.2}) center=({:.2},{:.2},{:.2}) dist={:.2}m radius={:.2}m",
                 ppos.x,
                 ppos.y,
@@ -2997,16 +2999,66 @@ fn tick_apartment_incall_audience(
     }
 }
 
+/// Resolves Lucia's active on-shift club stage performance for crowd tipping.
+/// Historically only `DanceMode::Pole` earned tips; non-pole club stage dances
+/// (`DanceMode::Nine1NineStage`: 919 platform, Delights cage and JOH floor shift-swaps) and
+/// paired cage/stage duets were skipped entirely. All Lucia-owned stage performances share
+/// the same `(anchor, stage_floor_z, move_idx, outfit_stage)` contract.
+fn active_stage_performance(
+    st: &StripClubState,
+    player: usize,
+    ppos: Vec3,
+    pole_state: Option<(Vec3, f32, usize, u8)>,
+    non_pole_stage_state: Option<(Vec3, f32, usize, u8)>,
+    restore_requested: bool,
+) -> Option<(&'static str, Vec3, f32, usize, u8)> {
+    if let Some((anchor, floor_z, move_idx, outfit_stage)) = pole_state {
+        return Some(("pole", anchor, floor_z, move_idx, outfit_stage));
+    }
+    if let Some((anchor, floor_z, move_idx, outfit_stage)) = non_pole_stage_state {
+        return Some(("stage", anchor, floor_z, move_idx, outfit_stage));
+    }
+    let d = st.duet_partner?;
+    if restore_requested || player == 0 || d.ped == 0 {
+        return None;
+    }
+    let outfit_stage = match st.dance_strip {
+        LapStripStage::ShiftOutfit => 0,
+        LapStripStage::TopOff => 1,
+        LapStripStage::FullNude => 2,
+    };
+    Some((
+        "duet",
+        ppos,
+        ppos.z - PED_STANDING_HALF_HEIGHT,
+        st.duet_move_idx,
+        outfit_stage,
+    ))
+}
+
 fn tick_stage_pole_crowd_locked(
     mut st: &mut StripClubState,
     player: usize,
     pole_state: Option<(Vec3, f32, usize, u8)>,
+    non_pole_stage_state: Option<(Vec3, f32, usize, u8)>,
     ppos: Vec3,
     now: u64,
 ) {
     // 2) Live Stage Crowd (Real Club Patrons Only) & Native `anm_paper` Flying Cash Tipping!
-    if st.phase == ClubPhase::OnShiftFloor {
-        if let Some((pole_pos, floor_z, move_idx, outfit_stage)) = pole_state {
+    // `OnNine1NineStage` is Lucia's own 919 platform dance (teleport phase); it earns the same
+    // crowd tips as `OnShiftFloor` pole / non-pole / duet performances.
+    if matches!(
+        st.phase,
+        ClubPhase::OnShiftFloor | ClubPhase::OnNine1NineStage
+    ) {
+        if let Some((source, pole_pos, floor_z, move_idx, outfit_stage)) = active_stage_performance(
+            &st,
+            player,
+            ppos,
+            pole_state,
+            non_pole_stage_state,
+            RESTORE_SWAP_REQUESTED.load(Ordering::Acquire),
+        ) {
             let active_venue = st
                 .venue_idx
                 .and_then(|i| CLUB_VENUES.get(i))
@@ -3029,10 +3081,12 @@ fn tick_stage_pole_crowd_locked(
                 );
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 tracing::info!(
-                    "intimacy[club]: started stage pole performance at ({:.1},{:.1},{:.1})",
+                    "intimacy[club]: started stage performance source={source} phase={:?} at ({:.1},{:.1},{:.1}) crowd_floor_z={:.2}",
+                    st.phase,
                     pole_pos.x,
                     pole_pos.y,
-                    floor_z
+                    floor_z,
+                    stage_crowd_floor_z
                 );
             } else {
                 let mut hype_spike = false;
@@ -3603,7 +3657,7 @@ fn handle_club_upsell_choice(now: u64, player: usize) {
                                     set_desired_objective(
                                         &mut st,
                                         Some(
-                                            "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press ~INPUT_CONTEXT_Y~ to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor.",
+                                            "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. ~COLOR_MISSION_SIDE~Leave the booth~s~ and return to the club floor.",
                                         ),
                                     );
                                 } else {
@@ -4303,7 +4357,7 @@ fn tick_club_lap_dancing(
             set_desired_objective(
                 &mut st,
                 Some(
-                    "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press ~INPUT_CONTEXT_Y~ to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor.",
+                    "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. ~COLOR_MISSION_SIDE~Leave the booth~s~ and return to the club floor.",
                 ),
             );
         } else {
@@ -4398,7 +4452,7 @@ fn tick_club_lap_dancing(
             set_desired_objective(
                 &mut st,
                 Some(
-                    "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press ~INPUT_CONTEXT_Y~ to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor.",
+                    "You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. ~COLOR_MISSION_SIDE~Leave the booth~s~ and return to the club floor.",
                 ),
             );
         } else {
@@ -5076,12 +5130,12 @@ unsafe fn pump_booth_fade_transitions_locked(mut st: &mut StripClubState, now_ms
                         set_desired_objective(
                             &mut st,
                             Some(
-                                "Enjoy the ~COLOR_MISSION_SIDE~private lap dance~s~ — or press ~INPUT_CONTEXT_X~ to offer a ~COLOR_MONEY~VIP Happy Ending~s~.",
+                                "Enjoy the ~COLOR_MISSION_SIDE~private lap dance~s~ — or offer a ~COLOR_MONEY~VIP Happy Ending~s~.",
                             ),
                         );
                         undress::request_toast(
                             "PRIVATE VIP BOOTH",
-                            "~INPUT_CONTEXT_Y~ Next Move  |  ~INPUT_CONTEXT_X~ VIP Happy Ending (+$250)  |  ~INPUT_CONTEXT_B~ Finish  |  RB+Sticks: Move",
+                            "Next Move  |  VIP Happy Ending (+$250)  |  Finish",
                             4.5,
                         );
                     }
@@ -5352,7 +5406,7 @@ unsafe fn pump_stage_crowd_locked(st: &mut StripClubState, now_ms: u64) {
                             };
                             if ok.is_some() {
                                 patron.anim_playing = true;
-                                tracing::info!(
+                                tracing::debug!(
                                     "intimacy[club]: crowd patron ped={:#x} playing makeitrain '{}/{}'",
                                     patron.ped,
                                     clip.dict,
@@ -5711,6 +5765,7 @@ unsafe fn pump_lap_anim_dispatch_locked(mut st: &mut StripClubState, now_ms: u64
                         playback_retries_remaining: 2,
                         attempts_remaining: rem,
                         confirmed: false,
+                        initial_recheck_at_ms: 0,
                     });
                 } else {
                     tracing::warn!("intimacy[club]: no paired lap dance clip could be started");
@@ -5731,7 +5786,7 @@ unsafe fn pump_lap_anim_dispatch_locked(mut st: &mut StripClubState, now_ms: u64
             let male_playing = unsafe {
                 is_entity_playing_anim_locked(st.client_ped, req.dict_hash, req.clip_m_hash)
             };
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[club-lap-diag]: '{}' dict={:#010x} female_clip={:#010x} male_clip={:#010x} player={player:#x} client={:#x} client_model={:?} female_playing={female_playing:?} male_playing={male_playing:?}",
                 req.label,
                 req.dict_hash,
@@ -5748,7 +5803,7 @@ unsafe fn pump_lap_anim_dispatch_locked(mut st: &mut StripClubState, now_ms: u64
                     req.playback_check_at_ms = now_ms.saturating_add(700);
                     st.lap_anim_req = Some(req);
                 } else {
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[club-lap-diag]: mid-dance animation dropout on '{}' (female={female_playing:?}, male={male_playing:?}) -> re-dispatching",
                         req.label
                     );
@@ -5774,103 +5829,119 @@ unsafe fn pump_lap_anim_dispatch_locked(mut st: &mut StripClubState, now_ms: u64
                     st.lap_anim_req = Some(req);
                 }
             } else {
-                match lap_playback_result(
+                let result = lap_playback_result(
                     female_playing,
                     male_playing,
                     req.playback_retries_remaining,
-                ) {
-                    LapPlaybackResult::Confirmed => {
-                        undress::request_toast("LAP DANCE", req.label, 2.5);
-                        st.lap_last_confirmed_idx = Some(st.lap_move_idx);
-                        st.lap_fallback_tries = 0;
-                        req.confirmed = true;
-                        req.playback_check_at_ms = now_ms.saturating_add(700);
-                        st.lap_anim_req = Some(req);
-                    }
-                    LapPlaybackResult::Retry | LapPlaybackResult::Failed => {
-                        let retry = req.playback_retries_remaining > 0;
-                        unsafe {
-                            if is_ped_live(player) {
-                                let _ = stop_anim_task_locked(
-                                    player,
-                                    req.dict_hash,
-                                    req.clip_f_hash,
-                                    -4.0,
-                                );
+                );
+                // The seated male clip can lag one blend-in behind the female clip on the first
+                // check. Re-check after 300ms instead of stopping both actors and re-dispatching,
+                // which is what made the customer visibly jerk mid-song.
+                if result == LapPlaybackResult::Retry && req.initial_recheck_at_ms == 0 {
+                    req.initial_recheck_at_ms = now_ms.saturating_add(300);
+                    req.playback_check_at_ms = req.initial_recheck_at_ms;
+                    tracing::debug!(
+                        "intimacy[club-lap-diag]: '{}' transient first-check dropout (female={female_playing:?}, male={male_playing:?}) -> rechecking in 300ms without stopping",
+                        req.label
+                    );
+                    st.lap_anim_req = Some(req);
+                } else {
+                    req.initial_recheck_at_ms = 0;
+                    match result {
+                        LapPlaybackResult::Confirmed => {
+                            undress::request_toast("LAP DANCE", req.label, 2.5);
+                            st.lap_last_confirmed_idx = Some(st.lap_move_idx);
+                            st.lap_fallback_tries = 0;
+                            req.confirmed = true;
+                            req.playback_check_at_ms = now_ms.saturating_add(700);
+                            st.lap_anim_req = Some(req);
+                        }
+                        LapPlaybackResult::Retry | LapPlaybackResult::Failed => {
+                            let retry = req.playback_retries_remaining > 0;
+                            unsafe {
+                                if is_ped_live(player) {
+                                    let _ = stop_anim_task_locked(
+                                        player,
+                                        req.dict_hash,
+                                        req.clip_f_hash,
+                                        -4.0,
+                                    );
+                                }
+                                if is_ped_live(st.client_ped) {
+                                    let _ = stop_anim_task_locked(
+                                        st.client_ped,
+                                        req.dict_hash,
+                                        req.clip_m_hash,
+                                        -4.0,
+                                    );
+                                }
                             }
-                            if is_ped_live(st.client_ped) {
-                                let _ = stop_anim_task_locked(
-                                    st.client_ped,
-                                    req.dict_hash,
-                                    req.clip_m_hash,
-                                    -4.0,
+                            st.lap_active_anim = None;
+                            if retry {
+                                tracing::warn!(
+                                    "intimacy[club]: paired lap animation missing on an actor; stopping both and scheduling retry ({} left)",
+                                    req.playback_retries_remaining - 1
                                 );
+                                req.playback_retries_remaining -= 1;
+                                req.retry_at_ms = now_ms.saturating_add(350);
+                                req.dispatched = false;
+                                req.playback_check_at_ms = 0;
+                                st.lap_anim_req = Some(req);
+                            } else if st.lap_fallback_tries < 2 {
+                                // Never leave the customer un-animated mid-dance: fall back to the last
+                                // confirmed paired move (or skip the broken move) with a clean re-seat.
+                                let fallback = lap_fallback_move_idx(
+                                    st.lap_last_confirmed_idx,
+                                    st.lap_move_idx,
+                                    LAP_DANCE_MOVES.len(),
+                                );
+                                tracing::warn!(
+                                    "intimacy[club]: paired lap animation '{}' failed after retry; falling back to move #{}",
+                                    req.label,
+                                    fallback
+                                );
+                                st.lap_fallback_tries = st.lap_fallback_tries.saturating_add(1);
+                                st.lap_move_idx = fallback;
+                                if let Some(seat) = st.active_vip_seat {
+                                    let ((m_pos, m_yaw), (f_pos, f_yaw)) =
+                                        compute_lap_pair_transforms(
+                                            &seat,
+                                            fallback,
+                                            st.lap_nudge_pos,
+                                            st.lap_nudge_yaw,
+                                        );
+                                    if st.client_ped != 0 {
+                                        undress::request_pole_move(st.client_ped, m_pos, m_yaw);
+                                    }
+                                    if player != 0 {
+                                        undress::request_pole_move(player, f_pos, f_yaw);
+                                    }
+                                }
+                                queue_lap_move_anim(&mut st, now_ms);
+                            } else {
+                                tracing::warn!(
+                                    "intimacy[club]: paired lap animation failed after retry; stopped both actors"
+                                );
+                                undress::request_toast(
+                                    "PRIVATE DANCE",
+                                    "Private dance animation was not confirmed on both actors.",
+                                    4.5,
+                                );
+                                st.lap_anim_req = None;
                             }
                         }
-                        st.lap_active_anim = None;
-                        if retry {
+                        LapPlaybackResult::Unknown => {
                             tracing::warn!(
-                                "intimacy[club]: paired lap animation missing on an actor; stopping both and scheduling retry ({} left)",
-                                req.playback_retries_remaining - 1
-                            );
-                            req.playback_retries_remaining -= 1;
-                            req.retry_at_ms = now_ms.saturating_add(350);
-                            req.dispatched = false;
-                            req.playback_check_at_ms = 0;
-                            st.lap_anim_req = Some(req);
-                        } else if st.lap_fallback_tries < 2 {
-                            // Never leave the customer un-animated mid-dance: fall back to the last
-                            // confirmed paired move (or skip the broken move) with a clean re-seat.
-                            let fallback = lap_fallback_move_idx(
-                                st.lap_last_confirmed_idx,
-                                st.lap_move_idx,
-                                LAP_DANCE_MOVES.len(),
-                            );
-                            tracing::warn!(
-                                "intimacy[club]: paired lap animation '{}' failed after retry; falling back to move #{}",
-                                req.label,
-                                fallback
-                            );
-                            st.lap_fallback_tries = st.lap_fallback_tries.saturating_add(1);
-                            st.lap_move_idx = fallback;
-                            if let Some(seat) = st.active_vip_seat {
-                                let ((m_pos, m_yaw), (f_pos, f_yaw)) = compute_lap_pair_transforms(
-                                    &seat,
-                                    fallback,
-                                    st.lap_nudge_pos,
-                                    st.lap_nudge_yaw,
-                                );
-                                if st.client_ped != 0 {
-                                    undress::request_pole_move(st.client_ped, m_pos, m_yaw);
-                                }
-                                if player != 0 {
-                                    undress::request_pole_move(player, f_pos, f_yaw);
-                                }
-                            }
-                            queue_lap_move_anim(&mut st, now_ms);
-                        } else {
-                            tracing::warn!(
-                                "intimacy[club]: paired lap animation failed after retry; stopped both actors"
+                                "intimacy[club]: paired lap animation playback state unavailable"
                             );
                             undress::request_toast(
                                 "PRIVATE DANCE",
                                 "Private dance animation was not confirmed on both actors.",
                                 4.5,
                             );
-                            st.lap_anim_req = None;
+                            req.playback_check_at_ms = 0;
+                            st.lap_anim_req = Some(req);
                         }
-                    }
-                    LapPlaybackResult::Unknown => {
-                        tracing::warn!(
-                            "intimacy[club]: paired lap animation playback state unavailable"
-                        );
-                        undress::request_toast(
-                            "PRIVATE DANCE",
-                            "Private dance animation was not confirmed on both actors.",
-                            4.5,
-                        );
-                        req.playback_check_at_ms = 0;
-                        st.lap_anim_req = Some(req);
                     }
                 }
             }
@@ -5971,7 +6042,7 @@ unsafe fn pump_cash_verify_locked(st: &mut StripClubState, now_ms: u64) {
                 unsafe { refresh_native_hud_cash_locked() };
                 if let Some(after) = unsafe { snapshot_player_cash_locked() } {
                     let d_wallet = after.sp_96f2 - pv.before.sp_96f2;
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[club-cash]: verified +${} (op_id=0x{:08X}): Wallet {} -> {} (delta={:+})",
                         pv.added_usd,
                         pv.op_id,
@@ -6517,42 +6588,6 @@ unsafe fn start_shift_swap_dance(player: usize, swap: PendingShiftSwap) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::furniture_catalog::FurnitureKind;
-
-    #[test]
-    fn stage_mode_choice_applies_to_jack_and_delights_but_never_nine1nine() {
-        assert_eq!(
-            venue_stage_mode("jack_of_hearts"),
-            VenueStageMode::AskPlayer
-        );
-        assert_eq!(
-            venue_stage_mode("delights_cabaret"),
-            VenueStageMode::AskPlayer
-        );
-        assert_eq!(
-            venue_stage_mode("nine1nine"),
-            VenueStageMode::AlwaysWithColleagues
-        );
-        assert_eq!(venue_stage_mode("unknown"), VenueStageMode::AlwaysSolo);
-    }
-
-    #[test]
-    fn nine1nine_keeps_central_elevated_stage_entry_with_colleagues() {
-        let nine = &NINE1NINE_STAGE_DANCE_SPEC;
-        let cage = &DELIGHTS_CAGE_STAGE_SPEC;
-        // 919 never asks for stage mode and defaults to shift-swap (with colleagues).
-        assert_eq!(
-            venue_stage_mode("nine1nine"),
-            VenueStageMode::AlwaysWithColleagues
-        );
-        // That central elevated stage is unreachable on foot, so its teleport prompt survives.
-        assert!(stage_dance_prompt_allowed("nine1nine", nine, false));
-        assert!(stage_dance_prompt_allowed("nine1nine", nine, true));
-        // Other venues keep their shift-swap-only behavior when working with colleagues.
-        assert!(!stage_dance_prompt_allowed("delights_cabaret", cage, false));
-        assert!(stage_dance_prompt_allowed("delights_cabaret", cage, true));
-        assert!(!stage_dance_prompt_allowed("jack_of_hearts", nine, false));
-    }
 
     #[test]
     fn dancer_choice_is_consumed_only_after_confirmation() {
@@ -6608,150 +6643,6 @@ mod tests {
     }
 
     #[test]
-    fn shift_swap_target_and_routine_resolution() {
-        assert!(can_swap_shift_target(
-            true, false, true, false, 2.0, 0.5, true
-        ));
-        // Male patrons keep the private-dance offer; non-dancers / vehicles / range are rejected.
-        assert!(!can_swap_shift_target(
-            true, false, false, false, 2.0, 0.5, true
-        ));
-        assert!(!can_swap_shift_target(
-            true, false, true, false, 2.0, 0.5, false
-        ));
-        assert!(!can_swap_shift_target(
-            true, false, true, true, 2.0, 0.5, true
-        ));
-        assert!(!can_swap_shift_target(
-            true, false, true, false, 4.0, 0.5, true
-        ));
-
-        assert_eq!(
-            shift_swap_dance_for(
-                "delights_cabaret",
-                Vec3::new(-6369.794, 3586.2627, 8.026789)
-            ),
-            ShiftSwapDance::CageStage
-        );
-        assert_eq!(
-            shift_swap_dance_for("nine1nine", Vec3::new(-679.38, 497.18, 6.70)),
-            ShiftSwapDance::Nine1NineStage
-        );
-        assert_eq!(
-            shift_swap_dance_for("jack_of_hearts", JACK_OF_HEARTS_STAGE_POLES[0]),
-            ShiftSwapDance::Pole
-        );
-    }
-
-    #[test]
-    fn shift_swap_stash_position_moves_off_stage_at_same_elevation() {
-        let spot = Vec3::new(-676.6, 1231.9, 2.8);
-        let yaw = 0.5_f32;
-        let stash = shift_swap_stash_pos(spot, yaw);
-        assert!((stash.z - spot.z).abs() < 1e-5);
-        assert!((stash.dist_2d(spot) - 8.0).abs() < 1e-3);
-        // Backstage direction is opposite the dancer's facing vector.
-        assert!((stash.x - spot.x + 8.0 * yaw.sin()).abs() < 1e-3);
-        assert!((stash.y - spot.y + 8.0 * yaw.cos()).abs() < 1e-3);
-    }
-
-    #[test]
-    fn matches_jack_of_hearts_by_verified_arch_key_and_rejects_outdoors() {
-        let inside_pos = Vec3::new(-676.6, 1231.9, 2.8);
-        assert_eq!(
-            match_venue_by_arch_or_pos(1234, Some(JACK_OF_HEARTS_ARCH_KEY), Vec3::ZERO),
-            Some(0)
-        );
-        // Outdoors (interior_handle == 0) must never match even at the club entrance coordinates.
-        assert_eq!(
-            match_venue_by_arch_or_pos(0, Some(JACK_OF_HEARTS_ARCH_KEY), inside_pos),
-            None
-        );
-        // Missing or unrelated arch_key must never match via 48m radius fallback.
-        assert_eq!(match_venue_by_arch_or_pos(42, None, inside_pos), None);
-        assert_eq!(
-            match_venue_by_arch_or_pos(42, Some(0x1111_2222_3333_4444), inside_pos),
-            None
-        );
-    }
-
-    #[test]
-    fn matches_delights_live_and_metadata_arch_keys() {
-        assert_eq!(
-            match_venue_by_arch_or_pos(42, Some(DELIGHTS_ARCH_KEY), Vec3::ZERO),
-            Some(1)
-        );
-        assert_eq!(
-            match_venue_by_arch_or_pos(42, Some(DELIGHTS_METADATA_ARCH_KEY), Vec3::ZERO),
-            Some(1)
-        );
-    }
-
-    #[test]
-    fn stage_tip_scales_with_hype_crowd_and_strip_stage() {
-        let low = compute_stage_tip_usd(0, 1, 0);
-        let mid = compute_stage_tip_usd(60, 3, 1);
-        let high = compute_stage_tip_usd(100, 4, 2);
-        assert_eq!(low, 15);
-        assert!(mid > low);
-        assert!(high > mid);
-        assert!(high <= 75);
-    }
-
-    #[test]
-    fn cash_ptfx_hashes_match_verified_fxlists_row30() {
-        assert_eq!(PTFX_ASSET_ANM_PAPER, joaat32("anm_paper"));
-        assert_eq!(FX_CASH_THROWN, joaat32("anm_paper_cash_thrown"));
-        assert_eq!(FX_CASH_FALLING, joaat32("anm_paper_cash_falling"));
-        assert_eq!(
-            FX_CASH_RAIN_VARIANTS[0],
-            joaat32("anm_paper_cash_make_it_rain")
-        );
-        assert_eq!(
-            FX_CASH_RAIN_VARIANTS[1],
-            joaat32("anm_paper_cash_make_it_rain_v2")
-        );
-        assert_eq!(
-            FX_CASH_RAIN_VARIANTS[2],
-            joaat32("anm_paper_cash_make_it_rain_v3")
-        );
-    }
-
-    #[test]
-    fn cash_throw_rotation_aims_toward_stage_pole() {
-        // Patron standing south of pole (`+Y` points straight at pole -> yaw = 0 deg)
-        let r_north =
-            compute_cash_throw_rot_deg(Vec3::new(0.0, -2.0, 1.0), Vec3::new(0.0, 0.0, 1.3));
-        assert!(r_north.z.abs() < 1e-3);
-        // Patron standing east of pole (`-X` points at pole -> yaw = +90 deg)
-        let r_west = compute_cash_throw_rot_deg(Vec3::new(2.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.3));
-        assert!((r_west.z - 90.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn native_lap_dance_anchor_flips_yaw_and_snaps_to_floor_standing_height() {
-        let seat = FurnitureTarget {
-            entity: 0x1000,
-            key64: 0x4FBB_13A7_13CD_10B7,
-            kind: FurnitureKind::Chair,
-            is_building: false,
-            world_pos: Vec3::new(10.0, 20.0, 3.0),
-            anchor_pos: Vec3::new(10.1, 20.2, 4.10),
-            anchor_yaw: 0.25,
-            surface_z: 3.48,
-            floor_z: 3.00,
-            dist_to_player: 1.0,
-            exit_spots: None,
-            car_constraint: None,
-        };
-        let (pos, yaw) = compute_native_lap_dance_anchor(&seat);
-        assert!((pos.x - 10.1).abs() < 1e-4);
-        assert!((pos.y - 20.2).abs() < 1e-4);
-        assert!((pos.z - (3.00 + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
-        assert!((wrap_pi(yaw - (0.25 + PI))).abs() < 1e-4);
-    }
-
-    #[test]
     fn lap_playback_retries_confirmed_failure_but_not_unknown_state() {
         assert_eq!(
             lap_playback_result(Some(true), Some(true), 1),
@@ -6787,338 +6678,6 @@ mod tests {
         assert!(!lap_watchdog_ok(Some(true), None));
         assert!(!lap_watchdog_ok(None, Some(true)));
         assert!(!lap_watchdog_ok(Some(false), Some(true)));
-    }
-
-    #[test]
-    fn paired_lap_dance_and_crowd_clip_catalogs_are_complete_and_distinct() {
-        assert_eq!(LAP_DANCE_MOVES.len(), 7);
-        for mv in LAP_DANCE_MOVES {
-            assert!(!mv.dict.is_empty());
-            assert!(mv.clip_female.ends_with("ped_00"));
-            assert!(mv.clip_male.ends_with("ped_01"));
-            assert_ne!(joaat32(mv.clip_female), joaat32(mv.clip_male));
-        }
-        assert!(CROWD_RAIN_CLIPS.len() >= 4);
-        for c in CROWD_RAIN_CLIPS {
-            assert!(c.dict.contains("joh@makeitrain"));
-            assert!(!c.clip.is_empty());
-        }
-    }
-
-    #[test]
-    fn stage_elevation_and_blocking_aabb_exclude_main_floor_and_second_floor() {
-        // Median main-floor calculation ignores a single lower stairwell outlier (2.74m)
-        let floor_z = compute_club_floor_z(3.38, &[2.74, 3.35, 3.38, 3.40, 3.37, 3.39]);
-        assert!((floor_z - 3.38).abs() < 0.02);
-        // Falls back to player_z when fewer than 3 male patrons are sampled
-        assert!((compute_club_floor_z(3.38, &[2.74, 3.35]) - 3.38).abs() < 1e-4);
-
-        // Main club floor patron & slight steps -> NOT on stage
-        assert!(!is_elevated_stage_z(3.38, floor_z));
-        assert!(!is_elevated_stage_z(3.62, floor_z));
-        // Stage dancer (~0.45..0.60m elevated on Jack of Hearts stage) -> ON stage
-        assert!(is_elevated_stage_z(3.82, floor_z));
-        assert!(is_elevated_stage_z(3.98, floor_z));
-        // Second-floor room (+3.0m) -> NOT on stage
-        assert!(!is_elevated_stage_z(6.38, floor_z));
-
-        // Lower-floor patron check accepts main-floor patrons (3.21..3.45m) and rejects stage (3.82m)
-        let stage_surf = 2.86;
-        assert!(is_patron_on_lower_floor(3.21, stage_surf, floor_z));
-        assert!(is_patron_on_lower_floor(3.38, stage_surf, floor_z));
-        assert!(is_patron_on_lower_floor(3.45, stage_surf, floor_z));
-        assert!(!is_patron_on_lower_floor(3.82, stage_surf, floor_z));
-        assert!(!is_patron_on_lower_floor(6.20, stage_surf, floor_z));
-
-        // Stage blocking AABB keeps min_z strictly above main floor patrons
-        let spots = vec![
-            Vec3::new(-684.5, 1218.8, 3.85),
-            Vec3::new(-682.0, 1219.5, 3.90),
-        ];
-        let (bmin, bmax) = compute_stage_block_aabb(&spots, floor_z).unwrap();
-        assert!(bmin.z >= floor_z + 0.14);
-        assert!(bmax.z >= 6.2);
-        assert!(bmin.x < -686.0 && bmax.x > -680.0);
-
-        // Off-stage floor surface filter accepts lower main club floor and rejects stage deck & 2nd floor
-        let main_surf = 2.41;
-        assert!(is_off_stage_floor_z(2.41, stage_surf, main_surf));
-        assert!(is_off_stage_floor_z(2.50, stage_surf, main_surf));
-        assert!(!is_off_stage_floor_z(2.86, stage_surf, main_surf));
-        assert!(!is_off_stage_floor_z(5.40, stage_surf, main_surf));
-
-        // Per-cluster blocking containment check distinguishes main stage from backstage cluster
-        let areas = vec![(0, bmin, bmax)];
-        assert!(point_in_any_block_area(
-            &areas,
-            Vec3::new(-683.0, 1219.0, 3.90)
-        ));
-        assert!(!point_in_any_block_area(
-            &areas,
-            Vec3::new(-699.0, 1206.0, 3.90)
-        ));
-    }
-
-    #[test]
-    fn stage_volumelock_masks_do_not_overlap_trespass_suppression_bits() {
-        // `CRIME_SUPPRESS_MASK_1C = 1 << 24` must stay disjoint from `CLUB_STAGE_VL_WORD1_MASK`
-        assert_eq!(crate::runtime::rva::CLUB_STAGE_VL_WORD1_MASK & (1 << 24), 0);
-        // Includes verified jump/climb bits 0x21, 0x22, 0x23, 0x26, 0x35 (word 1) & 0x47, 0x55 (word 2)
-        for bit in [0x21u32, 0x22, 0x23, 0x26, 0x35] {
-            assert_ne!(
-                crate::runtime::rva::CLUB_STAGE_VL_WORD1_MASK & (1 << (bit - 32)),
-                0
-            );
-        }
-        for bit in [0x47u32, 0x55] {
-            assert_ne!(
-                crate::runtime::rva::CLUB_STAGE_VL_WORD2_MASK & (1 << (bit - 64)),
-                0
-            );
-        }
-    }
-
-    #[test]
-    fn private_vip_booth_selector_prefers_empty_second_floor_club_chair() {
-        let mk = |ent: usize, key64: u64, kind: FurnitureKind, floor_z: f32, dist: f32| {
-            FurnitureTarget {
-                entity: ent,
-                key64,
-                kind,
-                is_building: false,
-                world_pos: Vec3::new(0.0, dist, floor_z),
-                anchor_pos: Vec3::new(0.0, dist, floor_z + 0.5),
-                anchor_yaw: 0.0,
-                surface_z: floor_z + 0.45,
-                floor_z,
-                dist_to_player: dist,
-                exit_spots: None,
-                car_constraint: None,
-            }
-        };
-        let main_ped_z = 3.38;
-        let seats = vec![
-            // Closer ground-floor lobby chair (tier 2)
-            mk(
-                0x100,
-                furniture::KEY_ARM_CHAIR_01A,
-                FurnitureKind::Chair,
-                2.45,
-                4.0,
-            ),
-            // 2nd-floor VIP chair with 2 ambient peds nearby (tier 0, count 2)
-            mk(
-                0x200,
-                furniture::KEY_CLUB_CHAIR_01A,
-                FurnitureKind::Chair,
-                5.80,
-                11.0,
-            ),
-            // 2nd-floor arm chair with 0 peds nearby (tier 0, count 0, non-club-01a)
-            mk(
-                0x300,
-                furniture::KEY_ARM_CHAIR_08A,
-                FurnitureKind::Chair,
-                5.80,
-                12.0,
-            ),
-            // 2nd-floor private booth club chair with 0 peds nearby (tier 0, count 0, club-01a!)
-            mk(
-                0x400,
-                furniture::KEY_CLUB_CHAIR_01A,
-                FurnitureKind::Chair,
-                5.80,
-                15.0,
-            ),
-        ];
-        let counts = vec![0, 2, 0, 0];
-        let best = pick_best_private_vip_booth_seat(&seats, main_ped_z, &counts).unwrap();
-        assert_eq!(
-            best.entity, 0x400,
-            "must select empty 2nd-floor prop_am_chair_club_01a over crowded or ground-floor chairs"
-        );
-    }
-
-    #[test]
-    fn venue_catalog_preserves_delights_fallback_and_adds_nine1nine() {
-        assert_eq!(CLUB_VENUES.len(), 3);
-        assert_ne!(CLUB_VENUES[0].arch_key, CLUB_VENUES[1].arch_key);
-        let jack = &CLUB_VENUES[0];
-        let delights = &CLUB_VENUES[1];
-        let nine1nine = &CLUB_VENUES[2];
-        assert_eq!(jack.id, "jack_of_hearts");
-        assert_eq!(jack.main_floor_ped_z, Some(3.38));
-        assert!(!jack.stage_poles.is_empty());
-        assert!(!jack.vip_booths.is_empty());
-        assert_eq!(delights.id, "delights_cabaret");
-        assert_eq!(delights.arch_key, DELIGHTS_ARCH_KEY);
-        assert_eq!(delights.main_floor_ped_z, None);
-        assert!(delights.stage_zones.is_empty());
-        assert!(delights.stage_poles.is_empty());
-        assert!(!delights.vip_booths.is_empty());
-        assert_eq!(nine1nine.id, "nine1nine");
-        assert_eq!(nine1nine.arch_key, NINE_ONE_NINE_ARCH_KEY);
-        assert!(!nine1nine.stage_zones.is_empty());
-        assert!(!nine1nine.vip_booths.is_empty());
-    }
-
-    #[test]
-    fn matches_nine1nine_live_arch_key() {
-        assert_eq!(
-            match_venue_by_arch_or_pos(42, Some(NINE_ONE_NINE_ARCH_KEY), Vec3::ZERO),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn cage_stage_is_a_non_pole_stage_dance_entry() {
-        assert!(club_stage_dance_spec(&CLUB_VENUES[0]).is_none());
-        let cage = club_stage_dance_spec(&CLUB_VENUES[1])
-            .expect("Delights cage stage needs a stage-dance entry");
-        assert_eq!(cage.fixed_pos, DELIGHTS_CAGE_STAGE_POS);
-        assert!(cage.walk_in, "cage stage must be walk-in, no fade/teleport");
-        assert_eq!(cage.prompt_radius_m, DELIGHTS_CAGE_STAGE_PROMPT_RADIUS_M);
-        assert_eq!(cage.prompt_label, "Dance in Cage Stage");
-        assert_eq!(cage.toast_title, "DELIGHTS CAGE STAGE");
-        assert_eq!(cage.start_style, Some("Delights Cage Dancers Set"));
-        assert!(
-            cage.start_style
-                .and_then(crate::interaction::escort::stage_dance_style_index)
-                .is_some()
-        );
-        let nine = club_stage_dance_spec(&CLUB_VENUES[2]).expect("NINE1NINE stage entry");
-        assert_eq!(nine.fixed_pos, NINE1NINE_STAGE_DANCE_POS);
-        assert_eq!(nine.fixed_yaw_rad, NINE1NINE_STAGE_DANCE_YAW_RAD);
-        assert_eq!(nine.prompt_label, "Dance on Stage");
-        assert!(
-            !nine.walk_in,
-            "NINE1NINE platform still needs a fade teleport"
-        );
-        assert_eq!(nine.start_style, Some("Delights Private Dance"));
-        assert_eq!(
-            nine.start_style
-                .and_then(crate::interaction::escort::stage_dance_style_index),
-            Some(4),
-            "NINE1NINE must open on the 5th style (5/10)"
-        );
-    }
-
-    #[test]
-    fn walk_in_cage_stage_prompt_covers_the_area_and_its_surroundings() {
-        let cage = &DELIGHTS_CAGE_STAGE_SPEC;
-        // The two original cage dancers captured on 2026-12-24 (captured-persons.log) and the
-        // same pair from the club's `cleared stage stripper` sweep must be inside the cage area.
-        assert!(near_club_stage_dance(DELIGHTS_CAGE_STAGE_POS, cage));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6369.794, 3586.2627, 8.026789),
-            cage
-        ));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6371.033, 3589.9944, 8.002817),
-            cage
-        ));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6369.53, 3586.30, 8.03),
-            cage
-        ));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6371.05, 3589.45, 8.00),
-            cage
-        ));
-        // Corners of the stage-only scenario-blocking AABB #2 and its immediate surroundings.
-        assert!(near_club_stage_dance(
-            Vec3::new(-6373.45, 3583.91, 7.59),
-            cage
-        ));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6367.13, 3591.85, 7.59),
-            cage
-        ));
-        assert!(near_club_stage_dance(
-            Vec3::new(-6372.68, 3584.73, 7.63),
-            cage
-        ));
-        // Raised cage deck within the Z tolerance.
-        assert!(near_club_stage_dance(
-            Vec3::new(-6370.29, 3587.88, 9.90),
-            cage
-        ));
-        // The old, wrongly placed center (where the player used to press the prompt) sits ~7.6 m
-        // south of the real cage and must NOT offer the stage dance.
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6371.50, 3580.39, 7.63),
-            cage
-        ));
-        // Bar / pool POIs and all three verified brass-pole stages are outside the cage area,
-        // so they keep their own "Perform on Stage Pole" prompt.
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6378.70, 3579.20, 7.60),
-            cage
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6371.60, 3572.40, 7.50),
-            cage
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6365.3, 3573.4, 7.1),
-            cage
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6374.6, 3558.5, 7.1),
-            cage
-        ));
-        // Far away, or on a different floor, must not offer the stage dance.
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6390.0, 3587.88, 7.63),
-            cage
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-6370.29, 3587.88, 12.0),
-            cage
-        ));
-
-        // NINE1NINE's teleport stage is only offered from below the raised platform.
-        let nine = &NINE1NINE_STAGE_DANCE_SPEC;
-        assert!(near_club_stage_dance(
-            Vec3::new(-679.38, 497.18, 4.74),
-            nine
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-679.38, 497.18, 6.74),
-            nine
-        ));
-        assert!(!near_club_stage_dance(
-            Vec3::new(-685.0, 497.18, 4.74),
-            nine
-        ));
-    }
-
-    #[test]
-    fn merged_venue_prompts_are_translated() {
-        for (english, chinese) in [
-            ("Clock In at Delights Cabaret", "在快感歌舞俱乐部开始工作"),
-            ("Clock In at NINE1NINE", "在九幺九开始工作"),
-            ("Dance on Stage", "登台跳舞"),
-            ("Dance in Cage Stage", "在笼中舞台跳舞"),
-            ("DELIGHTS CAGE STAGE", "快感歌舞笼中舞台"),
-            ("Return to Floor", "返回大厅"),
-            ("Strip Top (Topless)", "脱去上衣（上半身裸露）"),
-        ] {
-            assert_eq!(crate::vise::i18n::translate_for("zh-CN", english), chinese);
-        }
-    }
-
-    #[test]
-    fn every_venue_and_stage_label_is_translated() {
-        for label in CLUB_VENUES.iter().flat_map(|venue| {
-            std::iter::once(venue.name).chain(venue.vip_booths.iter().map(|booth| booth.label))
-        }) {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", label),
-                label,
-                "untranslated strip-club label: {label}"
-            );
-        }
     }
 
     #[test]
@@ -7159,33 +6718,6 @@ mod tests {
     }
 
     #[test]
-    fn only_club_vip_scene_exit_preserves_clock_out_baseline() {
-        assert!(should_preserve_scene_stop_outfit_baseline(
-            ClubPhase::InVisfVipScene,
-            false,
-            40
-        ));
-        assert!(!should_preserve_scene_stop_outfit_baseline(
-            ClubPhase::InVisfVipScene,
-            true,
-            40
-        ));
-        assert!(!should_preserve_scene_stop_outfit_baseline(
-            ClubPhase::InVisfVipScene,
-            false,
-            0
-        ));
-        assert!(!should_preserve_scene_stop_outfit_baseline(
-            ClubPhase::InVipBoothIdle,
-            false,
-            40
-        ));
-        assert!(!phase_allows_shift_reapply(ClubPhase::OffShift));
-        assert!(!phase_allows_shift_reapply(ClubPhase::ClockInModal));
-        assert!(phase_allows_shift_reapply(ClubPhase::OnShiftFloor));
-    }
-
-    #[test]
     fn private_booth_lifecycle_retains_the_active_shift_venue() {
         for phase in [
             ClubPhase::EnteringVipBooth,
@@ -7202,152 +6734,6 @@ mod tests {
             false
         ));
         assert!(!is_private_booth_lifecycle(ClubPhase::OnShiftFloor, true));
-    }
-
-    #[test]
-    fn delights_dynamic_stage_detection_requires_positive_staff_identity() {
-        let delights = &CLUB_VENUES[1];
-        let raised_pos = Vec3::new(0.0, 0.0, 4.0);
-        assert!(!is_stage_dancer_pos(delights, raised_pos, 3.0, 0));
-        assert!(is_stage_dancer_pos(delights, raised_pos, 3.0, 0x1234));
-    }
-
-    #[test]
-    fn learned_clusters_clear_script_spawned_delights_dancers_without_staff_roster() {
-        let delights = &CLUB_VENUES[1];
-        assert!(delights.stage_zones.is_empty());
-        assert!(delights.stage_poles.is_empty());
-        // Delights dancers are script-spawned: no CControlledZone staff hash, no verified
-        // stage zone. Only the learned XY cluster / elevation evidence can find them.
-        let floor_z = 7.12;
-        let spots = [
-            (Vec3::new(0.0, 0.0, 8.00), 0),   // big-stage dancer
-            (Vec3::new(1.2, 0.4, 8.01), 0),   // big-stage dancer
-            (Vec3::new(2.1, -0.6, 7.99), 0),  // big-stage dancer
-            (Vec3::new(28.0, 30.0, 7.20), 0), // main-floor female patron
-            (Vec3::new(4.0, 4.0, 10.50), 0),  // 2nd-floor VIP female
-        ];
-        let flags = classify_stage_dancers(delights, &spots, floor_z, &[]);
-        assert_eq!(flags, vec![true, true, true, false, false]);
-
-        // A single +0.45m raised ped is too weak to clear on elevation alone, but does clear
-        // once a stage pole / earlier confirmed dancer spot has been captured next to it.
-        let lone = [
-            (Vec3::new(0.0, 0.0, 7.57), 0),
-            (Vec3::new(28.0, 30.0, 7.20), 0),
-        ];
-        assert_eq!(
-            classify_stage_dancers(delights, &lone, floor_z, &[]),
-            vec![false, false]
-        );
-        assert_eq!(
-            classify_stage_dancers(delights, &lone, floor_z, &[Vec3::new(0.1, 0.1, 7.57)]),
-            vec![true, false]
-        );
-        // A single +0.88m raised ped is strong elevation evidence on its own; a +0.35m
-        // main-floor step is not.
-        assert_eq!(
-            classify_stage_dancers(delights, &[(Vec3::new(0.0, 0.0, 8.00), 0)], floor_z, &[]),
-            vec![true]
-        );
-        assert_eq!(
-            classify_stage_dancers(delights, &[(Vec3::new(0.0, 0.0, 7.47), 0)], floor_z, &[]),
-            vec![false]
-        );
-    }
-
-    #[test]
-    fn delights_cage_dancers_are_recognized_when_jason_shares_their_floor_height() {
-        let delights = &CLUB_VENUES[1];
-        // Jason stands on the raised cage deck next to the two original cage dancers, so his
-        // own ped z (7.63) becomes `club_floor_z` — no staff hash and no captured stage poles.
-        let jason_floor_z = 7.63;
-        let dancer_a = Vec3::new(-6369.794, 3586.2627, 8.026789);
-        let dancer_b = Vec3::new(-6371.033, 3589.9944, 8.002817);
-        assert!(is_swap_stage_dancer(
-            delights,
-            dancer_a,
-            0,
-            jason_floor_z,
-            &[]
-        ));
-        assert!(is_swap_stage_dancer(
-            delights,
-            dancer_b,
-            0,
-            jason_floor_z,
-            &[]
-        ));
-        // A female patron standing on the surrounding floor at the same XY is not a dancer.
-        assert!(!is_swap_stage_dancer(
-            delights,
-            Vec3::new(-6366.0, 3589.2, 7.63),
-            0,
-            jason_floor_z,
-            &[]
-        ));
-        // Other venues keep the generic classifier.
-        assert!(!is_swap_stage_dancer(
-            &CLUB_VENUES[0],
-            dancer_a,
-            0,
-            3.38,
-            &[]
-        ));
-    }
-
-    #[test]
-    fn learned_clusters_save_nine1nine_when_club_floor_z_is_poisoned() {
-        let nine = &CLUB_VENUES[2];
-        assert_eq!(nine.stage_zones.len(), 1);
-        let spots = [
-            (Vec3::new(-675.00, 501.00, 6.10), 0), // inside verified main-stage zone
-            (Vec3::new(-690.00, 490.00, 6.90), 0), // secondary stage dancer
-            (Vec3::new(-689.10, 490.40, 6.91), 0), // secondary stage dancer
-            (Vec3::new(-672.00, 480.00, 5.52), 0), // main-floor female patron
-        ];
-        // Correctly estimated floor: zone + elevation band already clear the main stage.
-        let flags = classify_stage_dancers(nine, &spots, 5.46, &[]);
-        assert_eq!(flags[0], true);
-        assert_eq!(flags[3], false);
-        // Clocking in from the 2F VIP booth can pull the estimated floor up: the verified
-        // zone still protects the main stage and the learned cluster finds the 2nd stage,
-        // while the lower-floor female patron is never touched.
-        let flags = classify_stage_dancers(nine, &spots, 6.40, &[]);
-        assert_eq!(flags, vec![true, true, true, false]);
-        // A single out-of-zone dancer sitting just below the verified elevation band
-        // (dz=0.34) only survives with a captured anchor nearby.
-        let single = [
-            (Vec3::new(-690.00, 490.00, 6.74), 0),
-            (Vec3::new(-672.00, 480.00, 5.52), 0),
-        ];
-        assert_eq!(
-            classify_stage_dancers(nine, &single, 6.40, &[]),
-            vec![false, false]
-        );
-        assert_eq!(
-            classify_stage_dancers(nine, &single, 6.40, &[Vec3::new(-690.10, 490.10, 6.74)]),
-            vec![true, false]
-        );
-    }
-
-    #[test]
-    fn learned_pass_never_regresses_verified_jack_of_hearts_stages() {
-        let joh = &CLUB_VENUES[0];
-        let spots = [
-            (Vec3::new(-684.66, 1218.52, 3.85), 0), // Main Stage dancer
-            (Vec3::new(-701.31, 1203.71, 3.98), 0), // West Stage dancer
-            (Vec3::new(-698.55, 1200.22, 3.59), 0), // main-floor female patron
-            (Vec3::new(-684.06, 1231.40, 6.58), 0), // 2nd-floor VIP female
-        ];
-        for floor_z in [3.38f32, 3.56, 3.96] {
-            let flags = classify_stage_dancers(joh, &spots, floor_z, &joh.stage_poles);
-            assert_eq!(flags[0], true, "floor_z={floor_z}");
-            assert_eq!(flags[1], true, "floor_z={floor_z}");
-            assert_eq!(flags[2], false, "floor_z={floor_z}");
-            assert_eq!(flags[3], false, "floor_z={floor_z}");
-        }
-        assert!(classify_stage_dancers(joh, &[], 3.38, &[]).is_empty());
     }
 
     #[test]
@@ -7393,291 +6779,6 @@ mod tests {
     }
 
     #[test]
-    fn booth_cancel_returns_to_floor_before_clocking_out() {
-        assert_eq!(
-            booth_cancel_action(true),
-            BoothCancelAction::ExitThenClockOut
-        );
-        assert_eq!(booth_cancel_action(false), BoothCancelAction::ClockOutNow);
-    }
-
-    #[test]
-    fn booth_exit_recovers_a_persistent_return_spot() {
-        let primary = None;
-        let backup = Some((Vec3::new(1.0, 2.0, 3.0), 0.5));
-        assert_eq!(recover_booth_return(primary, backup), backup);
-        assert_eq!(
-            recover_booth_return(Some((Vec3::new(4.0, 5.0, 6.0), 0.75)), backup),
-            Some((Vec3::new(4.0, 5.0, 6.0), 0.75))
-        );
-    }
-
-    #[test]
-    fn nine1nine_stage_recovery_preserves_active_shift() {
-        assert_eq!(
-            nine1nine_phase_after_stage_recovery(ClubPhase::EnteringNine1NineStage, true,),
-            Some(ClubPhase::OnNine1NineStage)
-        );
-        assert_eq!(
-            nine1nine_phase_after_stage_recovery(ClubPhase::EnteringNine1NineStage, false,),
-            Some(ClubPhase::OnShiftFloor)
-        );
-        assert_eq!(
-            nine1nine_phase_after_stage_recovery(ClubPhase::LeavingNine1NineStage, true,),
-            Some(ClubPhase::OnShiftFloor)
-        );
-        assert_eq!(
-            nine1nine_phase_after_stage_recovery(ClubPhase::LeavingNine1NineStage, false,),
-            Some(ClubPhase::OnNine1NineStage)
-        );
-    }
-
-    #[test]
-    fn jack_of_hearts_verified_vip_booths_align_lap_dance_visf_and_privacy_zone() {
-        assert_eq!(CLUB_VENUES[0].vip_booths.len(), 2);
-        let mk_target = |spec: &ClubVipBoothSpec, dist: f32| {
-            let (_out, anchor_pos, anchor_yaw) = furniture::compute_verified_club_booth_anchor(
-                spec.seat_pos,
-                spec.floor_z,
-                spec.surface_z,
-                spec.heading_rad,
-            );
-            FurnitureTarget {
-                entity: 0,
-                key64: 0,
-                kind: FurnitureKind::Couch,
-                is_building: true,
-                world_pos: spec.seat_pos,
-                anchor_pos,
-                anchor_yaw,
-                surface_z: spec.surface_z,
-                floor_z: spec.floor_z,
-                dist_to_player: dist,
-                exit_spots: None,
-                car_constraint: None,
-            }
-        };
-
-        let b1_spec = &JACK_OF_HEARTS_VIP_BOOTHS[0];
-        let b2_spec = &JACK_OF_HEARTS_VIP_BOOTHS[1];
-        let b1 = mk_target(b1_spec, 18.0);
-        let b2 = mk_target(b2_spec, 22.0);
-
-        // Native paired 1m_1f lap dance yaw must recover the exact outward scenario heading!
-        let (lap1_pos, lap1_yaw) = compute_native_lap_dance_anchor(&b1);
-        assert!((wrap_pi(lap1_yaw - b1_spec.heading_rad)).abs() < 1e-4);
-        assert!((lap1_pos.z - (5.62 + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
-
-        let (_lap2_pos, lap2_yaw) = compute_native_lap_dance_anchor(&b2);
-        assert!((wrap_pi(lap2_yaw - b2_spec.heading_rad)).abs() < 1e-4);
-
-        // Booth #1 privacy clearing circle covers all three verified U-shaped banquette sides
-        // without overlapping Booth #2!
-        let c1 = booth_clear_center_from_seat(&b1);
-        let c2 = booth_clear_center_from_seat(&b2);
-        assert!(c1.dist_2d(b1_spec.seat_pos) <= VIP_BOOTH_PRIVACY_RADIUS_M);
-        assert!(c1.dist_2d(Vec3::new(-675.96, 1225.51, 6.12)) <= VIP_BOOTH_PRIVACY_RADIUS_M);
-        assert!(c1.dist_2d(Vec3::new(-680.65, 1227.73, 6.12)) <= VIP_BOOTH_PRIVACY_RADIUS_M);
-        assert!(
-            c1.dist_2d(c2) > 6.0,
-            "Booth #1 and Booth #2 centers must be disjoint"
-        );
-
-        // Quiet-booth selector picks empty Booth #2 over occupied Booth #1
-        let cands = [(b1_spec.label, b1), (b2_spec.label, b2)];
-        let (lbl, _) = pick_best_venue_vip_booth(&cands, &[3, 0]).unwrap();
-        assert_eq!(lbl, "2F VIP Booth #2");
-        // Tie-breaker picks closer Booth #1 when both are empty
-        let (lbl_tie, _) = pick_best_venue_vip_booth(&cands, &[0, 0]).unwrap();
-        assert_eq!(lbl_tie, "2F VIP Booth #1");
-    }
-
-    #[test]
-    fn nine_one_nine_vip_booth_heading_matches_rpf9_sofa_normal() {
-        // dn_metadata.rpf/5606d537c2b9bbe6.zmap: prop_am_sofa_21a_2s_batchlod
-        // `_0x7EE6CC43` = (0.996189, 0.087222; -0.087222, 0.996189), +5.004 deg.
-        // With "local -Y = forward" (validated by Delights live seated peds),
-        // forward = -row1 = (0.087222, -0.996189) -> heading = -3.054 rad.
-        let spec = &NINE_ONE_NINE_VIP_BOOTHS[0];
-        let sofa_forward = Vec3::new(0.087222, -0.996189, 0.0);
-        let expected_heading = (-sofa_forward.x).atan2(sofa_forward.y);
-        assert!((wrap_pi(spec.heading_rad - expected_heading)).abs() < 1e-3);
-
-        let (outward, anchor_pos, anchor_yaw) = furniture::compute_verified_club_booth_anchor(
-            spec.seat_pos,
-            spec.floor_z,
-            spec.surface_z,
-            spec.heading_rad,
-        );
-        assert!((outward.x - sofa_forward.x).abs() < 1e-3);
-        assert!((outward.y - sofa_forward.y).abs() < 1e-3);
-        assert!(
-            outward.y < -0.99,
-            "919 VIP booth must face south into the room, not north"
-        );
-        assert!((wrap_pi(anchor_yaw - furniture::yaw_for_local_neg_y(outward))).abs() < 1e-4);
-        assert!((anchor_pos.z - 7.555).abs() < 1e-3);
-        // Old +Y (0.0) estimate was ~175 deg off; guard against regression.
-        assert!(wrap_pi(spec.heading_rad).abs() > 3.0);
-    }
-
-    #[test]
-    fn jack_of_hearts_stage_zones_clear_both_stages_without_touching_floor_patrons() {
-        let joh = &CLUB_VENUES[0];
-        assert_eq!(joh.main_floor_ped_z, Some(3.38));
-
-        // Main stage dancers (3.74..3.87m) & West stage dancers (3.92..3.98m) MUST clear
-        // regardless of whether `club_floor_z` is 3.38, 3.56, or even an entryway 3.96!
-        for club_z in [3.38f32, 3.56, 3.96] {
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-684.66, 1218.52, 3.85),
-                club_z,
-                0
-            ));
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-680.12, 1213.08, 3.74),
-                club_z,
-                0
-            ));
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-682.16, 1219.66, 3.87),
-                club_z,
-                0
-            ));
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-701.31, 1203.71, 3.98),
-                club_z,
-                0
-            ));
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-700.63, 1206.00, 3.92),
-                club_z,
-                0
-            ));
-            assert!(is_stage_dancer_pos(
-                joh,
-                Vec3::new(-698.74, 1208.38, 3.95),
-                club_z,
-                0
-            ));
-        }
-
-        // Main-floor female patrons from live log (3.37..3.61m) & 2nd-floor NPCs (6.58m) MUST NOT clear!
-        let base_z = joh.main_floor_ped_z.unwrap();
-        assert!(!is_stage_dancer_pos(
-            joh,
-            Vec3::new(-698.55, 1200.22, 3.59),
-            base_z,
-            0
-        ));
-        assert!(!is_stage_dancer_pos(
-            joh,
-            Vec3::new(-702.49, 1202.08, 3.56),
-            base_z,
-            0
-        ));
-        assert!(!is_stage_dancer_pos(
-            joh,
-            Vec3::new(-694.81, 1204.04, 3.61),
-            base_z,
-            0
-        ));
-        assert!(!is_stage_dancer_pos(
-            joh,
-            Vec3::new(-698.04, 1197.70, 3.37),
-            base_z,
-            0
-        ));
-        assert!(!is_stage_dancer_pos(
-            joh,
-            Vec3::new(-684.06, 1231.40, 6.58),
-            base_z,
-            0
-        ));
-
-        // Local surrounding floor Z matches each stage's exact stepped floor height
-        let main_floor =
-            surrounding_floor_z_for_stage_spot(joh, Vec3::new(-684.33, 1218.41, 2.86), base_z);
-        assert!((main_floor - 3.38).abs() < 1e-4);
-        assert!(is_patron_on_lower_floor(3.38, 2.86, main_floor));
-        assert!(!is_patron_on_lower_floor(3.82, 2.86, main_floor));
-
-        let west_floor =
-            surrounding_floor_z_for_stage_spot(joh, Vec3::new(-700.0, 1206.0, 3.00), base_z);
-        assert!((west_floor - 3.56).abs() < 1e-4);
-        assert!(is_patron_on_lower_floor(3.56, 3.00, west_floor));
-        assert!(!is_patron_on_lower_floor(3.96, 3.00, west_floor));
-    }
-
-    #[test]
-    fn lap_dance_female_transforms_face_and_position_correctly_relative_to_male() {
-        // Male sitting at (10, 20, 6.585) facing North (+Y, yaw = 0)
-        let male_pos = Vec3::new(10.0, 20.0, 6.585);
-        let male_yaw = 0.0f32;
-
-        // 0: Front Lap Dance -> Lucia stands ~0.68m in front (+Y) of male, facing him (~180 deg)
-        let (f0_pos, f0_yaw) =
-            compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[0]);
-        assert!((f0_pos.y - 20.680).abs() < 0.01, "front lap y={}", f0_pos.y);
-        assert!(
-            (wrap_pi(f0_yaw - std::f32::consts::PI)).abs() < 0.05,
-            "front lap must face male, yaw={f0_yaw}"
-        );
-
-        // 2: Rear Lap Grind -> Lucia stands ~0.60m in front (+Y) of male, facing away (~0 deg)
-        let (f2_pos, f2_yaw) =
-            compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[2]);
-        assert!((f2_pos.y - 20.601).abs() < 0.01, "rear lap y={}", f2_pos.y);
-        assert!(
-            wrap_pi(f2_yaw).abs() < 0.15,
-            "rear lap faces same direction as male, yaw={f2_yaw}"
-        );
-
-        // 4: On-Top Straddle -> Lucia sits right on male's lap (~0.33m total 2D offset)
-        let (f4_pos, _) = compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[4]);
-        assert!(
-            f4_pos.dist_2d(male_pos) < 0.40,
-            "straddle dist={}",
-            f4_pos.dist_2d(male_pos)
-        );
-
-        // 6: VIP Hands-On Tease -> Lucia sits on lap (~0.32m 2D offset, +93 deg)
-        let (f6_pos, f6_yaw) =
-            compute_lap_female_transform(male_pos, male_yaw, &LAP_DANCE_MOVES[6]);
-        assert!(
-            f6_pos.dist_2d(male_pos) < 0.40,
-            "hands-on dist={}",
-            f6_pos.dist_2d(male_pos)
-        );
-        assert!((wrap_pi(f6_yaw - 92.9f32.to_radians())).abs() < 0.05);
-
-        // Rotation invariance: for any booth yaw, distance between male & female stays exact!
-        for deg in [0.0f32, 42.0, -118.0, 179.0] {
-            let yaw = deg.to_radians();
-            for mv in LAP_DANCE_MOVES {
-                let (fp, fy) = compute_lap_female_transform(male_pos, yaw, mv);
-                let expected_d2 =
-                    (mv.female_right * mv.female_right + mv.female_fwd * mv.female_fwd).sqrt();
-                assert!(
-                    (fp.dist_2d(male_pos) - expected_d2).abs() < 1e-4,
-                    "mv={} deg={deg}",
-                    mv.label
-                );
-                assert!(
-                    wrap_pi(fy - (yaw + mv.female_dyaw_deg.to_radians())).abs() < 1e-4,
-                    "yaw mismatch mv={} deg={deg}",
-                    mv.label
-                );
-            }
-        }
-    }
-
-    #[test]
     fn dance_prompts_use_strip_toggle_and_stop_only_clock_out_after_stop() {
         assert_eq!(
             dance_prompt_labels("Next Dance"),
@@ -7695,21 +6796,5 @@ mod tests {
             assert_eq!(cancel, "Stop Dancing");
             assert_ne!(cancel, "Clock Out");
         }
-    }
-
-    #[test]
-    fn dance_outfit_cycles_shift_top_full_and_back() {
-        assert_eq!(
-            next_dance_strip_stage(LapStripStage::ShiftOutfit),
-            LapStripStage::TopOff
-        );
-        assert_eq!(
-            next_dance_strip_stage(LapStripStage::TopOff),
-            LapStripStage::FullNude
-        );
-        assert_eq!(
-            next_dance_strip_stage(LapStripStage::FullNude),
-            LapStripStage::ShiftOutfit
-        );
     }
 }

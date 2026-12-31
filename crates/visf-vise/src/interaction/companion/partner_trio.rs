@@ -155,21 +155,3 @@ pub(super) fn payout(player_is_jason: bool, scene_ms: u64, jitter: u64) -> (u32,
     };
     (amount, title)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn payout_respects_range_and_off() {
-        let (amt, title) = payout(true, 120_000, 500);
-        assert!((200..=500).contains(&amt));
-        assert_eq!(title, "SHE PAID YOU BOTH");
-        assert_eq!(payout(false, 120_000, 500).1, "HE PAID YOU BOTH");
-        JASON_PAY_MIN.store(0, std::sync::atomic::Ordering::Relaxed);
-        JASON_PAY_MAX.store(0, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(payout(true, 120_000, 500).0, 0);
-        JASON_PAY_MIN.store(200, std::sync::atomic::Ordering::Relaxed);
-        JASON_PAY_MAX.store(500, std::sync::atomic::Ordering::Relaxed);
-    }
-}

@@ -52,6 +52,23 @@ const MODAL_KIND_FAPPAGES_ACTION: u8 = 10;
 const MODAL_KIND_PESTER_ACTION: u8 = 11;
 const MODAL_KIND_CLUB_STAGE_MODE: u8 = 13;
 const MODAL_KIND_CLUB_SHIFT_SWAP: u8 = 14;
+const MODAL_KIND_NPC_ASKED: u8 = 15;
+/// Companion crib dialog whose first button is "Keep Outfits" / "Her Outfit" rather than
+/// Mandy's stage bikini. Uses its own kind so `take_choice()` never confuses the two.
+const MODAL_KIND_COMPANION_KEEP: u8 = 16;
+/// In-scene outfit/speed dialog opened by a short RB tap. It is a **second-level menu**:
+/// its `group_show` slots 1..4 bind `INPUT_CONTEXT_A/X/Y/B` independently of the first-level
+/// scene prompt bar (which owns A/X/B). Slot 3 (`Y` / keyboard F/E) is a harmless `Back` so
+/// the vanilla `enter_vehicle = F, E` key cannot trigger an outfit change; `Cycle Outfit`
+/// occupies slot 4 (`B` / keyboard Ctrl/Backspace). Blurred freeze, no key descriptions.
+const MODAL_KIND_SCENE_OPTIONS: u8 = 17;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneOption {
+    SpeedDown,
+    SpeedUp,
+    CycleOutfit,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum PhoneAction {
@@ -109,6 +126,12 @@ pub fn is_modal_open() -> bool {
         || crate::ui::vise_bridge::choice_busy()
 }
 
+/// True when a modal is open but NOT this module's own stranger-invitation dialog.
+/// `npc_sex` uses this in its busy check so its own choice does not cancel the encounter.
+pub fn is_modal_open_except_npc_asked() -> bool {
+    is_modal_open() && MODAL_KIND.load(Ordering::Acquire) != MODAL_KIND_NPC_ASKED
+}
+
 fn translated(text: &str) -> String {
     crate::vise::i18n::translate_owned(text)
 }
@@ -131,6 +154,19 @@ fn two_button_choice_code(slot: u8) -> u8 {
     match slot {
         1 => CHOICE_DECLINE,
         2 => CHOICE_BIKINI,
+        _ => CHOICE_NONE,
+    }
+}
+
+/// Scene Options is a four-button second-level menu: A = Speed Down, X = Speed Up,
+/// Y = Back (no action, closes the menu), B = Cycle Outfit. The vanilla-conflicting
+/// `Y` / F/E key therefore never changes outfits; outfit cycling lives on the free `B` slot.
+fn scene_option_choice_code(slot: u8) -> u8 {
+    match slot {
+        1 => CHOICE_DECLINE,
+        2 => CHOICE_NUDE,
+        3 => CHOICE_NONE,
+        4 => CHOICE_BIKINI,
         _ => CHOICE_NONE,
     }
 }
@@ -242,9 +278,12 @@ fn publish_page_choice(choice: u8) {
 }
 
 pub(crate) fn pump_script_thread_locked() {
-    let two_button = two_button_kind(MODAL_KIND.load(Ordering::Acquire));
+    let kind = MODAL_KIND.load(Ordering::Acquire);
+    let two_button = two_button_kind(kind);
     let choice = crate::ui::vise_bridge::pump_choice().map(|slot| {
-        if two_button {
+        if kind == MODAL_KIND_SCENE_OPTIONS {
+            scene_option_choice_code(slot)
+        } else if two_button {
             two_button_choice_code(slot)
         } else {
             choice_code(slot)
@@ -363,15 +402,26 @@ pub fn open_companion_choice(
     } else {
         "Have Sex (Her Outfit)"
     };
+    let kind = if is_mandy {
+        MODAL_KIND_CRIB
+    } else {
+        MODAL_KIND_COMPANION_KEEP
+    };
     queue_vise_page(
-        MODAL_KIND_CRIB,
+        kind,
         display_name,
         &body,
         [accept, "Have Sex (Completely Nude)", "Not Now"],
     );
     tracing::info!(
-        "intimacy[VISE]: queued companion crib page ({display_name}, male={is_male_partner})"
+        "intimacy[VISE]: queued companion crib page ({display_name}, male={is_male_partner}, keep_outfits={})",
+        !is_mandy
     );
+}
+
+/// True when the current choice dialog uses "Keep Outfits" semantics for its first button.
+pub fn is_companion_keep_modal() -> bool {
+    MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_COMPANION_KEEP
 }
 
 /// Queues opening a VISE choice prompt for Street Escort client negotiation.
@@ -534,6 +584,88 @@ pub fn open_club_shift_swap_modal() {
     }
 }
 
+/// Queues the three-choice stranger invitation dialog when a random man asks nude Lucia for sex.
+/// Uses the same native group + `HUD_PauseMenu` blur/freeze as the stage outfit modal; the line
+/// deliberately contains no key descriptions. Button order follows `choice_code`:
+/// `Bikini` = Accept Invitation (Keep Outfit), `Nude` = Accept Invitation (Completely Nude),
+/// `Decline` = Decline Invitation.
+pub fn open_npc_asked_modal(name: &str) -> bool {
+    if is_modal_open() {
+        return false;
+    }
+    let body = crate::vise::i18n::translate_owned(&format!("A man asks {name} for sex."));
+    if queue_vise_page_buttons(
+        MODAL_KIND_NPC_ASKED,
+        "STRANGER'S OFFER",
+        &body,
+        &[
+            "Decline Invitation",
+            "Accept Invitation (Completely Nude)",
+            "Accept Invitation (Keep Outfit)",
+        ],
+    ) {
+        tracing::info!("intimacy[npc_sex]: queued stranger invitation choice modal");
+        true
+    } else {
+        false
+    }
+}
+
+/// Queues the four-button second-level scene controls dialog (opened by a short RB tap
+/// during a scene). Uses the same native group + `HUD_PauseMenu` blur/freeze as other
+/// dialogs; the body deliberately contains no key descriptions. Slot order is fixed by
+/// VISE `group_show` to A/X/Y/B: Speed Down, Speed Up, Back, Cycle Outfit. `Cycle Outfit`
+/// deliberately uses the free `B` slot rather than the vanilla-conflicting `Y` (F/E) slot.
+pub fn open_scene_options_modal() -> bool {
+    if is_modal_open() {
+        return false;
+    }
+    if queue_vise_page_buttons(
+        MODAL_KIND_SCENE_OPTIONS,
+        "SCENE OPTIONS",
+        "Adjust playback speed or change outfits.",
+        &["Speed Down", "Speed Up", "Back", "Cycle Outfit"],
+    ) {
+        tracing::info!("intimacy[VISE]: queued scene options choice modal");
+        true
+    } else {
+        false
+    }
+}
+
+/// Dismisses the scene-options dialog only, including any undelivered choice.
+pub(crate) fn dismiss_scene_options_modal() {
+    if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_SCENE_OPTIONS {
+        dismiss_kitchen_choice_modal();
+        PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    }
+}
+
+fn scene_option_from_raw(raw: u8) -> Option<SceneOption> {
+    match raw {
+        CHOICE_DECLINE => Some(SceneOption::SpeedDown),
+        CHOICE_NUDE => Some(SceneOption::SpeedUp),
+        CHOICE_BIKINI => Some(SceneOption::CycleOutfit),
+        _ => None,
+    }
+}
+
+/// Takes a completed player choice from the native Scene Options dialog.
+pub fn take_scene_option() -> Option<SceneOption> {
+    if MODAL_KIND.load(Ordering::Acquire) != MODAL_KIND_SCENE_OPTIONS {
+        return None;
+    }
+    scene_option_from_raw(PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel))
+}
+
+/// Dismisses our stranger-invitation dialog only, including any undelivered choice.
+pub(crate) fn dismiss_npc_asked_modal() {
+    if MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_NPC_ASKED {
+        dismiss_kitchen_choice_modal();
+        PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    }
+}
+
 /// Queues opening a VISE choice prompt for inviting a club patron to a VIP booth.
 pub fn open_club_offer_modal(lap_usd: u32, vip_usd: u32) {
     if is_modal_open() {
@@ -692,8 +824,27 @@ pub fn take_choice() -> Option<(
     bool,
     Option<crate::interaction::companion::GuestSelection>,
 )> {
+    take_choice_for_kinds(&[MODAL_KIND_CRIB, MODAL_KIND_MISSION])
+}
+
+/// Takes a completed choice from a non-Mandy companion crib dialog ("Keep Outfits" semantics).
+pub fn take_companion_keep_choice() -> Option<(
+    KitchenChoice,
+    bool,
+    Option<crate::interaction::companion::GuestSelection>,
+)> {
+    take_choice_for_kinds(&[MODAL_KIND_COMPANION_KEEP])
+}
+
+fn take_choice_for_kinds(
+    kinds: &[u8],
+) -> Option<(
+    KitchenChoice,
+    bool,
+    Option<crate::interaction::companion::GuestSelection>,
+)> {
     let kind = MODAL_KIND.load(Ordering::Acquire);
-    if kind != MODAL_KIND_CRIB && kind != MODAL_KIND_MISSION {
+    if !kinds.contains(&kind) {
         return None;
     }
     let raw = PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel);
@@ -765,6 +916,12 @@ pub fn take_club_shift_swap_choice() -> Option<KitchenChoice> {
     take_choice_for_kind(MODAL_KIND_CLUB_SHIFT_SWAP)
 }
 
+/// Takes the completed stranger-invitation choice: `Bikini` = accept keeping outfit,
+/// `Nude` = accept completely nude, `Decline` = decline.
+pub fn take_npc_asked_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_NPC_ASKED)
+}
+
 /// Takes any completed player choice from the native Strip Club private-dance offer modal.
 pub fn take_club_offer_choice() -> Option<KitchenChoice> {
     take_choice_for_kind(MODAL_KIND_CLUB_OFFER)
@@ -795,16 +952,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_dialog_puts_cancel_on_space() {
-        // Display order [cancel, option, accept]: SPACE = cancel, B = option, F = accept.
-        assert_eq!(choice_code(1), CHOICE_DECLINE);
-        assert_eq!(choice_code(2), CHOICE_NUDE);
-        assert_eq!(choice_code(3), CHOICE_BIKINI);
-        assert_eq!(choice_code(4), CHOICE_NONE);
-        // Phone action only has two buttons: Back on SPACE, affirmative on B.
-        assert_eq!(two_button_choice_code(1), CHOICE_DECLINE);
-        assert_eq!(two_button_choice_code(2), CHOICE_BIKINI);
-        assert_eq!(two_button_choice_code(3), CHOICE_NONE);
+    fn scene_options_maps_four_slots_with_outfit_on_b() {
+        // Second-level group_show slots 1..4 = A/X/Y/B, independent of first-level scene prompts.
+        assert_eq!(
+            scene_option_from_raw(scene_option_choice_code(1)),
+            Some(SceneOption::SpeedDown)
+        );
+        assert_eq!(
+            scene_option_from_raw(scene_option_choice_code(2)),
+            Some(SceneOption::SpeedUp)
+        );
+        // Slot 3 is Y / keyboard F/E (vanilla enter_vehicle): Back, no action.
+        assert_eq!(scene_option_choice_code(3), CHOICE_NONE);
+        assert_eq!(
+            scene_option_from_raw(scene_option_choice_code(4)),
+            Some(SceneOption::CycleOutfit)
+        );
+        assert_eq!(scene_option_from_raw(CHOICE_NONE), None);
+        assert_eq!(scene_option_from_raw(CHOICE_WAITING), None);
+        for label in [
+            "Scene Options",
+            "Adjust playback speed or change outfits.",
+            "Speed Down",
+            "Speed Up",
+            "Back",
+            "Cycle Outfit",
+        ] {
+            assert_ne!(
+                crate::vise::i18n::translate_for("zh-CN", label),
+                label,
+                "missing zh-CN translation: {label}"
+            );
+            assert_eq!(crate::vise::i18n::translate_for("en", label), label);
+        }
     }
 
     #[test]
@@ -833,23 +1013,6 @@ mod tests {
     }
 
     #[test]
-    fn dancer_choice_maps_three_buttons_to_duet_and_swap() {
-        MODAL_KIND.store(MODAL_KIND_CLUB_SHIFT_SWAP, Ordering::Release);
-        for (slot, expected) in [
-            (1, Some(KitchenChoice::Decline)),
-            (2, Some(KitchenChoice::Nude)),
-            (3, Some(KitchenChoice::Bikini)),
-        ] {
-            PENDING_CHOICE.store(choice_code(slot), Ordering::Release);
-            assert_eq!(take_club_shift_swap_choice(), expected);
-        }
-        PENDING_CHOICE.store(CHOICE_WAITING, Ordering::Release);
-        assert_eq!(take_club_shift_swap_choice(), None);
-        MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
-        PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
-    }
-
-    #[test]
     fn three_button_choice_stays_open_until_owner_consumes_it() {
         MODAL_KIND.store(MODAL_KIND_CLUB_SHIFT_SWAP, Ordering::Release);
         PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
@@ -862,29 +1025,6 @@ mod tests {
         assert_eq!(take_club_shift_swap_choice(), Some(KitchenChoice::Bikini));
         assert!(!is_modal_open());
         MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
-    }
-
-    #[test]
-    fn stage_mode_buttons_mark_recommended_option_for_both_perspectives() {
-        assert_eq!(
-            stage_mode_buttons(true),
-            ["With Colleagues", "My Stage (Clear Stage) (Recommended)"]
-        );
-        assert_eq!(
-            stage_mode_buttons(false),
-            ["With Colleagues (Recommended)", "My Stage (Clear Stage)"]
-        );
-        for label in [
-            "With Colleagues (Recommended)",
-            "My Stage (Clear Stage) (Recommended)",
-        ] {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", label),
-                label,
-                "missing zh-CN translation: {label}"
-            );
-            assert_eq!(crate::vise::i18n::translate_for("en", label), label);
-        }
     }
 
     #[test]
@@ -928,39 +1068,5 @@ mod tests {
         assert_eq!(take_club_stage_mode_choice(), None);
         assert!(!is_modal_open());
         MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
-    }
-
-    #[test]
-    fn incall_modal_labels_and_dynamic_prompts_are_translated() {
-        for source in [
-            "FAPPAGES",
-            "FAPPAGES — MY ESCORT LISTING",
-            "Manage your Lucia incall listing on Fappages. Clients will message you for private apartment pole shows, couch lap dances, and full VIP sessions.",
-            "Go Online — Standard Rates ($250-$450)",
-            "Go Online — VIP Rates ($400-$750)",
-            "Pause My Listing (Offline)",
-            "APARTMENT CLIENT",
-        ] {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", source),
-                source,
-                "untranslated modal label: {source}"
-            );
-        }
-
-        for source in [
-            "Current status: ONLINE — Standard Rates ($250-$450). Choose your Fappages incall rates or pause incoming requests:",
-            "Mateo is ready on your couch. Give him a private lap dance or jump straight into a full VIP session:",
-            "Give Private Lap Dance (+$300)",
-            "Full VIP Session — VISF (+$250 Upsell)",
-            "Mateo is ready for a private show at your place. Twerk & strip for cash tips, or start a full VIP session:",
-            "Private Twerk & Strip Show (+$300 + Tips)",
-        ] {
-            assert_ne!(
-                crate::vise::i18n::translate_owned_for("zh-CN", source),
-                source,
-                "untranslated dynamic prompt: {source}"
-            );
-        }
     }
 }

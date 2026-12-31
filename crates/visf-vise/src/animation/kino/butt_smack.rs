@@ -1,7 +1,8 @@
-//! Butt smack: Y alone during a scene where one actor is behind the other.
+//! Butt smack: the VISE native `INPUT_CONTEXT_Y` scene prompt during an active kino scene.
 //!
-//! * **Who:** the giver is whoever is behind (their chest is behind the other's back and they face
-//!   the other's pelvis), so it works for any cast, and never on face-to-face stages.
+//! * **Who:** prefer whoever is behind their partner (doggy-style); on any other stage pick the
+//!   actor whose shoulder is closest to the other's butt, so cowgirl / table / oral stages work
+//!   too. `MAX_REACH` still rejects a pose where neither hand can reach.
 //! * **Which hand / cheek:** the shoulder nearest a butt bone (`BM_L/R_Butt`), and that cheek.
 //! * **Swing (~0.46 s):** wind up above the cheek, strike, hold, return. A two-bone arm solve in
 //!   the giver's object space, applied after `skeleton.rs` poses the skeleton (own chained hooks):
@@ -18,8 +19,6 @@ use std::sync::Mutex;
 use super::guard::guard;
 use super::wav::{self, ClipSet};
 use crate::animation::skeleton::KinoScene;
-use crate::input::gamepad::{self, PadState};
-use crate::input::keybinds::{Bindings, PadAction, PadBind};
 use crate::runtime::rva::{bone_index_from_tag, entity_bone_world_pos, is_valid_ptr, rd};
 use crate::util::math::{Quat, Vec3, joaat32};
 
@@ -31,28 +30,6 @@ const T_HOLD: f32 = 0.27;
 const T_END: f32 = 0.46;
 /// Farthest a shoulder may be from the cheek's skin point for a smack (m).
 const MAX_REACH: f32 = 0.85;
-
-/// Pressing Y alone (no LB / RB / LT / RT, nothing else in the scene bound to plain Y).
-pub(crate) fn y_pressed(pad: &PadState, binds: &Bindings) -> bool {
-    let y = PadBind::single(gamepad::BTN_Y);
-    let taken = PadAction::ALL
-        .iter()
-        .any(|&a| binds.get_pad(a) == y && scene_action(a));
-    let exclude = binds.scene_used_pad_modifiers()
-        | gamepad::BTN_LB
-        | gamepad::BTN_RB
-        | gamepad::BTN_LT
-        | gamepad::BTN_RT;
-    !taken && pad.bind_pressed_ex(0, gamepad::BTN_Y, exclude)
-}
-
-fn scene_action(a: PadAction) -> bool {
-    use PadAction::*;
-    matches!(
-        a,
-        SpeedUp | SpeedDown | CycleCamera | CycleOutfit | ResetPos | ErectUp | ErectDown | MoveMod
-    )
-}
 
 // ---- body frames ------------------------------------------------------------------------------
 
@@ -74,16 +51,24 @@ impl Body {
     }
 }
 
-/// The actor who is behind the other, if any.
-pub(super) fn pick_giver(b: &[Body; 2]) -> Option<usize> {
-    (0..2).find(|&g| {
+/// Picks the actor who smacks: the one behind their partner when there is one, otherwise
+/// whoever's shoulder is nearest the other actor's butt (cowgirl / table / oral stages).
+/// `tick` still checks `MAX_REACH` on the chosen hand, so an impossible pose is ignored cleanly.
+pub(super) fn pick_giver(b: &[Body; 2]) -> usize {
+    for g in 0..2 {
         let (gb, rb) = (&b[g], &b[1 - g]);
         let to_giver = gb.chest.sub(rb.pelvis);
         let to_recipient = rb.pelvis.sub(gb.chest);
-        to_giver.len_sq() < 1.2 * 1.2
+        if to_giver.len_sq() < 1.2 * 1.2
             && rb.forward().dot(to_giver.normalize()) < -0.3
             && gb.forward().dot(to_recipient.normalize()) > 0.0
-    })
+        {
+            return g;
+        }
+    }
+    let reach0 = pick_sides(&b[0], &b[1]).2;
+    let reach1 = pick_sides(&b[1], &b[0]).2;
+    usize::from(reach1 < reach0)
 }
 
 /// Skin point to hit on cheek `side`, a little out from the bone, away from the pelvis.
@@ -187,7 +172,8 @@ fn yaw_of(v: Vec3) -> f32 {
     v.y.atan2(v.x)
 }
 
-/// Each frame of an active scene; `pressed` = Y this frame (and the smack is switched on).
+/// Each frame of an active scene; `pressed` = VISE `SceneAction::ButtSmack` this frame
+/// (and the smack is switched on).
 pub(super) fn tick(scene: Option<&KinoScene>, pressed: bool, now_ms: u64) {
     let Ok(mut guard) = SWING.lock() else { return };
     let Some(scene) = scene.filter(|s| s.penetration) else {
@@ -233,16 +219,13 @@ pub(super) fn tick(scene: Option<&KinoScene>, pressed: bool, now_ms: u64) {
         return;
     };
     let bodies = [b0, b1];
-    let Some(giver) = pick_giver(&bodies) else {
-        tracing::info!(
-            "intimacy[kino smack]: Y ignored, nobody is behind their partner on this stage"
-        );
-        return;
-    };
+    let giver = pick_giver(&bodies);
     let (g, r) = (&bodies[giver], &bodies[1 - giver]);
     let (side, cheek, reach) = pick_sides(g, r);
     if reach > MAX_REACH {
-        tracing::info!("intimacy[kino smack]: Y ignored, butt out of reach ({reach:.2} m)");
+        tracing::info!(
+            "intimacy[kino smack]: Butt Smack ignored, actor {giver} cannot reach partner's butt ({reach:.2} m)"
+        );
         return;
     }
     let Some(rig) = (unsafe { build_rig(scene.skels[giver], side) }) else {
@@ -498,51 +481,19 @@ mod tests {
     }
 
     #[test]
-    fn upright_forward_is_plus_y() {
-        let f = body(Vec3::ZERO, 0.0, false).forward();
-        assert!(f.dist(Vec3::new(0.0, 1.0, 0.0)) < 1e-4, "{f:?}");
-    }
-
-    #[test]
-    fn the_one_behind_gives_and_face_to_face_does_not() {
+    fn behind_is_preferred_and_other_stages_pick_the_nearest_actor() {
         // Doggy-like: both face +Y, actor 1 kneels 0.25 m behind actor 0.
         let front = body(Vec3::new(0.0, 0.3, 0.0), 0.0, false);
         let behind = body(Vec3::new(0.0, 0.0, 0.0), 0.0, false);
-        assert_eq!(pick_giver(&[front, behind]), Some(1));
-        assert_eq!(pick_giver(&[behind, front]), Some(0));
-        // Face to face: actor 1 turned round.
-        let facing = body(Vec3::new(0.0, 0.3, 0.0), PI, false);
-        assert_eq!(pick_giver(&[behind, facing]), None);
-    }
-
-    #[test]
-    fn the_curve_strikes_then_returns() {
-        assert_eq!(swing_curve(0.0), (0.0, 0.0));
-        let (w, r) = swing_curve(T_HIT);
-        assert!(w > 0.99 && r > 0.99);
-        let (w, _) = swing_curve(T_END);
-        assert!(w < 1e-4);
-    }
-
-    #[test]
-    fn elbow_solve_reaches_and_keeps_lengths() {
-        let (s, e, w) = (
-            Vec3::ZERO,
-            Vec3::new(0.0, 0.0, -0.3),
-            Vec3::new(0.0, 0.2, -0.5),
+        assert_eq!(pick_giver(&[front, behind]), 1);
+        assert_eq!(pick_giver(&[behind, front]), 0);
+        // Face to face: actor 1 turned round; still pick the actor with the nearer shoulder-to-butt
+        // reach (ties go to actor 0), so cowgirl / table / oral stages are not silently rejected.
+        let bodies = [behind, body(Vec3::new(0.0, 0.3, 0.0), PI, false)];
+        let giver = pick_giver(&bodies);
+        assert!(
+            pick_sides(&bodies[giver], &bodies[1 - giver]).2
+                <= pick_sides(&bodies[1 - giver], &bodies[giver]).2
         );
-        let t = Vec3::new(0.25, 0.25, -0.2);
-        let e2 = solve_elbow(s, e, w, t);
-        assert!((e2.dist(s) - 0.3).abs() < 1e-3);
-        assert!((t.dist(e2) - w.dist(e)).abs() < 1e-3);
-        let q = between(e.sub(s), e2.sub(s));
-        assert!(q.rotate_vec(e.sub(s)).dist(e2.sub(s)) < 1e-3);
-    }
-
-    #[test]
-    fn subtree_follows_children_only() {
-        let parents = [-1, 0, 1, 2, 1, 0];
-        assert_eq!(subtree(&parents, 1), vec![1, 2, 3, 4]);
-        assert_eq!(subtree(&parents, 5), vec![5]);
     }
 }

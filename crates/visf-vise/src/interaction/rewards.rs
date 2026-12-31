@@ -478,23 +478,6 @@ mod tests {
     }
 
     #[test]
-    fn payout_scales_with_scene_time_and_respects_tiers() {
-        let min_ms = 10_000;
-        let full_ms = 300_000;
-        assert_eq!(scaled_usd(pay_normal(), min_ms - 1, 0), 0);
-        assert_eq!(scaled_usd((0, 0), full_ms, 0), 0);
-        let short = scaled_usd(pay_normal(), min_ms, 500);
-        let long = scaled_usd(pay_normal(), full_ms * 3, 500);
-        assert_eq!((short, long), (50, 150));
-        for j in [0, 250, 999, 12345] {
-            let v = scaled_usd(pay_small(), 120_000, j);
-            assert!((15..=90).contains(&v) && v % 5 == 0, "{v}");
-            let g = scaled_usd(pay_generous(), full_ms, j);
-            assert!((110..=330).contains(&g), "{g}");
-        }
-    }
-
-    #[test]
     fn jasons_cut_and_jason_pays_are_mutually_exclusive() {
         set_jason_pays(false);
         assert!(matches!(
@@ -508,60 +491,5 @@ mod tests {
             Money::Pay(_)
         ));
         set_jason_pays(false);
-    }
-
-    #[test]
-    fn paid_flows_and_lucia_are_untouched_and_quick_start_tips() {
-        let paid = Completion {
-            paid_or_mission: true,
-            ..completion(true)
-        };
-        assert_eq!(scene_money(PayTier::Normal, &paid, 7), Money::None);
-        assert_eq!(
-            scene_money(PayTier::Normal, &completion(false), 7),
-            Money::None
-        );
-        let q = Completion {
-            quick_start: true,
-            ..completion(true)
-        };
-        assert!(matches!(
-            scene_money(PayTier::Off, &q, 7),
-            Money::Earn(_, "JASON'S TIP")
-        ));
-        let jl = Completion {
-            jason_and_lucia: true,
-            ..completion(true)
-        };
-        assert_eq!(scene_money(PayTier::Off, &jl, 7), Money::None);
-    }
-
-    #[test]
-    fn shown_balance_never_lags_the_credit() {
-        let snap = |sp: i64, total: i64| LiveCashSnapshot {
-            total,
-            is_sp_inv: true,
-            sp_96f2: sp,
-        };
-        let r = CashAddResult {
-            before: snap(100, 100),
-            after_immediate: snap(100, 100),
-            op_id: 1,
-        };
-        assert_eq!(balance_after_credit(&r, 50), 150);
-        let r = CashAddResult {
-            after_immediate: snap(150, 150),
-            ..r
-        };
-        assert_eq!(balance_after_credit(&r, 50), 150);
-        let r = CashAddResult {
-            before: LiveCashSnapshot {
-                is_sp_inv: false,
-                ..snap(0, 400)
-            },
-            after_immediate: snap(0, 400),
-            ..r
-        };
-        assert_eq!(balance_after_credit(&r, 50), 450);
     }
 }

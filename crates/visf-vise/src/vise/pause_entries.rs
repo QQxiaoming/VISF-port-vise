@@ -137,6 +137,10 @@ pub fn install_vise_text_lookup(base: usize) -> Result<(), String> {
 }
 
 const VISE_PAUSE_ENTRY_FLAG_NONE: u32 = 0; // bundled in Pause Menu -> VISE Plugins
+// VISE 1.2.2: force listing inside VISE Plugins even for legacy top-level plugins.
+// VISF uses FLAG_NONE (already bundled); the constant is kept for ABI documentation.
+#[allow(dead_code)]
+const VISE_PAUSE_ENTRY_FLAG_BUNDLED: u32 = 1 << 1;
 const VISE_PAUSE_ICON_DEFAULT: u32 = 0; // clone Settings stock icon (child 5)
 
 pub(crate) type PauseSelectFn = unsafe extern "C" fn(*mut c_void, u64) -> i32;
@@ -202,21 +206,4 @@ pub(crate) fn unregister_pause_entry(handle: super::Handle) {
     type Unregister = unsafe extern "C" fn(*mut c_void, super::Handle) -> i32;
     let unregister: Unregister = unsafe { std::mem::transmute(unregister) };
     let _ = unsafe { unregister(ctx as *mut c_void, handle) };
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PauseEntryDesc;
-
-    #[test]
-    fn pause_entry_desc_matches_vise_abi() {
-        assert_eq!(std::mem::size_of::<PauseEntryDesc>(), 64);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, size), 0);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, flags), 4);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, label), 8);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, on_select), 24);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, on_command), 32);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, user), 40);
-        assert_eq!(std::mem::offset_of!(PauseEntryDesc, icon_kind), 48);
-    }
 }

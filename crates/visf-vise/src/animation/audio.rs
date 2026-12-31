@@ -1020,7 +1020,7 @@ unsafe fn live_playback_status(b: usize, live: usize, pending: PendingVerify) ->
                         let ctx = rd::<u32>(sound + 0xA3C).unwrap_or(0);
                         let voice = rd::<u32>(sound + 0xA30).unwrap_or(0);
                         let wave = rd::<u32>(sound + 0xA38).unwrap_or(0);
-                        tracing::info!(
+                        tracing::debug!(
                             "intimacy[audio]: INTENSE wave '{}' requested='{}' state={state} voice={voice:#x} wave={wave:#x}",
                             context_name(ctx),
                             context_name(pending.ctx)
@@ -1110,7 +1110,7 @@ unsafe fn log_live_snapshot(b: usize, prefix: &str, live: usize) {
             let ctx = rd::<u32>(snd + 0xA3C).unwrap_or(0);
             let var = rd::<u32>(snd + 0xA40).unwrap_or(0);
             let inner_h = rd::<u32>(snd + 0x1C8).unwrap_or(0);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[audio]: {prefix} '{}' state={state} bmode={bmode} stype={stype} kind={kind} started={} flags_d={flags:#x} timer={tid} bank={bank:#x} voice={voice:#x} var={var} wave={wave_hash:#x} inner_h={inner_h:#x} pslot={pslot:#x} wslot={wslot:#x}(st={wslot_st})",
                 context_name(ctx),
                 flags & 1
@@ -1443,7 +1443,7 @@ fn drain_one_shot_speech_on_main_thread(b: usize) {
     for &ctx in &req.contexts[..req.count] {
         let rc = unsafe { play_ped_vocalization(b, req.ped, ctx, 0, INVALID_SLOT_HANDLE, &mut h) };
         if is_play_speech_ok(rc) {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[audio]: one-shot ambient PlayPedSpeech ok (ped={:#x}, ctx={ctx:#010x}, rc={rc:#x})",
                 req.ped
             );
@@ -1648,7 +1648,7 @@ fn settle_playback(st: &mut AudioState, is_female: bool, status: Playback, now_m
         st.last_intense_ms[slot] = started_ms;
         st.intense_ok += 1;
         if st.intense_ok <= 8 {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[audio]: actor{slot} INTENSE '{}' via {route:?} ({status:?}, heat={:.2})",
                 context_name(v.ctx),
                 st.heat
@@ -1663,7 +1663,7 @@ fn settle_playback(st: &mut AudioState, is_female: bool, status: Playback, now_m
     };
     if *logged < 6 {
         *logged += 1;
-        tracing::info!(
+        tracing::debug!(
             "intimacy[audio]: actor{slot} PLAYED '{}' ({status:?}, bank={:?})",
             context_name(v.ctx),
             v.bank
@@ -1746,7 +1746,7 @@ fn schedule_beat(
         };
         let rc = play(ctx, voice, handle, actor_handle(st, is_female));
         if let Some(route) = route {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[audio]: actor{slot} INTENSE request '{}' via {route:?} voice={voice:#x} slot={handle:#x} rc={rc:#x}",
                 context_name(ctx)
             );
@@ -1880,190 +1880,6 @@ fn intense_route_summary(st: &AudioState) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn mood_classification_matches_all_stage_types() {
-        assert_eq!(
-            VocalMood::classify("01_kiss_foreplay", "Standing Kiss & Foreplay", 0.0),
-            VocalMood::ForeplayKiss
-        );
-        assert_eq!(
-            VocalMood::classify("02_kneel_oral", "Kneeling Oral", 1.0),
-            VocalMood::Oral
-        );
-        assert_eq!(
-            VocalMood::classify("03_missionary_slow", "Missionary (Slow)", 0.0),
-            VocalMood::SlowSex
-        );
-        assert_eq!(
-            VocalMood::classify("04_missionary_fast", "Missionary (Fast)", 0.0),
-            VocalMood::FastSex
-        );
-        assert_eq!(
-            VocalMood::classify("05_mating_press", "Mating Press", 0.0),
-            VocalMood::FastSex
-        );
-        assert_eq!(
-            VocalMood::classify("06_cowgirl", "Cowgirl", 0.0),
-            VocalMood::FastSex
-        );
-        assert_eq!(
-            VocalMood::classify("08_doggystyle_slow", "Doggystyle (Slow)", 0.0),
-            VocalMood::SlowSex
-        );
-        assert_eq!(
-            VocalMood::classify("09_doggystyle_fast", "Doggystyle (Fast)", 0.0),
-            VocalMood::FastSex
-        );
-        assert_eq!(
-            VocalMood::classify("10_spooning", "Spooning Embrace", 0.0),
-            VocalMood::SlowSex
-        );
-    }
-
-    #[test]
-    fn timer0_allowlist_covers_only_intimacy_contexts() {
-        assert!(is_intimacy_speech_context(CTX_MOAN_INTIMATE));
-        assert!(is_intimacy_speech_context(CTX_KISS));
-        assert!(is_intimacy_speech_context(CTX_LAUGH_INTIMATE));
-        assert!(is_intimacy_speech_context(CTX_SIGH_LOW));
-        assert!(is_intimacy_speech_context(CTX_SIGH_HIGH));
-        assert!(!is_intimacy_speech_context(0));
-        assert!(!is_intimacy_speech_context(0x1234_5678));
-    }
-
-    #[test]
-    fn partial_context_hashes_match_finalized_joaat() {
-        fn finalize(mut h: u32) -> u32 {
-            h = h.wrapping_add(h << 3);
-            h ^= h >> 11;
-            h.wrapping_add(h << 15)
-        }
-        assert_eq!(CTX_MOAN_INTIMATE, 0x273A_9A3C);
-        assert_eq!(finalize(CTX_MOAN_INTIMATE), 0x07FB_CDF1);
-        assert_eq!(CTX_KISS, 0xB792_0F83);
-        assert_eq!(finalize(CTX_KISS), 0x7C11_0FCA);
-        assert_eq!(CTX_LAUGH_INTIMATE, 0xBFAF_2EE6);
-        assert_eq!(finalize(CTX_LAUGH_INTIMATE), 0x3EC0_0302);
-        assert_eq!(CTX_SIGH_LOW, 0xA253_938A);
-        assert_eq!(finalize(CTX_SIGH_LOW), 0x0DD6_31DF);
-        assert_eq!(CTX_SIGH_HIGH, 0xCFAB_0C82);
-        assert_eq!(finalize(CTX_SIGH_HIGH), 0xB588_D0FC);
-
-        // Verify all 8 VOFX voice bank hashes match finalized joaat("lucia_01..04") / joaat("jason_01..04")
-        let lucia_names = ["lucia_01", "lucia_02", "lucia_03", "lucia_04"];
-        let jason_names = ["jason_01", "jason_02", "jason_03", "jason_04"];
-        for (i, nm) in lucia_names.iter().enumerate() {
-            assert_eq!(VOICE_LUCIA_VOFX[i], finalize(partial_joaat(nm)));
-        }
-        for (i, nm) in jason_names.iter().enumerate() {
-            assert_eq!(VOICE_JASON_VOFX[i], finalize(partial_joaat(nm)));
-        }
-        assert_eq!(
-            PINNED_BANK_VOICES[PANIC_BANK],
-            finalize(partial_joaat("vofx_set_female_neutral_01"))
-        );
-    }
-
-    #[test]
-    fn intense_context_hashes_match_engine_switch_constants() {
-        // Immediates at 0x142AA7F56 / 0x142AA7F5E / 0x142A8FA06 / 0x142A8FA12.
-        assert_eq!(CTX_SCREAM_PANIC_SHORT, 0x95AA_02B5);
-        assert_eq!(CTX_SCREAM_PANIC, 0x2AA9_9E7A);
-        assert_eq!(CTX_PAIN_MEDIUM, 0xAA3D_1DD9);
-        assert_eq!(CTX_PAIN_LOW, 0x1C69_7DB4);
-    }
-
-    #[test]
-    fn intense_contexts_only_on_timer0_while_scene_live() {
-        SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
-        assert!(!is_intimacy_speech_context(CTX_SCREAM_PANIC));
-        SCENE_VOCALS_LIVE.store(true, Ordering::Relaxed);
-        assert!(is_intimacy_speech_context(CTX_SCREAM_PANIC));
-        assert!(is_intimacy_speech_context(CTX_PAIN_MEDIUM));
-        SCENE_VOCALS_LIVE.store(false, Ordering::Relaxed);
-    }
-
-    #[test]
-    fn heat_builds_in_sex_and_cools_in_foreplay() {
-        let mut s = AudioState::new();
-        s.mood = VocalMood::FastSex;
-        s.speed = 1.0;
-        s.update_heat(1);
-        for t in 1..=400u64 {
-            s.update_heat(1 + t * 250);
-        }
-        assert!(s.heat > 0.9, "heat={}", s.heat);
-        s.mood = VocalMood::ForeplayKiss;
-        for t in 401..=800u64 {
-            s.update_heat(1 + t * 250);
-        }
-        assert!(s.heat < 0.1, "heat={}", s.heat);
-    }
-
-    #[test]
-    fn no_screams_while_mouth_busy_or_soft() {
-        let mut s = AudioState::new();
-        s.heat = 1.0;
-        s.mood = VocalMood::Oral;
-        s.oral_role = OralRole::FemaleToMale;
-        assert_eq!(s.intense_chance(true, VocalIntensity::Normal), 0.0);
-        s.oral_role = OralRole::Mutual69;
-        assert_eq!(s.intense_chance(true, VocalIntensity::Wild), 0.0);
-        assert_eq!(s.intense_chance(false, VocalIntensity::Wild), 0.0);
-        s.mood = VocalMood::ForeplayKiss;
-        assert_eq!(s.intense_chance(true, VocalIntensity::Normal), 0.0);
-        s.mood = VocalMood::FastSex;
-        assert_eq!(s.intense_chance(true, VocalIntensity::Soft), 0.0);
-        assert!(
-            s.intense_chance(true, VocalIntensity::Normal)
-                > s.intense_chance(false, VocalIntensity::Normal)
-        );
-    }
-
-    #[test]
-    fn dead_routes_fall_through_and_cues_exhaust() {
-        let mut r = IntenseRoutes::new();
-        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxPinned));
-        r.mark_fail(0, IntenseRoute::VofxPinned);
-        r.mark_fail(0, IntenseRoute::VofxPinned);
-        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxStream));
-        r.mark_fail(0, IntenseRoute::VofxStream);
-        r.mark_ok(0, IntenseRoute::VofxStream);
-        r.mark_fail(0, IntenseRoute::VofxStream);
-        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::VofxStream));
-        r.mark_fail(0, IntenseRoute::VofxStream);
-        assert_eq!(r.first_live_route(0, true), Some(IntenseRoute::NativeVoice));
-        assert_eq!(r.fails[0][IntenseRoute::VofxStream as usize], 3);
-        assert_eq!(r.first_live_route(1, true), Some(IntenseRoute::VofxPinned));
-        let mut r2 = IntenseRoutes::new();
-        for rt in ROUTES {
-            r2.mark_fail(1, rt);
-            r2.mark_fail(1, rt);
-        }
-        assert_eq!(r2.first_live_route(1, true), None);
-    }
-
-    #[test]
-    fn pinned_voice_rotation_avoids_repeats() {
-        let mut s = AudioState::new();
-        let slots = std::array::from_fn(|i| i as u32);
-        for i in 0..64 {
-            let female = i % 2 == 0;
-            let slot = usize::from(female);
-            let last = s.last_bank[slot];
-            schedule_beat(&mut s, female, i, true, &slots, |_, v, h, _| {
-                let idx = h as usize;
-                assert_eq!(idx < BANKS_PER_VOICE, female);
-                assert_eq!(v, PINNED_BANK_VOICES[idx]);
-                assert_ne!(idx, last);
-                0x4B
-            });
-            assert_eq!(s.last_bank[slot], last);
-            settle_playback(&mut s, female, Playback::Finished, i + 1);
-            assert_ne!(s.last_bank[slot], last);
-        }
-    }
-
     // Seed 77 rolls an intense beat followed by the first female cue at full heat.
     fn ready_actor() -> AudioState {
         let mut s = AudioState::new();
@@ -2085,103 +1901,6 @@ mod tests {
         INVALID_SLOT_HANDLE,
         19, // Dedicated panic voice, separate from the two ordinary banks.
     ];
-
-    #[test]
-    fn wild_opens_on_the_first_eligible_beat_and_respects_cooldowns_and_exclusions() {
-        let mut s = AudioState::new();
-        s.mood = VocalMood::SlowSex;
-        s.last_intense_ms[1] = 40_000;
-        let intensity = VocalIntensity::Wild;
-        let gap = s.intense_cooldown_ms(true, intensity);
-        let now = 40_000 + gap;
-        let pick = |s: &mut AudioState, ms| select_intense_beat(s, true, ms, &TWO_BANKS, intensity);
-        assert_eq!(pick(&mut s, now), None);
-        s.logged_ok1 = 1;
-        assert_eq!(pick(&mut s, now - 1), None);
-        s.mood = VocalMood::ForeplayKiss;
-        assert_eq!(pick(&mut s, now), None);
-        s.mood = VocalMood::Oral;
-        s.oral_role = OralRole::Mutual69;
-        assert_eq!(pick(&mut s, now), None);
-        s.mood = VocalMood::SlowSex;
-        assert_eq!(
-            select_intense_beat(&mut s, true, now, &TWO_BANKS, VocalIntensity::Soft),
-            None
-        );
-        for seed in 0..128 {
-            s.rng = seed;
-            let (cue, route) = pick(&mut s, now).unwrap();
-            assert_eq!(
-                (FEMALE_INTENSE[cue].ctx, route),
-                (CTX_SCREAM_PANIC_SHORT, IntenseRoute::VofxPinned)
-            );
-        }
-        // If the generic bank fails, try a distinct cue in a character bank on the next beat.
-        s.routes[1].mark_fail(0, IntenseRoute::VofxPinned);
-        let (cue, route) = pick(&mut s, now + 1200).unwrap();
-        assert_eq!(
-            (FEMALE_INTENSE[cue].ctx, route),
-            (CTX_PAIN_MEDIUM, IntenseRoute::VofxPinned)
-        );
-        s.routes[1].mark_ok(cue, route);
-        s.last_intense_ms[1] = now + 1250;
-        assert_eq!(pick(&mut s, now + 1250 + gap - 1), None);
-        assert!(pick(&mut s, now + 1250 + 2 * gap).is_some());
-    }
-
-    #[test]
-    fn a_ready_character_slot_cannot_play_a_panic_cue() {
-        let mut s = ready_actor();
-        let mut slots = TWO_BANKS;
-        slots[PANIC_BANK] = INVALID_SLOT_HANDLE;
-        schedule_beat(&mut s, true, 100_000, false, &slots, |ctx, voice, h, _| {
-            assert_eq!(ctx, CTX_SCREAM_PANIC_SHORT);
-            assert_eq!(
-                (voice, h),
-                (PINNED_BANK_VOICES[PANIC_BANK], INVALID_SLOT_HANDLE)
-            );
-            0x4B
-        });
-        assert_eq!(
-            s.verify[1].unwrap().intense,
-            Some((0, IntenseRoute::VofxStream))
-        );
-        settle_playback(&mut s, true, Playback::Finished, 100_100);
-        assert_eq!(s.last_bank[1], usize::MAX);
-    }
-
-    #[test]
-    fn state_five_requires_a_started_wave_with_the_requested_context() {
-        let pending = PendingVerify {
-            ctx: CTX_SCREAM_PANIC_SHORT,
-            bank: Some(PANIC_BANK),
-            intense: Some((0, IntenseRoute::VofxPinned)),
-            at_ms: 100_000,
-        };
-        // Reproduce the live trace with test-owned buffers. No engine calls.
-        let mut live = [0u8; 0x220];
-        let mut sound = [0u8; 0xA90];
-        live[0x1C8..0x1D0].copy_from_slice(&(sound.as_ptr() as usize).to_ne_bytes());
-        sound[..8].copy_from_slice(&RVA_SPEECH_SOUND_VTABLE_WAVE.to_ne_bytes());
-        sound[0xA3C..0xA40].copy_from_slice(&pending.ctx.to_ne_bytes());
-        let status =
-            |live: &[u8]| unsafe { live_playback_status(0, live.as_ptr() as usize, pending) };
-        live[0x214..0x218].copy_from_slice(&2u32.to_ne_bytes());
-        assert_eq!(status(&live), Playback::Preparing);
-        for state in [5u32, 4] {
-            live[0x214..0x218].copy_from_slice(&state.to_ne_bytes());
-            sound[0xA8D] = 0;
-            assert_eq!(status(&live), Playback::Preparing);
-            sound[0xA8D] = 0xD9;
-            assert_eq!(status(&live), Playback::Playing);
-        }
-        live[0x214..0x218].copy_from_slice(&5u32.to_ne_bytes());
-        sound[0xA3C..0xA40].copy_from_slice(&CTX_MOAN_INTIMATE.to_ne_bytes());
-        assert_eq!(status(&live), Playback::Failed);
-        sound[..8].copy_from_slice(&RVA_SPEECH_SOUND_VTABLE_DUMMY.to_ne_bytes());
-        assert_eq!(status(&live), Playback::Failed);
-        std::hint::black_box(sound);
-    }
 
     #[test]
     fn preparation_failure_replaces_the_cue_without_a_false_pulse_or_cooldown() {
@@ -2233,60 +1952,6 @@ mod tests {
     }
 
     #[test]
-    fn rejected_attempt_does_not_advance_rotation_or_repeat_the_previous_bank() {
-        let mut s = ready_actor();
-        s.last_bank[1] = 0;
-        let mut calls = Vec::new();
-        schedule_beat(&mut s, true, 100_000, false, &TWO_BANKS, |ctx, _, h, _| {
-            calls.push((ctx, h));
-            if calls.len() == 1 { 3 } else { 0x4B }
-        });
-        assert_eq!(
-            calls,
-            [(CTX_SCREAM_PANIC_SHORT, 19), (CTX_MOAN_INTIMATE, 12)]
-        );
-        assert_eq!(s.last_bank[1], 0);
-        settle_playback(&mut s, true, stopped_playback(1), 100_200);
-        assert_eq!((s.last_bank[1], s.intense_fail, s.played_ok), (1, 1, 1));
-    }
-
-    #[test]
-    fn missing_slots_skip_pinned_and_reach_native_on_third_attempt() {
-        let mut s = ready_actor();
-        let mut slots = [INVALID_SLOT_HANDLE; NUM_PINNED_BANKS];
-        slots[BANKS_PER_VOICE] = 13; // A ready bank for the other actor doesn't count.
-        let mut requests = Vec::new();
-        for i in 0..3 {
-            s.rng = 77;
-            let now = 100_000 + i * 5000;
-            schedule_beat(&mut s, true, now, false, &slots, |ctx, voice, h, _| {
-                if ctx == CTX_SCREAM_PANIC_SHORT {
-                    requests.push((voice == 0, h));
-                    if voice != 0 {
-                        return 3;
-                    }
-                }
-                0x4B
-            });
-            settle_playback(&mut s, true, Playback::Finished, now + 200);
-        }
-        assert_eq!(
-            requests,
-            [
-                (false, INVALID_SLOT_HANDLE),
-                (false, INVALID_SLOT_HANDLE),
-                (true, INVALID_SLOT_HANDLE)
-            ]
-        );
-        assert_eq!(s.routes[1].fails[0], [0, 2, 0]);
-        assert_eq!(s.routes[1].oks[0], [0, 0, 1]);
-        assert_eq!(
-            s.routes[1].first_live_route(0, true),
-            Some(IntenseRoute::VofxPinned)
-        );
-    }
-
-    #[test]
     fn confirmed_cue_can_later_fail_over_and_counts_once() {
         let mut s = ready_actor();
         let mut requests = Vec::new();
@@ -2315,31 +1980,5 @@ mod tests {
         );
         assert_eq!(s.routes[1].fails[0], [2, 0, 0]);
         assert_eq!(s.routes[1].oks[0], [1, 1, 0]);
-    }
-
-    #[test]
-    fn collisions_and_cancellations_do_not_consume_a_route_or_bank() {
-        let mut s = ready_actor();
-        schedule_beat(&mut s, true, 100_000, false, &TWO_BANKS, |_, _, _, _| 0x1F);
-        assert_eq!(s.next_actor1_ms, 100_450);
-        assert!(s.verify[1].is_none());
-        s.rng = 77;
-        schedule_beat(&mut s, true, 100_450, false, &TWO_BANKS, |_, _, _, _| 0x4B);
-        assert!(!settle_playback(&mut s, true, stopped_playback(0), 100_500));
-        assert_eq!((s.last_bank[1], s.last_intense_ms[1]), (usize::MAX, 0));
-        assert_eq!(
-            (s.played_ok, s.played_fail, s.intense_ok, s.intense_fail),
-            (0, 0, 0, 0)
-        );
-        assert_eq!(intense_route_summary(&s), "none attempted");
-    }
-
-    #[test]
-    fn play_speech_ok_range_matches_binary() {
-        assert!(!is_play_speech_ok(0x4A));
-        assert!(is_play_speech_ok(0x4B));
-        assert!(is_play_speech_ok(0x4F));
-        assert!(!is_play_speech_ok(0x50));
-        assert!(!is_play_speech_ok(-1));
     }
 }

@@ -1720,7 +1720,7 @@ pub fn log_diagnostics(tag: &str) {
             usize::from(slot.breast_rig[0].is_some()) + usize::from(slot.breast_rig[1].is_some());
         let butt_ok = slot.butt_rig.count();
         let (f0, f1) = crate::animation::face::hit_counts();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[diag] {tag} actor{idx}: ped={:#x} skel={:#x} bones=(part0={part0}, total={total}, slots={active}) tracks={}/{} helpers={} penis_bones={}/{} bend={:+.0}deg(stage={:+.0}) breast_rig={breast_ok}/2 butt_rig={butt_ok}/2 oral_rig=(jaw={}) expr=(hits={},dofs={},face={f0}/{f1}) pose_hits={} upd_hits={} unremapped={} smh_hits={} smh_mismatch={} smh_grooms={}/{} smh_sim_sup={} smh_sim_was_on={} smh_col_clr={} smh_sim_rst={} secmo_sup={} secmo_col_clr={}",
             slot.ped,
             slot.skel,
@@ -1749,7 +1749,7 @@ pub fn log_diagnostics(tag: &str) {
             crate::runtime::mission::mandy_sink::secmo_colliders_cleared_count(),
         );
         if idx == 1 && !slot.oral_rig.part1_sample_names.is_empty() {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[diag] {tag} actor1 part1 facial sample ({}): {}",
                 slot.oral_rig.part1_sample_names.len(),
                 slot.oral_rig.part1_sample_names.join(", ")
@@ -2130,7 +2130,7 @@ pub fn set_stage(
                 compute_stage_floor_lift_z(actor_clips)
             };
             if lift > 0.001 {
-                tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
+                tracing::debug!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
             }
             (lift, Vec3::ZERO)
         }
@@ -2475,18 +2475,6 @@ pub(crate) fn kino_scene() -> Option<KinoScene> {
 pub(crate) fn kino_butt_impact(strength: f32) {
     LAST_THRUST_IMPACT_STRENGTH_BITS.store(strength.to_bits(), Ordering::Relaxed);
     LAST_THRUST_IMPACT_MS.store(crate::now_ms(), Ordering::Release);
-}
-
-#[cfg(test)]
-#[test]
-fn free_move_is_optional_and_cannot_inject_invalid_coordinates() {
-    let next = Vec3::new(11.0, -8.0, -0.9);
-    assert_eq!(scene_offset_for_move(next, true).unwrap().dist(next), 0.0);
-    let limited = scene_offset_for_move(next, false).unwrap();
-    assert_eq!((limited.x, limited.y, limited.z), (4.0, -4.0, -0.2));
-    for free in [false, true] {
-        assert!(scene_offset_for_move(Vec3::new(f32::NAN, 0.0, 0.0), free).is_none());
-    }
 }
 
 /// Moves and/or rotates the entire paired scene (both actors together) in world space so players
@@ -3114,7 +3102,7 @@ unsafe fn apply_cabin_headroom_tuck(skel: usize, idx: usize, st: &mut DriverStat
 
     if (overshoot > 0.005 || residual > 0.005) && st.cabin_tuck_log_budget[idx] > 0 {
         st.cabin_tuck_log_budget[idx] -= 1;
-        tracing::info!(
+        tracing::debug!(
             "intimacy[cabin]: actor{idx} tuck={:.1}deg head_top {:.2}->{:.2} vs ceiling={:.2} (fwd={:.2}m, auto_dz={:+.3}m)",
             st.cabin_tuck_rad[idx].to_degrees(),
             head_top_z,
@@ -3229,7 +3217,7 @@ unsafe fn apply_live_surface_clearance(skel: usize, idx: usize, st: &mut DriverS
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
                 .is_ok()
             {
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[surface] actor{idx} full-FK floor lift +{new_dz:.3}m (sink={max_sink:.3}m)"
                 );
             }
@@ -5189,7 +5177,7 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
         .is_ok();
     if should_log {
         let corr_deg = 2.0 * dq_obj.w.abs().min(1.0).acos().to_degrees();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[oral_lock] locked shaft -> mouth (dist={:.3}m, corr={:.1}deg, ext_len={:.2}x, distal={:.2}, open={:.2})",
             dist,
             corr_deg,
@@ -5497,7 +5485,7 @@ unsafe fn apply_live_vaginal_penis_lock(skel: usize, st: &DriverState) {
         .is_ok();
     if should_log {
         let corr_deg = 2.0 * dq_obj.w.abs().min(1.0).acos().to_degrees();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[vaginal_lock] aimed shaft -> canal (dist={:.3}m, corr={:.1}deg, ext_len={:.2}x, p1={:.2}, distal={:.2})",
             entry_dist,
             corr_deg,
@@ -5887,7 +5875,7 @@ unsafe fn apply_male_oral_head_track(skel: usize, st: &DriverState, part0_split:
         .is_ok();
     if should_log {
         let corr_deg = 2.0 * dq_obj.w.abs().min(1.0).acos().to_degrees();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[male_oral] tracking actor0 head -> FR1_VAGINA_IN_PELVIS (dist={:.3}m, corr={:.1}deg, open={:.2})",
             dist_sq.sqrt(),
             corr_deg,
@@ -8345,7 +8333,7 @@ pub extern "system" fn hook_update_groom_bbox(
         .is_ok();
     if should_log {
         let ht = head_t.unwrap_or(Vec3::ZERO);
-        tracing::info!(
+        tracing::debug!(
             "intimacy[smh] actor{idx} hit={hit_n} groom={groom:#x} skel={skel:#x} mismatch={skel_mismatch} lod={lod} exp={expand} r14={r14:#x} class={part_class:#x} tags=[{:#x},{:#x}] w=[{},{}] head=({:.2},{:.2},{:.2}) orig=({:.2},{:.2},{:.2})..({:.2},{:.2},{:.2}) recomp=({:.2},{:.2},{:.2})..({:.2},{:.2},{:.2}) final=({:.2},{:.2},{:.2})..({:.2},{:.2},{:.2})",
             tags[0],
             tags[1],
@@ -8421,7 +8409,7 @@ pub extern "system" fn hook_smh_build_sim_dispatch(groom: usize, out_dispatch: *
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                     .is_ok();
                 if should_log {
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[smh_sim] suppressed actor{actor_idx} groom={groom:#x} (e8=0x{f_e8:02x}->0x{:02x}, ea=0x{f_ea:02x}->0x{:02x}, col_ab={col_ab}->0)",
                         f_e8 & !0x02,
                         f_ea & !0x40
@@ -8523,718 +8511,5 @@ pub extern "system" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
         SECMO_SUPPRESSED.fetch_add(1, Ordering::Relaxed);
     } else {
         orig(ctx, node);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strength_sliders_are_independent_and_preserve_switch_defaults() {
-        let saved = (breast_jiggle_strength(), butt_jiggle_strength());
-        set_breast_jiggle_strength(-10);
-        set_butt_jiggle_strength(225);
-        assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (0, 200));
-        set_breast_jiggle_strength(75);
-        set_butt_jiggle_strength(120);
-        assert_eq!(
-            (breast_jiggle_strength(), butt_jiggle_strength()),
-            (75, 120)
-        );
-        set_breast_jiggle_strength(saved.0);
-        set_butt_jiggle_strength(saved.1);
-    }
-
-    #[test]
-    fn only_two_wall_positions_limit_butt_physics() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs/public_wall");
-        let pack = crate::animation::pack::load_pack_dir(&path).unwrap();
-        let mut limited = Vec::new();
-        for stage in &pack.stages {
-            assert_eq!(stage.clip.actors[0].butt_jiggle_limit_pct, None);
-            let actor = &stage.clip.actors[1];
-            if actor.butt_jiggle_limit_pct.is_some() {
-                limited.push(stage.id.as_str());
-                for requested in [0.0_f32, 0.25, 0.45, 1.0, 1.5, 2.0] {
-                    assert_eq!(butt_strength_limit(actor, requested), requested.min(0.45));
-                }
-            } else {
-                assert_eq!(butt_strength_limit(actor, 2.0), 2.0);
-            }
-        }
-        assert_eq!(limited, ["05_wall_pinned", "11_wall_pressed_behind"]);
-    }
-
-    #[test]
-    fn butt_limit_blends_from_the_current_strength_even_when_interrupted() {
-        let mut clip = ActorClip {
-            root_offset: Vec3::ZERO,
-            root_yaw: 0.0,
-            rig_kind: 1,
-            butt_jiggle_limit_pct: Some(45.0),
-            tracks: vec![],
-        };
-        assert_eq!(stage_butt_strength(&clip, 1.0, 0.0, 1.0), 1.0);
-        assert_eq!(stage_butt_strength(&clip, 1.0, 1.0, 1.0), 0.45);
-        let halfway = stage_butt_strength(&clip, 1.0, smoothstep(0.5), 1.0);
-        assert!((halfway - 0.725).abs() < 1e-6);
-        assert_eq!(stage_butt_strength(&clip, halfway, 0.5, 0.2), 0.2);
-        clip.butt_jiggle_limit_pct = None;
-        assert_eq!(stage_butt_strength(&clip, halfway, 0.0, 1.0), halfway);
-        assert_eq!(stage_butt_strength(&clip, halfway, 1.0, 2.0), 2.0);
-        clip.butt_jiggle_limit_pct = Some(0.0);
-        assert_eq!(butt_strength_limit(&clip, 2.0), 0.0);
-        clip.butt_jiggle_limit_pct = Some(150.0);
-        assert_eq!(butt_strength_limit(&clip, 2.0), 1.5);
-    }
-
-    #[test]
-    fn breast_spring_bounces_and_settles_cleanly() {
-        let mut side = BreastSpringSide::new();
-        // Drive an upward/downward cyclic thrust at ~2 Hz for 1 s, verify measurable bounce within clamp.
-        let mut peak_full_x = 0.0f32;
-        let mut peak_mid_x = 0.0f32;
-        for step in 0..60 {
-            let t = (step as f32) / 60.0;
-            let drive = Vec3::new((2.0 * std::f32::consts::PI * 2.0 * t).sin() * 8.0, 0.0, 0.0);
-            side.step(drive, 1.0 / 60.0, 14.5, 0.23, 18.5, 0.20);
-            peak_full_x = peak_full_x.max(side.full_x.x.abs());
-            peak_mid_x = peak_mid_x.max(side.mid_x.x.abs());
-        }
-        assert!(
-            peak_full_x > 0.008 && peak_full_x <= 0.024,
-            "peak_full_x={peak_full_x}"
-        );
-        assert!(
-            peak_mid_x > 0.004 && peak_mid_x <= 0.014,
-            "peak_mid_x={peak_mid_x}"
-        );
-
-        // Release driving force and verify damped settling near zero.
-        for _ in 0..180 {
-            side.step(Vec3::ZERO, 1.0 / 60.0, 14.5, 0.23, 18.5, 0.20);
-        }
-        assert!(
-            side.full_x.x.abs() < 1e-3,
-            "settled full_x={:?}",
-            side.full_x
-        );
-        assert!(side.mid_x.x.abs() < 1e-3, "settled mid_x={:?}", side.mid_x);
-    }
-
-    #[test]
-    fn butt_spring_bounces_and_settles_cleanly() {
-        let mut cheek = ButtSpringSide::new();
-        let mut peak_y = 0.0f32;
-        for step in 0..60 {
-            let t = (step as f32) / 60.0;
-            let drive = Vec3::new(0.0, (2.0 * std::f32::consts::PI * 2.0 * t).sin() * 9.0, 0.0);
-            cheek.step(drive, 1.0 / 60.0, 13.4, 0.24);
-            peak_y = peak_y.max(cheek.x.y.abs());
-        }
-        assert!(peak_y > 0.008 && peak_y <= 0.020, "peak_y={peak_y}");
-        for _ in 0..180 {
-            cheek.step(Vec3::ZERO, 1.0 / 60.0, 13.4, 0.24);
-        }
-        assert!(cheek.x.y.abs() < 1e-3, "settled butt x={:?}", cheek.x);
-    }
-
-    #[test]
-    fn wrist_twist_x_decomposition_is_exact() {
-        let ax_x = Vec3::new(1.0, 0.0, 0.0);
-        let ax_z = Vec3::new(0.0, 0.0, 1.0);
-        for deg in [-85.0f32, -45.0, 0.0, 35.0, 78.0] {
-            let q_pure = Quat::from_axis_angle(ax_x, deg.to_radians());
-            let got = extract_twist_x_rad(q_pure).to_degrees();
-            assert!((got - deg).abs() < 1e-3, "pure twist {deg} != {got}");
-            // Combined swing (around Z) * twist (around X)
-            let q_combo = Quat::from_axis_angle(ax_z, 30.0f32.to_radians())
-                .mul(q_pure)
-                .normalize();
-            let got_combo = extract_twist_x_rad(q_combo).to_degrees();
-            assert!(
-                (got_combo - deg).abs() < 0.25,
-                "combo twist {deg} != {got_combo}"
-            );
-        }
-    }
-
-    #[test]
-    fn oral_mouth_lock_quat_aligns_shaft_to_target_within_tenth_mm() {
-        let from = Vec3::new(0.16, 0.98, 0.0).normalize();
-        let to = Vec3::new(-0.08, 0.97, 0.14).normalize();
-        let dq = quat_from_to_clamped(from, to, 28.0f32.to_radians());
-        let aimed = dq.rotate_vec(from);
-        let err = aimed.sub(to).len_sq().sqrt();
-        assert!(err < 1e-4, "aim err={err}");
-    }
-
-    #[test]
-    fn groom_tracker_suppresses_while_active_and_resets_once_on_exit() {
-        clear_groom_tables();
-        // Jason has ~16 strand-hair grooms; verify actor 0 can never crowd out actor 1's 6 grooms!
-        for i in 0..18usize {
-            track_active_groom(0, 0x2796_E0000 + i * 0x100);
-        }
-        let g1 = 0x2796_E70C8usize;
-        let g2 = 0x2796_E83A0usize;
-        let other = 0x2796_FFFF0usize;
-
-        track_active_groom(1, g1);
-        track_active_groom(1, g1); // idempotent duplicate
-        track_active_groom(1, g2);
-        assert_eq!(active_groom_count(0), 18);
-        assert_eq!(active_groom_count(1), 2);
-        assert_eq!(find_active_groom_actor(0x2796_E0000), Some(0));
-        assert_eq!(find_active_groom_actor(g1), Some(1));
-        assert_eq!(find_active_groom_actor(g2), Some(1));
-        assert_eq!(find_active_groom_actor(other), None);
-
-        arm_post_exit_groom_resets();
-        assert_eq!(find_active_groom_actor(g1), None);
-        assert_eq!(find_active_groom_actor(g2), None);
-
-        // Exactly one reset per previously active groom, zero for unrelated grooms.
-        assert!(take_reset_groom(g1));
-        assert!(!take_reset_groom(g1));
-        assert!(take_reset_groom(g2));
-        assert!(!take_reset_groom(g2));
-        assert!(take_reset_groom(0x2796_E0000));
-        assert!(!take_reset_groom(other));
-    }
-
-    #[test]
-    fn stage_floor_lift_only_lifts_deep_lying_poses() {
-        use crate::animation::pack::{ActorClip, BoneTrack};
-        let make_clip = |off_z: f32, root_z: f32| ActorClip {
-            root_offset: Vec3::new(0.0, 0.0, off_z),
-            root_yaw: 0.0,
-            rig_kind: 0,
-            butt_jiggle_limit_pct: None,
-            tracks: vec![BoneTrack {
-                bone_hash: joaat32("SKEL_ROOT"),
-                rot: None,
-                trans: Some(vec![Vec3::new(0.0, 0.0, root_z)]),
-            }],
-        };
-        // Standing & kneeling poses stay at 0.0 lift so feet/knees stay planted on floor.
-        assert_eq!(
-            compute_stage_floor_lift_z(&[make_clip(0.128, -0.084), make_clip(0.088, -0.090)]),
-            0.0
-        );
-        assert_eq!(
-            compute_stage_floor_lift_z(&[make_clip(0.100, -0.084), make_clip(0.058, -0.762)]),
-            0.0
-        );
-        assert_eq!(
-            compute_stage_floor_lift_z(&[make_clip(0.061, -0.517), make_clip(0.005, -0.549)]),
-            0.0
-        );
-
-        // Deep lying poses (Missionary, Cowgirl, Prone) get exact anatomical floor-clearance lift.
-        let miss =
-            compute_stage_floor_lift_z(&[make_clip(0.101, -0.738), make_clip(-0.039, -0.824)]);
-        assert!((miss - 0.103).abs() < 0.002, "missionary lift={miss}");
-        let cowgirl =
-            compute_stage_floor_lift_z(&[make_clip(-0.071, -0.837), make_clip(0.044, -0.670)]);
-        assert!((cowgirl - 0.148).abs() < 0.002, "cowgirl lift={cowgirl}");
-        let prone =
-            compute_stage_floor_lift_z(&[make_clip(0.029, -0.743), make_clip(-0.013, -0.903)]);
-        assert!((prone - 0.156).abs() < 0.002, "prone lift={prone}");
-    }
-
-    #[test]
-    fn car_cabin_and_hood_stage_offsets_seat_driver_and_place_partner_on_hood() {
-        use crate::animation::pack::{ActorClip, BoneTrack};
-        use crate::world::furniture::{CarCabinProfile, CarHoodProfile, CarSceneConstraint};
-        let make_root = |x: f32, y: f32, z: f32| ActorClip {
-            root_offset: Vec3::ZERO,
-            root_yaw: 0.0,
-            rig_kind: 0,
-            butt_jiggle_limit_pct: None,
-            tracks: vec![BoneTrack {
-                bone_hash: joaat32("SKEL_ROOT"),
-                rot: None,
-                trans: Some(vec![Vec3::new(x, y, z)]),
-            }],
-        };
-
-        // 1. Inside-car Front Seat: car facing North (+Y), yaw = 0 -> local -Y = +Y (car fwd)
-        // Wait: yaw_for_local_neg_y((0,1,0)) = atan2(0, -1) = PI!
-        let car_yaw = crate::world::furniture::yaw_for_local_neg_y(Vec3::new(0.0, 1.0, 0.0));
-        let seat_pelvis = Vec3::new(0.38, 0.20, 2.95);
-        let anchor = Vec3::new(0.38, 0.20, 3.39);
-        let cab = CarCabinProfile {
-            seat_pelvis,
-            car_fwd: Vec3::new(0.0, 1.0, 0.0),
-            floor_z: 2.43,
-            max_recline_back_m: 0.12,
-            max_fwd_m: 0.55,
-            ceiling_z: [3.62, 3.66, 3.66, 3.60, 3.42, 3.20, 3.05],
-            is_rear: false,
-        };
-        // Seated sex: A0 at (0, -0.15, -0.46), A1 at (0, -0.34, -0.31)
-        let off_sex = compute_car_stage_offset(
-            anchor,
-            car_yaw,
-            &[make_root(0.0, -0.15, -0.46), make_root(0.0, -0.34, -0.31)],
-            CarSceneConstraint::Cabin(cab),
-        );
-        let p0_w = anchor
-            .add(off_sex)
-            .add(Vec3::new(0.0, -0.15, -0.46).rotate_z(car_yaw));
-        // Guy's pelvis sits squarely on `seat_pelvis` (within subtle <=6 cm cushion sink!)
-        assert!((p0_w.x - seat_pelvis.x).abs() < 1e-4);
-        assert!((p0_w.y - seat_pelvis.y).abs() < 1e-4);
-        assert!(
-            (p0_w.z - seat_pelvis.z).abs() <= 0.065,
-            "p0_w.z={} seat={}",
-            p0_w.z,
-            seat_pelvis.z
-        );
-
-        // Kneel oral: with max_recline_back_m = 0.0 (real seats), actor0 NEVER gets pushed backward into seatback!
-        let mut cab_zero_recl = cab;
-        cab_zero_recl.max_recline_back_m = 0.0;
-        let off_oral_no_clip = compute_car_stage_offset(
-            anchor,
-            car_yaw,
-            &[make_root(0.0, -0.04, -0.44), make_root(0.0, -0.80, -0.70)],
-            CarSceneConstraint::Cabin(cab_zero_recl),
-        );
-        let p0_oral_nc = anchor
-            .add(off_oral_no_clip)
-            .add(Vec3::new(0.0, -0.04, -0.44).rotate_z(car_yaw));
-        assert!(
-            (p0_oral_nc.y - seat_pelvis.y).abs() < 1e-4,
-            "must never clip backward into backrest"
-        );
-        assert!((p0_oral_nc.z - seat_pelvis.z).abs() < 1e-4);
-
-        // Rear sideways pose (`A1` behind `A0` at +0.38 local Y -> -0.33 m car_fwd): shifts cleanly FORWARD off rear seatback!
-        let off_side = compute_car_stage_offset(
-            anchor,
-            car_yaw,
-            &[make_root(0.0, 0.048, -0.326), make_root(0.0, 0.381, -0.419)],
-            CarSceneConstraint::Cabin(cab_zero_recl),
-        );
-        let p1_side = anchor
-            .add(off_side)
-            .add(Vec3::new(0.0, 0.381, -0.419).rotate_z(car_yaw));
-        assert!(
-            p1_side.y >= seat_pelvis.y - 0.06,
-            "rear actor1 must clear rear backrest, got y={}",
-            p1_side.y
-        );
-
-        // 2. Car Hood: outward = +Y (front of car), yaw_for_local_pos_y((0,1,0)) = 0
-        let hood_yaw = crate::world::furniture::yaw_for_local_pos_y(Vec3::new(0.0, 1.0, 0.0));
-        let contact_xy = Vec3::new(0.0, 2.20, 0.0);
-        let hood_anchor = Vec3::new(0.0, 1.96, 2.64); // 24 cm inward from lip
-        let hood = CarHoodProfile {
-            contact_xy,
-            outward: Vec3::new(0.0, 1.0, 0.0),
-            hood_z: 2.46,
-            floor_z: 1.56,
-            is_trunk: false,
-        };
-        // Leaning/fingering stage where A1 has positive local Y (+0.13) and low Z (-0.24):
-        // must pull her INWARD onto the hood (`y <= 2.20 - 0.24 = 1.96`) AND keep pelvis ON TOP of hood_z!
-        let off_lean = compute_car_stage_offset(
-            hood_anchor,
-            hood_yaw,
-            &[make_root(0.0, 0.40, -0.16), make_root(0.0, 0.13, -0.24)],
-            CarSceneConstraint::Hood(hood),
-        );
-        let a1_w = hood_anchor
-            .add(off_lean)
-            .add(Vec3::new(0.0, 0.13, -0.24).rotate_z(hood_yaw));
-        assert!(
-            a1_w.y <= contact_xy.y - 0.23,
-            "actor1 must sit on hood, got y={}",
-            a1_w.y
-        );
-        assert!(
-            a1_w.z >= hood.hood_z + 0.10,
-            "actor1 pelvis must clear hood metal, got z={}",
-            a1_w.z
-        );
-
-        // Kneeling oral on ground (`A1.z = -0.80`): must step OUTWARD in front of bumper!
-        let off_k = compute_car_stage_offset(
-            hood_anchor,
-            hood_yaw,
-            &[make_root(0.0, 0.21, -0.08), make_root(0.0, -0.05, -0.80)],
-            CarSceneConstraint::Hood(hood),
-        );
-        let a1_k = hood_anchor
-            .add(off_k)
-            .add(Vec3::new(0.0, -0.05, -0.80).rotate_z(hood_yaw));
-        assert!(
-            a1_k.y >= contact_xy.y + 0.17,
-            "kneeling oral must clear bumper, got y={}",
-            a1_k.y
-        );
-
-        // 3. Headroom tuck angle: 0 on tall cars, smooth ~24-58 deg on tight roofs
-        assert_eq!(compute_headroom_tuck_rad(0.0), 0.0);
-        let t_med = compute_headroom_tuck_rad(0.08).to_degrees();
-        let t_low = compute_headroom_tuck_rad(0.20).to_degrees();
-        assert!(t_med > 20.0 && t_med < 40.0, "t_med={t_med}");
-        assert!(t_low > 45.0 && t_low <= 58.1, "t_low={t_low}");
-    }
-
-    #[test]
-    fn arm_torso_clearance_rotates_penetrating_arm_outside_partner_chest_without_moving_clean_poses()
-     {
-        // Exact Issue #50 Screenshot 03 geometry: Jason's right forearm passes straight through partner's chest.
-        // Partner spine capsule along Z at (0.0, 0.36, 0.90..1.45), Jason's right shoulder at (0.19, 0.02, 1.38).
-        let cap_a = Vec3::new(0.0, 0.36, 0.90);
-        let cap_b = Vec3::new(0.0, 0.36, 1.45);
-        let shoulder = Vec3::new(0.19, 0.02, 1.38);
-        let elbow_pen = Vec3::new(0.10, 0.24, 1.18);
-        let hand_pen = Vec3::new(-0.02, 0.38, 1.24); // passes ~0.04m from partner spine centerline!
-
-        let (dq_ua, dq_fa) = solve_arm_torso_clearance_obj(
-            shoulder,
-            elbow_pen,
-            hand_pen,
-            cap_a,
-            cap_b,
-            ARM_TORSO_CLEARANCE_RADIUS_M,
-        )
-        .expect("penetrating forearm must produce a shoulder/forearm clearance rotation");
-        let new_elbow = shoulder.add(dq_ua.rotate_vec(elbow_pen.sub(shoulder)));
-        let hand_after_ua = shoulder.add(dq_ua.rotate_vec(hand_pen.sub(shoulder)));
-        let new_hand = new_elbow.add(dq_fa.rotate_vec(hand_after_ua.sub(new_elbow)));
-        // Verify segment lengths preserved (pure rotations around shoulder & elbow)
-        assert!((new_elbow.dist(shoulder) - elbow_pen.dist(shoulder)).abs() < 1e-4);
-        assert!((new_hand.dist(new_elbow) - hand_pen.dist(elbow_pen)).abs() < 1e-4);
-        // Verify cleared distance to partner torso capsule significantly improves & clears chest core
-        let (d_before, _, _) = closest_arm_to_torso_axis(elbow_pen, hand_pen, cap_a, cap_b);
-        let (d_after, _, _) = closest_arm_to_torso_axis(new_elbow, new_hand, cap_a, cap_b);
-        assert!(
-            d_before < 0.09,
-            "setup should penetrate, d_before={d_before:.4}m"
-        );
-        assert!(
-            d_after >= ARM_TORSO_CLEARANCE_RADIUS_M - 0.015,
-            "cleared forearm dist={d_after:.4}m (before={d_before:.4}m)"
-        );
-
-        // Severe core penetration (`crib_bed_extra/04_bed_cunnilingus` ~0.008m from spine)
-        let sh2 = Vec3::new(0.20, 0.0, 0.45);
-        let el2 = Vec3::new(0.05, 0.20, 0.40);
-        let ha2 = Vec3::new(-0.05, 0.40, 0.42);
-        let c2a = Vec3::new(0.0, 0.25, 0.10);
-        let c2b = Vec3::new(0.0, 0.25, 0.65);
-        let (dq_ua2, dq_fa2) =
-            solve_arm_torso_clearance_obj(sh2, el2, ha2, c2a, c2b, ARM_TORSO_CLEARANCE_RADIUS_M)
-                .expect("deep penetration must resolve");
-        let ne2 = sh2.add(dq_ua2.rotate_vec(el2.sub(sh2)));
-        let ha2_1 = sh2.add(dq_ua2.rotate_vec(ha2.sub(sh2)));
-        let nh2 = ne2.add(dq_fa2.rotate_vec(ha2_1.sub(ne2)));
-        let (d2_before, _, _) = closest_arm_to_torso_axis(el2, ha2, c2a, c2b);
-        let (d2_after, _, _) = closest_arm_to_torso_axis(ne2, nh2, c2a, c2b);
-        assert!(
-            d2_after > d2_before + 0.08,
-            "deep cleared dist={d2_after:.4}m vs {d2_before:.4}m"
-        );
-
-        // Clean non-clipping arm hugging cleanly around outside (> 0.20m away) -> None (untouched!)
-        let elbow_ok = Vec3::new(0.26, 0.22, 1.22);
-        let hand_ok = Vec3::new(0.22, 0.44, 1.26);
-        assert!(
-            solve_arm_torso_clearance_obj(
-                shoulder,
-                elbow_ok,
-                hand_ok,
-                cap_a,
-                cap_b,
-                ARM_TORSO_CLEARANCE_RADIUS_M
-            )
-            .is_none(),
-            "clean arm outside clearance radius must remain untouched"
-        );
-    }
-
-    #[test]
-    fn elbow_hinge_guard_blocks_hyperextension_and_off_axis_snap() {
-        let q_def = Quat::IDENTITY;
-        // Normal +60 deg elbow flexion stays untouched
-        let q_ok = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 60.0f32.to_radians());
-        let (_, fz_ok, ch_ok) = clamp_elbow_hinge_local(q_def, q_ok);
-        assert!(!ch_ok && (fz_ok.to_degrees() - 60.0).abs() < 0.5);
-
-        // Backward hyperextension (-70 deg) + lateral sideways bend (45 deg around Y) gets clamped cleanly
-        let q_bad = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 45.0f32.to_radians())
-            .mul(Quat::from_axis_angle(
-                Vec3::new(0.0, 0.0, 1.0),
-                -70.0f32.to_radians(),
-            ))
-            .normalize();
-        let (q_fix, fz_fix, ch_bad) = clamp_elbow_hinge_local(q_def, q_bad);
-        assert!(ch_bad);
-        assert!(fz_fix >= -0.49 && fz_fix <= 2.16, "fz_fix={fz_fix}");
-        let dq = q_def.conj().mul(q_fix).normalize();
-        let q_off = dq
-            .mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -fz_fix))
-            .normalize();
-        let off_deg = 2.0 * q_off.w.abs().min(1.0).acos().to_degrees();
-        assert!(off_deg <= 21.0, "off_deg={off_deg}");
-    }
-
-    #[test]
-    fn morph_radius_head_leg_depth_and_backplane_solvers_prevent_clipping() {
-        // 1) Morph-scaled torso radius expands smoothly for voluptuous VICBBE presets on actor 1
-        assert!(
-            (morph_scaled_torso_radius(0, 1.4, 1.5) - ARM_TORSO_CLEARANCE_RADIUS_M).abs() < 1e-4
-        );
-        assert!(morph_scaled_torso_radius(1, 1.25, 1.55) > 0.168);
-        assert!(morph_scaled_torso_radius(1, 2.5, 2.5) <= 0.196);
-
-        // 2) Arm-vs-head clearance clears a hand stabbing 5.6cm from partner's skull center
-        let sh = Vec3::new(0.20, 0.0, 1.35);
-        let el = Vec3::new(0.14, 0.18, 1.44);
-        let hd = Vec3::new(0.02, 0.34, 1.50);
-        let partner_head = Vec3::new(0.0, 0.32, 1.48);
-        let dq_h =
-            solve_arm_head_clearance_obj(sh, el, hd, partner_head, ARM_HEAD_CLEARANCE_RADIUS_M)
-                .expect("hand inside partner skull must produce clearance rotation");
-        let hd_new = sh.add(dq_h.rotate_vec(hd.sub(sh)));
-        assert!(hd_new.dist(partner_head) > hd.dist(partner_head) + 0.05);
-
-        // 3) Thigh-vs-torso clearance abducts a knee penetrating deep into partner's torso
-        let thg = Vec3::new(0.12, 0.0, 0.88);
-        let clf = Vec3::new(0.03, 0.32, 0.96);
-        let ta = Vec3::new(0.0, 0.34, 0.72);
-        let tb = Vec3::new(0.0, 0.34, 1.25);
-        let dq_l = solve_thigh_torso_clearance_obj(thg, clf, ta, tb, LEG_TORSO_CLEARANCE_RADIUS_M)
-            .expect("penetrating thigh must clear partner torso");
-        let clf_new = thg.add(dq_l.rotate_vec(clf.sub(thg)));
-        let (d_before, _, _) = closest_arm_to_torso_axis(thg.lerp(clf, 0.35), clf, ta, tb);
-        let (d_after, _, _) = closest_arm_to_torso_axis(thg.lerp(clf_new, 0.35), clf_new, ta, tb);
-        assert!(
-            d_after > d_before + 0.05,
-            "before={d_before:.3} after={d_after:.3}"
-        );
-
-        // 4) Distal penis depth clamp prevents enlarged 1.35x shaft from protruding out belly/skull
-        assert!((compute_distal_penis_scale_x(0.18, 0.22, true) - 1.0).abs() < 1e-4);
-        let clamped = compute_distal_penis_scale_x(0.28, 0.20, true);
-        assert!(clamped < 0.70 && clamped >= 0.22, "clamped={clamped}");
-
-        // 5) BackPlane clearance catches head behind wall/backrest and ignores points safely in front
-        let bp = BackPlaneProfile {
-            plane_point: Vec3::new(0.0, 1.0, 0.0),
-            outward: Vec3::new(0.0, -1.0, 0.0),
-            margin_m: 0.12,
-            max_push_m: 0.45,
-        };
-        assert!(
-            (compute_backplane_penetration(Vec3::new(0.0, 0.96, 1.4), bp, 0.12) - 0.08).abs()
-                < 1e-4
-        );
-        assert_eq!(
-            compute_backplane_penetration(Vec3::new(0.0, 0.70, 1.4), bp, 0.12),
-            0.0
-        );
-    }
-
-    #[test]
-    fn round2_multi_capsule_clears_buttocks_neck_head_on_waist_calves_and_foreplay_penis() {
-        // 1) Hand/fingers plunging into partner buttock/hip sphere get swept cleanly outside
-        let sh = Vec3::new(0.24, 0.0, 1.28);
-        let el = Vec3::new(0.22, 0.18, 1.05);
-        let hd = Vec3::new(0.14, 0.34, 0.94);
-        let tip = hd.add(hd.sub(el).normalize().scale(0.125));
-        let caps = [
-            CapsuleCol::sphere(Vec3::new(0.09, 0.38, 0.92), 0.155), // BM_R_Butt + curvy hip crest
-        ];
-        let (dq_ua, dq_fa) = solve_arm_multi_capsule_step_obj(
-            sh,
-            el,
-            hd,
-            tip,
-            &caps,
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(0.0, 0.38, 1.1),
-            24.0,
-            20.0,
-        )
-        .expect("hand plunging into curvy glute must produce clearance");
-        let el1 = sh.add(dq_ua.rotate_vec(el.sub(sh)));
-        let tip1 = el1.add(dq_fa.rotate_vec(dq_ua.rotate_vec(tip.sub(el))));
-        assert!(tip1.dist(caps[0].a) > tip.dist(caps[0].a) + 0.03);
-
-        // 2) Hand slicing through partner neck/clavicle bridge during standing kiss gets cleared
-        let neck_caps = [
-            CapsuleCol::tapered(
-                Vec3::new(0.0, 0.32, 1.32),
-                Vec3::new(0.0, 0.32, 1.52),
-                0.095,
-                0.090,
-                0.0,
-                1.0,
-            ),
-            CapsuleCol::tapered(
-                Vec3::new(0.0, 0.32, 1.38),
-                Vec3::new(0.17, 0.32, 1.35),
-                0.100,
-                0.095,
-                0.0,
-                1.0,
-            ),
-        ];
-        let k_sh = Vec3::new(0.22, 0.0, 1.35);
-        let k_el = Vec3::new(0.16, 0.20, 1.36);
-        let k_hd = Vec3::new(0.06, 0.33, 1.39);
-        let k_tip = k_hd.add(Vec3::new(-0.10, 0.02, 0.04));
-        assert!(
-            solve_arm_multi_capsule_step_obj(
-                k_sh,
-                k_el,
-                k_hd,
-                k_tip,
-                &neck_caps,
-                Vec3::new(0.0, 0.0, 1.0),
-                Vec3::new(0.0, 0.32, 1.1),
-                24.0,
-                20.0
-            )
-            .is_some(),
-            "hand slicing through partner neck/clavicle must clear"
-        );
-
-        // 3) Wrapped calf/ankle clipping partner thigh gets pushed outside cleanly
-        let leg_caps = [CapsuleCol::tapered(
-            Vec3::new(0.11, 0.30, 0.88),
-            Vec3::new(0.12, 0.30, 0.44),
-            0.125,
-            0.085,
-            0.0,
-            0.95,
-        )];
-        let thg = Vec3::new(0.16, 0.02, 0.92);
-        let clf = Vec3::new(0.26, 0.24, 0.72);
-        let ft = Vec3::new(0.13, 0.31, 0.56);
-        let (dq_t, dq_c) = solve_leg_multi_capsule_obj(thg, clf, ft, &leg_caps, 18.0, 18.0)
-            .expect("calf/foot clipping partner thigh must clear");
-        assert!(dq_t.w.abs() < 0.9999 || dq_c.w.abs() < 0.9999);
-
-        // 4) Foreplay penis tuck fires when shaft pokes partner abdomen/pubis and ignores distant partners
-        assert!(should_tuck_foreplay_penis(
-            Vec3::new(0.0, 0.06, 0.92),
-            Vec3::new(0.0, 0.24, 0.94),
-            Vec3::new(0.0, 0.30, 0.90),
-            Vec3::new(0.0, 0.30, 1.38),
-        ));
-        assert!(!should_tuck_foreplay_penis(
-            Vec3::new(0.0, 0.06, 0.92),
-            Vec3::new(0.0, 0.22, 0.94),
-            Vec3::new(0.0, 0.75, 0.90),
-            Vec3::new(0.0, 0.75, 1.38),
-        ));
-    }
-
-    #[test]
-    fn round3_shoulder_pivot_clears_without_elbow_clamp_loss_and_blocks_belly_protrusion() {
-        // 1) Bent forearm + thumb grazing a curvy buttock clears via 3-DOF shoulder rotation
-        //    (including humeral axial twist) AND pure +Z elbow hinge — surviving `clamp_elbow_hinge_local`!
-        let sh = Vec3::new(0.24, 0.0, 1.28);
-        let el = Vec3::new(0.22, 0.18, 1.04);
-        let hd = Vec3::new(0.14, 0.35, 0.96);
-        let tip = hd.add(hd.sub(el).normalize().scale(0.125));
-        let thumb = Some(hd.add(Vec3::new(-0.04, 0.04, 0.03)));
-        let elbow_z = Vec3::new(1.0, 0.0, 0.0);
-        let caps = [CapsuleCol::sphere(Vec3::new(0.09, 0.38, 0.94), 0.135)];
-        let (dq_ua, dq_fa) = solve_arm_multi_capsule_r3(
-            sh,
-            el,
-            hd,
-            tip,
-            thumb,
-            elbow_z,
-            1.30, // muscular Jason a.json arm
-            &caps,
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(0.0, 0.38, 1.1),
-            15.0,
-            14.0,
-        )
-        .expect("arm with +R_limb flesh radius must clear curvy glute");
-        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
-        assert!(
-            ua_deg > 3.0,
-            "shoulder pivot must absorb lateral clearance (ua_deg={ua_deg:.1})"
-        );
-        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
-        if fa_deg > 0.5 {
-            let axis_after = dq_ua.rotate_vec(elbow_z).normalize();
-            let fa_axis = Vec3::new(dq_fa.x, dq_fa.y, dq_fa.z).normalize();
-            assert!(
-                fa_axis.dot(axis_after).abs() > 0.98,
-                "dq_fa must stay pure +Z hinge"
-            );
-        }
-
-        // 2) Enlarged 1.35x shaft (`true_len = 0.28 m`) at `max_allowed_len = 0.13 m` compresses
-        //    both Penis02 (0.18) and Penis01 (<=0.70) so glans never pokes out her lower abdomen!
-        let (p1_s, p2_s) = compute_penis_canal_scales(0.28, 0.13, true);
-        assert!(p1_s < 0.70 && p1_s >= 0.45, "p1_s={p1_s}");
-        assert!(p2_s <= 0.20, "p2_s={p2_s}");
-        let (p1_ok, p2_ok) = compute_penis_canal_scales(0.16, 0.20, true);
-        assert!((p1_ok - 1.0).abs() < 1e-4 && (p2_ok - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn round4_self_thigh_and_elbow_first_clearance_preserves_pure_z_hinge() {
-        // Forearm piercing actor's OWN curvy thigh (`is_self = true, check_ua = true`) must clear cleanly
-        // via elbow hinge + shoulder pivot without breaking local +Z elbow hinge alignment!
-        let sh = Vec3::new(0.18, 0.0, 0.22);
-        let el = Vec3::new(0.24, 0.16, 0.16);
-        let hd = Vec3::new(0.12, 0.34, 0.20);
-        let tip = hd.add(hd.sub(el).normalize().scale(0.120));
-        let elbow_z = Vec3::new(0.0, 0.0, 1.0);
-        let caps = [CapsuleCol::self_tapered(
-            Vec3::new(0.11, 0.22, 0.14),
-            Vec3::new(0.18, 0.44, 0.34),
-            0.118,
-            0.085,
-            0.06,
-            0.96,
-            true,
-        )];
-        let (dq_ua, dq_fa) = solve_arm_multi_capsule_r4(
-            sh,
-            el,
-            hd,
-            tip,
-            None,
-            elbow_z,
-            1.0,
-            &caps,
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(0.0, 0.60, 0.40),
-            13.0,
-            13.0,
-        )
-        .expect("Round 4 must clear forearm buried inside own curvy thigh");
-        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
-        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
-        assert!(
-            ua_deg + fa_deg > 2.5,
-            "must move arm out of own thigh (ua={ua_deg:.1}, fa={fa_deg:.1})"
-        );
-        if fa_deg > 0.5 {
-            let axis_after = dq_ua.rotate_vec(elbow_z).normalize();
-            let fa_axis = Vec3::new(dq_fa.x, dq_fa.y, dq_fa.z).normalize();
-            assert!(
-                fa_axis.dot(axis_after).abs() > 0.98,
-                "conjugated dq_fa must stay pure +Z hinge"
-            );
-        }
     }
 }

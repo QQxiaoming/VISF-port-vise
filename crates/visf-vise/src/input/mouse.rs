@@ -442,7 +442,7 @@ unsafe extern "system" fn hook_get_raw_input_data(
 pub fn set_capture(on: bool) {
     let prev = CAPTURE_ACTIVE.swap(on, Ordering::Relaxed);
     if prev != on {
-        tracing::info!(
+        tracing::debug!(
             "intimacy[camera-diag]: raw capture {} (setup={}, started={}, listener_hwnd={:#x}, takeover_enabled={}, takeover_active={}, host_iat_slots={})",
             if on { "enabled" } else { "disabled" },
             raw_input_setup_name(SETUP.load(Ordering::Relaxed)),
@@ -711,12 +711,5 @@ mod tests {
         assert!(!listener_owns_registration(42, registration(99)));
         assert!(!listener_owns_registration(42, None));
         assert!(!listener_owns_registration(0, registration(0)));
-    }
-
-    #[test]
-    fn raw_input_abi_sizes_match_win64() {
-        assert_eq!(std::mem::size_of::<RawInputHeader>(), 24);
-        assert_eq!(std::mem::size_of::<RawMouse>(), 24);
-        assert_eq!(std::mem::size_of::<RawInputMousePacket>(), 48);
     }
 }

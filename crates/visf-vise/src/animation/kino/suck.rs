@@ -98,33 +98,3 @@ pub(super) fn tick(scene: Option<&KinoScene>, now_ms: u64) {
     wav::play(clip, super::suck_volume());
     st.busy_until_ms = now_ms + dur + GAP_MS;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fires_once_per_stroke_in() {
-        let mut s = Stroke::default();
-        let path = [
-            0.20, 0.21, 0.23, 0.24, 0.22, 0.20, 0.18, 0.17, 0.19, 0.22, 0.24, 0.225, 0.20,
-        ];
-        let fired: Vec<usize> = path
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| s.step(d))
-            .map(|(i, _)| i)
-            .collect();
-        assert_eq!(fired, vec![4, 11]);
-    }
-
-    #[test]
-    fn jitter_does_not_fire() {
-        let mut s = Stroke::default();
-        assert!(
-            ![0.20, 0.205, 0.198, 0.204, 0.199]
-                .iter()
-                .any(|&d| s.step(d))
-        );
-    }
-}

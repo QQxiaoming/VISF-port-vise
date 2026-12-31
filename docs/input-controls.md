@@ -1,10 +1,10 @@
 # VISF Intimacy 功能按键总表
 
-更新时间：2026-12-27
+更新时间：2026-12-30
 
 ## 说明
 
-本文列出 `mods/intimacy` 当前实际使用的输入入口。
+本文列出 `crates/visf-vise` 当前实际使用的输入入口。
 
 状态定义：
 
@@ -12,10 +12,12 @@
 - **VISE 标准提示**：通过 VISE `prompt_show_for` 注册到游戏原生提示管理器（`CUiPrompt`），使用标准 `INPUT_CONTEXT_A/X/Y/B` 按钮；键帽由游戏按当前控制方案绘制，按键由 VISF 自身逐帧采样。
 - **原生 UI Event**：通过手机、菜单或模态窗口的原生 `UIScriptEvent/UIEventBus` 触发。
 - **原生 Control**：直接读取游戏 `CControlInputMap` 中的原生 control。
-- **VISF 自定义**：VISF 自有功能，没有对应的原生游戏动作，支持 `intimacy-keys.ini`。
+- **VISF 辅助固定键**：VISF 内部固定默认（无用户配置文件、无设置项），仅用于位置微调与相机连续输入；调速与换装已移入原生二级「场景选项」弹窗，玩家可见按钮全部走 VISE 标准提示。
 - **状态/连续输入**：瞄准、摇杆、鼠标移动、滚轮等持续输入。
 
-设置入口：暂停菜单 → VISE Plugins（VISE 插件）→ `VISF Settings`（`VISF 设置`），打开 VISE 1.2.0 原生设置页，可调整全部开关、列表和滑块，改动通过 `mods.ini` 保存。
+设置入口：暂停菜单 → VISE Plugins（VISE 插件）→ `VISF Settings`（`VISF 设置`），打开 VISE 1.2.2 原生设置页（1.2.1+ 支持主从条件显隐），可调整全部开关、列表和滑块，改动通过 `mods.ini` 保存。
+
+`Intimacy: Log Level`（`日志等级`）控制 `plugins/visf/visf.log` 的输出：默认 `Normal (Default)` 只保留启动、场景切换、设置变更、警告与错误，减少逐帧诊断与写盘开销；排查问题时切到 `Verbose (Diagnostics)` 可恢复完整诊断日志；`Off` 完全关闭日志写入。切换即时生效并写入 `mods.ini`，无需重启。
 
 控制器名称同时以 Xbox / DualSense 说明；键盘显示的是默认预设，实际自定义配置优先。
 
@@ -48,8 +50,8 @@
 | Jason 锁定已跟随对象 | 动态换装标签 | A（`INPUT_CONTEXT_A`） | 切换跟随对象服装；原生 HUD 占用 X/B，A 与「送回家」固定的 Y/F（`INPUT_CONTEXT_Y`）分开，避免按键重复 |
 | Lucia 夜店值班锁定男性顾客 | 邀请私人舞蹈 | Y/F 类原生输入 | 打开私人舞报价 |
 | 杰森与露西亚同在三个俱乐部之一 | 让露西亚打卡上班（`Ask Lucia to Clock In`） | `INPUT_CONTEXT_Y`（F / Y），无需按住瞄准 | 先打开服装弹窗，再打开与露西亚自己相同的「舞台模式」弹窗（和同事们一起（推荐） / 我的主场-清空舞台；露西亚自己上班时则为「我的主场-清空舞台（推荐）」）；露西亚进入上班待命，不会自动上台；同时隐藏「与xx共度时光」与「搭讪（<俱乐部>）」 |
-| 杰森视角、露西亚上班待命 | 让露西亚在舞台表演钢管舞 / 让露西亚在笼中跳舞 / 让露西亚登台跳舞；锁定舞女时为「让露西娅与她同台」；`B` 让露西娅下班（`Ask Lucia to Clock Out`） | `INPUT_CONTEXT_Y`（F / Y）、`INPUT_CONTEXT_B`（R / 手柄 B） | 靠近舞台按 F 让露西亚前往该舞台；按住 LT/RMB 锁定舞女按 F 弹出「与她同台」三选一（配合双人演出 / 与她换班 / 暂不），选「配合双人演出」两人同台表演（快感歌舞笼中用 `dancer_a`/`dancer_b` 配对舞姿，其余舞台同步热舞），选「与她换班」由露西亚接管该舞女位置与动作（钢管按空舞台相同的物理钢管探测握杆）；与露西亚自己的舞台模式/舞女互动逻辑相同，仅视角为杰森 |
-| 杰森视角、露西亚跳舞中 | 下一个钢管舞动作 / 下一个笼子舞姿 / 下一个舞蹈动作、脱衣 / 恢复服装、停止跳舞（`Stop Dancing`） | `INPUT_CONTEXT_Y` / `X` / `B`（F / G / R；手柄 Y / X / B） | 按 B 仅停止本次跳舞，露西亚仍在上班状态、保持舞台服装并回到待命，可重新选舞台或舞女；「让露西娅下班」是待命阶段的独立操作，会结束班次并恢复服装。杰森远离舞台时抑制原生跟随/场景机制，露西亚不会自己下台 |
+| 杰森视角、露西亚上班待命 | 让露西亚在舞台表演钢管舞 / 让露西亚在笼中跳舞 / 让露西亚登台跳舞；锁定舞女时为「让露西娅与她同台」；`B` 让露西娅下班（`Ask Lucia to Clock Out`） | `INPUT_CONTEXT_Y`（F / Y）、`INPUT_CONTEXT_B`（R / 手柄 B） | 靠近舞台按 F 让露西亚前往该舞台；按住 LT/RMB 锁定舞女按 F 弹出「与她同台」三选一（配合双人演出 / 与她换班 / 暂不），选「配合双人演出」两人同台表演（快感歌舞笼中用 `dancer_a`/`dancer_b` 配对舞姿，其余舞台同步热舞），选「与她换班」由露西亚接管该舞女位置与动作（钢管按空舞台相同的物理钢管探测握杆）；与露西亚自己的舞台模式/舞女互动逻辑相同，仅视角为杰森；919 的「让露西亚登台跳舞」使用覆盖整个舞池及栏杆外的方形范围（40m×40m，仅杰森视角） |
+| 杰森视角、露西亚跳舞中 | 下一个钢管舞动作 / 下一个笼子舞姿 / 下一个舞蹈动作、脱衣 / 恢复服装、停止跳舞（`Stop Dancing`） | `INPUT_CONTEXT_Y` / `X` / `B`（F / G / R；手柄 Y / X / B） | 按 B 仅停止本次跳舞，露西亚仍在上班状态、保持舞台服装并回到待命，可重新选舞台或舞女；「让露西娅下班」是待命阶段的独立操作，会结束班次并恢复服装。杰森远离舞台时抑制原生跟随/场景机制，露西亚不会自己下台；919 跳舞三选项同样可在整个舞池及栏杆外远距离控制（不改变小费「杰森助威」的原有近距离判定） |
 | 露西亚操作、杰森在旁且同在俱乐部 | 在 <场地> 开始工作 / 开始工作（俱乐部）；靠近钢管时同样按 F 打卡，G 可直接跳钢管舞 | `INPUT_CONTEXT_Y` / `X`（F / G；手柄 Y / X） | 打开打卡弹窗，同时隐藏「与xx共度时光」 |
 | 露西亚独自上班、锁定女性舞女 | 与她双人演出 / 换班（`Dance with Her or Swap Shift`） | `INPUT_CONTEXT_Y`（F / Y） | 弹出「与她同台」三选一：配合双人演出（舞女留在舞台，两人同台配对表演；快感歌舞用笼中配对舞姿，其他舞台同步热舞）或换班（舞女暂退、露西亚接管其位置与动作）。跳舞期间按 F 切换下一个舞蹈动作 / 下一个笼子舞姿，按 G 脱衣 / 恢复服装（舞台装 → 脱上衣 → 全裸 → 舞台装），按 `B` 仅停止跳舞并归位被换班舞女；停止后回到待命，才出现「结束工作」 |
 | 露西亚上班期间（杰森靠近舞台） | 待命：下一个钢管舞动作 / 下一个笼子舞姿 / 下一个舞蹈动作、让露西娅下班；跳舞中：下一舞蹈动作、脱衣 / 恢复服装、停止跳舞 | `INPUT_CONTEXT_Y` / `X` / `B`（F / G / R；手柄 Y / X / B） | 仅显示露西亚相关活动，不再搭讪舞女；待命时不提供脱衣切换，跳舞中不提供「结束工作」，须先停止跳舞再下班 |
@@ -81,7 +83,7 @@
 备注：
 
 - `SpendTime` 与 `SendHome` 已不再提供自定义键位，均由 VISE 托管的原生提示显示，固定使用 `INPUT_CONTEXT_Y`（默认键鼠 F，手柄 Y），键帽由游戏按当前控制方案绘制。
-- `intimacy-keys.ini` 中旧的 `spend_time`、`send_home`、`pad_spend_time`、`pad_send_home` 配置行以及 Mod Settings 中对应选项已移除；旧配置文件加载时忽略这些行，不再写回。
+- `spend_time` / `send_home` 自定义键位及配置文件已彻底移除；两项只走原生提示。
 - 两者不会同时显示：`Spend Time` 提示显示在安全屋 / 家具等场景，`Send <Name> Home` 仅在按住瞄准 / 锁定目标时显示，因此共用 `INPUT_CONTEXT_Y` 不会冲突。
 - 组合键场景使用原生提示图标重写，并保持独占/并行仲裁。
 
@@ -146,21 +148,35 @@
 | 下一动画阶段 | Space（`INPUT_CONTEXT_X`） | X | Square | 次要操作 | VISE 标准提示 |
 | 上一动画阶段 | Shift（`INPUT_CONTEXT_A`） | A | Cross | 主要操作 | VISE 标准提示 |
 | 结束场景 | R（`INPUT_CONTEXT_B`） | B | Circle | 返回/取消（500ms 延迟退出） | VISE 标准提示 |
+| 拍臀 | F / E（`INPUT_CONTEXT_Y`，单独按） | Y | Triangle | 一方在另一方身后时挥手拍臀并播放巴掌声（开关见设置「拍臀」） | VISE 标准提示 |
+| 切换镜头 | Q（`INPUT_FRONTEND_LB`） | LB | L1 | 循环自由环绕 / 角色视角 / 特写 | VISE 标准提示 |
+| 场景选项 | Q（`INPUT_FRONTEND_RB`，短按） | RB（短按） | R1（短按） | 打开二级「场景选项」弹窗（A 减速 / X 加速 / Y 返回 / B 更换服装） | VISE 标准提示 |
 
 说明：
 
-- 三条提示通过 VISE `prompt_show_for` 注册原生 `CUiPrompt`，不使用自绘文本或旧的自定义组合提示；键鼠键帽跟随游戏当前 `bindings.ini` / `controls.ini`，以画面显示为准。
-- 场景激活时原生 Control Map 仍全局锁定 gameplay 输入（只保留 Pause）；VISF 使用自身键鼠/手柄逐帧锁存采样 `INPUT_CONTEXT_A/X/B` 对应的标准按钮（与三选项对话框相同的键帽映射，含打开时已按住需先松开的防误触），因此不依赖 LARP/VODKA M&K hooks 的 `_UI_PROMPT_IS_JUST_PRESSED`。
-- 暂停菜单打开、选择框占用 `INPUT_CONTEXT_A/X/Y/B`、场景结束待退出或场景停止时，三条提示自动隐藏；恢复后需重新按一次。
-- 开启场景收尾（Finisher）后，右下角立即隐藏「下一动画阶段 / 上一动画阶段」，仅保留 `INPUT_CONTEXT_B`（R / B）并显示「跳过动画」（`Skip Animation`）；再按一次即跳过收尾动画并结束场景，同时吐司提示「高潮中……（再按一次跳过动画）」。
-- `INPUT_CONTEXT_Y`（键鼠 F / 手柄 Y）刻意留空：`controls.ini` 的 `enter_vehicle = F, E` 原生长按提示与该物理键共用，在原生 prompt manager 中会把 VISE 的 Y 提示挤出可视区域，导致「提示不显示但按 F 仍可触发」。改用 A/X/B 三条标准按钮彻底避开该冲突。
-- 旧的 `end_scene` / `next_stage` / `prev_stage` 自定义键位（含手柄 `pad_end_scene` / `pad_next_stage` / `pad_prev_stage`）已彻底删除；旧 `intimacy-keys.ini` 中的对应行加载时忽略、下次保存不再写回。
+- 六条提示通过 VISE `prompt_show_for` 注册原生 `CUiPrompt`，不使用自绘文本或旧的自定义组合提示；键鼠键帽跟随游戏当前 `bindings.ini` / `controls.ini`，以画面显示为准。
+- 场景激活时原生 Control Map 仍全局锁定 gameplay 输入（只保留 Pause）；VISF 使用自身键鼠/手柄逐帧锁存采样 `INPUT_CONTEXT_A/X/Y/B/LB/RB` 对应的标准按钮（与三选项对话框相同的键帽映射，含打开时已按住需先松开的防误触），因此不依赖 LARP/VODKA M&K hooks 的 `_UI_PROMPT_IS_JUST_PRESSED`。
+- 暂停菜单打开、选择框占用 `INPUT_CONTEXT_A/X/Y/B`、场景结束待退出或场景停止时，六条提示自动隐藏；恢复后需重新按一次。
+- 开启场景收尾（Finisher）后，右下角立即隐藏「下一动画阶段 / 上一动画阶段 / 拍臀 / 切换镜头 / 场景选项」，仅保留 `INPUT_CONTEXT_B`（R / B）并显示「跳过动画」（`Skip Animation`）；再按一次即跳过收尾动画并结束场景，同时吐司提示「高潮中……（再按一次跳过动画）」。
+- `INPUT_CONTEXT_Y`（键鼠 F / 手柄 Y）在场景内专用于「拍臀」，无肩键或扳机组合时触发；原 targeting 与托管 Y 提示在场景激活时已让位，不与本条提示争槽。
+- 旧的 `end_scene` / `next_stage` / `prev_stage` 自定义键位已彻底删除；拍臀不再直采 `BTN_Y`，与其余场景操作统一走 VISE 标准按钮；切换镜头由 VISE 原生 `INPUT_FRONTEND_LB` 提供，不再有 F6。
+
+### 2.4 两级菜单与按键槽位隔离规则（重要）
+
+场景中存在**两个独立的输入层级**，同名按键在不同层级互不冲突：
+
+| 层级 | 载体 | 按键绑定 | 说明 |
+|---|---|---|---|
+| 一级菜单 | 场景右下角 `prompt_show_for` 标准提示行 | `INPUT_CONTEXT_X` 下一阶段、`INPUT_CONTEXT_A` 上一阶段、`INPUT_CONTEXT_B` 结束场景、`INPUT_CONTEXT_Y` 拍臀、`INPUT_FRONTEND_LB` 切换镜头、`INPUT_FRONTEND_RB` 进入二级菜单（长按仍为移动修饰键） | 场景激活、无弹窗时显示；一级 `Y` 专用于拍臀 |
+| 二级菜单 | 短按 RB 打开的 VISE `group_show` 弹窗（如「场景选项」） | 槽位 1..4 固定绑定 `INPUT_CONTEXT_A / X / Y / B`，键帽由游戏按 LARP `controls.ini` 绘制 | 打开时 `HUD_PauseMenu` 模糊冻结，一级场景提示自动隐藏、一级提示采样让位给 `CHOICE_CONTEXT_ALLOWLIST`；关闭后一级提示与采样恢复 |
+
+**规则**：二级菜单的 A/X/Y/B 槽位与一级菜单的 A/X/Y/B 提示属于不同输入上下文，**按 B 结束场景只在一级菜单生效，按 B 选择二级菜单第 4 项不会触发结束场景；一级按 Y「拍臀」与二级第 3 槽 Y「返回」同样互不触发**。因此二级「场景选项」把「更换服装」放在空闲的第 4 槽 B（键鼠 Ctrl / Backspace），第 3 槽 Y 仅作关闭菜单的「返回」。
 
 ---
 
 ## 3. 原生三选项模态框
 
-所有三选项弹窗使用 VISE `group_show` 的原生 A/X/Y/B 提示行，键帽由游戏按 LARP `controls.ini` 绘制。槽位固定为 `[取消, 选项, 接受]`，**取消一律在 Space**：
+除第 3.9 节「场景选项」为四按钮二级菜单外，其余三选项弹窗使用 VISE `group_show` 的原生 A/X/Y 提示行，键帽由游戏按 LARP `controls.ini` 绘制。槽位固定为 `[取消, 选项, 接受]`，**取消一律在 Space**：
 
 | 槽位 | 1（取消） | 2（选项） | 3（接受） |
 |---|---|---|---|
@@ -236,6 +252,20 @@
 - VISF 全套 VIP 服务
 - 暂时不要
 
+### 3.9 场景选项（换装与调速，二级四按钮菜单）
+
+场景内短按 `INPUT_FRONTEND_RB` 打开，使用 `group_show` 原生提示行与 `HUD_PauseMenu` 模糊冻结，正文不显示按键描述。遵循第 2.4 节两级菜单隔离规则，槽位 1..4 固定为 A/X/Y/B：
+
+| 槽位 | 1（A） | 2（X） | 3（Y） | 4（B） |
+|---|---|---|---|---|
+| 键鼠 | Space / D（减速） | B（加速） | F / E（返回，无动作） | Ctrl / Backspace（更换服装） |
+| Xbox | A（减速） | X（加速） | Y（返回，无动作） | B（更换服装） |
+| DualSense | Cross（减速） | Square（加速） | Triangle（返回，无动作） | Circle（更换服装） |
+
+- 「更换服装」放在二级菜单空闲的 B 槽，与一级菜单按 B「结束场景」互不冲突；Y 槽仅作「返回」关闭菜单，与一级菜单按 Y「拍臀」互不触发。
+- 选中「减速 / 加速 / 更换服装」立即执行并关闭弹窗；选中「返回」或按 Esc 打开暂停菜单时不执行场景操作并关闭弹窗。
+- 长按 RB 仍用于手柄场景位置微调，不与短按打开弹窗冲突（按按住时间和摇杆/十字键/扳机输入区分）。
+
 ---
 
 ## 4. 手机、约啪、Pester、联系人
@@ -265,82 +295,36 @@
 
 ---
 
-## 5. VISF 自定义：场景外入口（仅调试）
+## 5. 场景外入口
 
-这些是 VISF 自有动作，没有一一对应的原生 gameplay action。原「选择对话框」「快速开始」自定义热键已改为**仅调试用途**：默认不绑定，只保留键鼠（手柄不支持调试功能），供开发时临时配置；玩家入口使用游戏内原生提示（床/家具/车辆/伴游等 `INPUT_CONTEXT_*` 原生提示）。
-
-| INI Action | 默认键鼠 | 功能 |
-|---|---|---|
-| `open_modal` | 未绑定（调试） | 调试用：附近伙伴打开选择框/开发入口（旧默认 F11 及更早的 F5/F7 已迁移为未绑定） |
-| `quick_start` | 未绑定（调试） | 调试用：附近伙伴直接开始/重放场景（旧默认 F8 已迁移为未绑定） |
-
-旧的 `pad_open_modal` / `pad_quick_start` 已随全部手柄调试键位移除；旧 `intimacy-keys.ini` 中的相关行加载时忽略，下次保存不再写回。
-
-调试时可在 Mod Settings 的 `Debug: KB+M: ...` 行或 `intimacy-keys.ini` 中自行绑定其他键（候选不含已迁移的 F5/F7/F8/F11，避免被迁移规则清除）。
+`open_modal` / `quick_start` 调试热键已随自定义按键绑定一并彻底移除；玩家入口全部使用 VISE 原生提示（床/家具/车辆/伴游等 `INPUT_CONTEXT_*`）。
 
 ---
 
-## 6. VISF 自定义：场景内离散操作
+## 6. VISF 辅助：场景内固定键鼠快捷操作
 
-> 下一阶段、上一阶段、结束场景仅使用第 2.3 节的标准提示（`INPUT_CONTEXT_A/X/B`）；旧自定义键位 `end_scene` / `next_stage` / `prev_stage`（含手柄 `pad_*`）已彻底删除，旧 ini 行加载时忽略、不再写回。
+> 下一阶段、上一阶段、结束场景、切换镜头、场景选项仅使用第 2.3 节的标准提示（`INPUT_CONTEXT_A/X/B/LB/RB`）；调速与换装已移入第 3.9 节二级「场景选项」弹窗。以下按键为固定默认值，没有 `intimacy-keys.ini`、预设切换或 Mod Settings 键位配置；尚未移植到 VISE 标准提示 API 的条目在设置页以只读说明保留。
 
-### Full KB 默认预设
-
-| INI Action | 默认键 | 功能 |
+| 功能 | 固定键 | 说明 |
 |---|---|---|
-| `speed_up` | `+` / Numpad+ | 提高速度 |
-| `speed_down` | `-` / Numpad- | 降低速度 |
-| `cycle_camera` | F6 | 切换游戏视角 / 环绕 / 第一人称 / 特写 |
-| `cycle_outfit` | F9 | 切换服装/脱衣层级 |
-| `erect_down` | Numpad 1 | 减少生殖角度 |
-| `erect_up` | Numpad 3 | 增加生殖角度 |
-| `nudge_target` | Numpad 0 | 切换对齐目标 |
-| `nudge_left` | Numpad 4 | X 负方向 |
-| `nudge_right` | Numpad 6 | X 正方向 |
-| `nudge_forward` | Numpad 8 | Y 正方向 |
-| `nudge_back` | Numpad 2 | Y 负方向 |
-| `nudge_down` | Numpad 7 | Z 负方向 |
-| `nudge_up` | Numpad 9 | Z 正方向 |
-| `nudge_rot_left` | Numpad `/` | 左旋 15° |
-| `nudge_rot_right` | Numpad `*` | 右旋 15° |
-| `nudge_reset` | Numpad 5 | 重置当前目标 |
-
-> `next_pack` / `prev_pack`（整包跳转）已删除：原生「下一阶段 / 上一阶段」在跨过包边界时会自动进入同类型下一个包，玩家无需整包跳转；旧 ini 行加载时忽略、不再写回。
-
-### TKL / 60% 预设替换
-
-仅列与 Full KB 不同项：
-
-| 功能 | TKL 默认键 |
-|---|---|
-| 加速 | `+` |
-| 减速 | `-` |
-| 生殖角度向下/向上 | `;` / `'` |
-| 切换对齐目标 | `\` |
-| X-/X+ | Left / Right |
-| Y+/Y- | Up / Down |
-| Z-/Z+ | End / Home |
-| 左旋/右旋 | `,` / `.` |
-| 重置 | `/` |
-
-`VODKA-Safe` / `VODKA + TKL` 与对应基础预设键位当前相同，仅用于自动兼容/预设标识。
+| 生殖角度向下/向上 | Numpad 1 / 3 | 调整角度 |
+| 切换对齐目标 | Numpad 0 | 目标循环 |
+| X-/X+ | Numpad 4 / 6 | 对齐微调 |
+| Y+/Y- | Numpad 8 / 2 | 对齐微调 |
+| Z-/Z+ | Numpad 7 / 9 | 对齐微调 |
+| 左旋/右旋 | Numpad `/` / `*` | 旋转 15° |
+| 重置 | Numpad 5 | 重置当前目标 |
 
 ---
 
-## 7. VISF 自定义：手柄场景操作
+## 7. VISF 辅助：手柄场景操作
 
-默认 `Action Modifier = LB`，`Move Modifier = RB`。切换 Controller Modifier 后二者互换。手柄仅支持玩家向的场景操作，不提供任何调试键位（旧 `pad_open_modal` / `pad_quick_start` / `pad_end_scene` / `pad_next_stage` / `pad_prev_stage` / `pad_next_pack` / `pad_prev_pack` 已移除并被忽略）。
+固定 `Move Modifier = RB`；无 Controller Preset 切换。玩家可见的「切换镜头」走 VISE 原生 `INPUT_FRONTEND_LB` 提示，「场景选项」（换装与调速）走 `INPUT_FRONTEND_RB` 短按二级四按钮弹窗；手柄不提供任何调试键位。
 
-| INI Action | 默认手柄 | 功能 |
+| 功能 | 固定手柄 | 说明 |
 |---|---|---|
-| `pad_speed_up` | LB + D-Pad Up | 加速 |
-| `pad_speed_down` | LB + D-Pad Down | 减速 |
-| `pad_cycle_camera` | LB + RB | 切换相机 |
-| `pad_cycle_outfit` | LB + Y | 切换服装 |
-| `pad_move_mod` | RB | 移动/微调修饰键 |
-| `pad_reset_pos` | RB + L3 | 重置当前对齐目标 |
-| `pad_erect_up` | 未绑定 | 可自定义 |
-| `pad_erect_down` | 未绑定 | 可自定义 |
+| 移动/微调修饰键 | 按住 RB | 移动场景；短按则打开场景选项弹窗 |
+| 重置当前对齐目标 | RB + L3 | 重置 |
 
 手柄连续输入：
 
@@ -362,16 +346,17 @@
 
 | 状态 | 输入 | 功能 |
 |---|---|---|
+| 场景相机非游戏视角 / 钢管相机 | `I/J/K/L` + `O/U` | 连续俯仰/水平旋转/缩放（设置页「键鼠：相机连续输入」只读说明） |
 | 场景相机非游戏视角 | Mouse Move | 相机旋转/俯仰 |
 | 场景相机非游戏视角 | Mouse Wheel | 相机缩放 |
 | 钢管相机 | Mouse + Wheel | 脚本相机环绕 |
-| 场景整体移动 | 按住 `kb_move_mod` + WASD | 场景 XY |
-| 场景整体移动 | 按住 `kb_move_mod` + E/Space | 上移 |
-| 场景整体移动 | 按住 `kb_move_mod` + Q/C | 下移 |
-| 场景整体移动 | 按住 `kb_move_mod` + Mouse X | 旋转 |
+| 场景整体移动 | 按住 RMB + WASD | 场景 XY |
+| 场景整体移动 | 按住 RMB + E/Space | 上移 |
+| 场景整体移动 | 按住 RMB + Q/C | 下移 |
+| 场景整体移动 | 按住 RMB + Mouse X | 旋转 |
 | 单演员微调 | Shift + 单演员方向键 | 强制操作整个场景 |
 
-`kb_move_mod` 当前默认未绑定，用户需在 `intimacy-keys.ini` 配置；例如可设为 RMB。
+`kb_move_mod` 固定未绑定，场景整体移动直接使用 RMB。
 
 ---
 
@@ -389,9 +374,9 @@
 
 ## 10. 原生输入迁移状态
 
-1. “共度时光 / 送回家”只走原生提示；旧自定义键位已移除，旧 `intimacy-keys.ini` 中的对应行加载时忽略。
+1. “共度时光 / 送回家”只走原生提示；旧自定义键位与 `intimacy-keys.ini` 已彻底移除。
 2. 自定义原生 `CUiPrompt` 已统一为数据配置表 `NativePromptSpec`，由公共提示管理器注册与仲裁。
 3. 场景内离散操作已统一通过 `SceneActionMap` 采样；标准提示的 `INPUT_CONTEXT_A/X/B` 触发也合并进同一语义动作表，业务逻辑只消费语义动作。
 4. 电话类操作全部维持 `UIScriptEvent`，不再添加设备级兜底。
-5. 相机、骨骼、姿态微调保留鼠标/摇杆连续输入，因为游戏原生系统没有对应动作。
-6. 下一阶段 / 上一阶段 / 结束场景仅走 VISE 标准提示（`INPUT_CONTEXT_A/X/B`）；旧自定义键位 `end_scene` / `next_stage` / `prev_stage` 与 `pad_end_scene` / `pad_next_stage` / `pad_prev_stage` 已移除，旧 `intimacy-keys.ini` 中的对应行加载时忽略、不再写回。
+5. 相机、骨骼、姿态微调保留 Numpad、I/J/K/L+O/U、鼠标/右摇杆连续输入，因为 VISE 标准提示 API 尚未覆盖连续输入；这些固定映射在设置页以只读说明条目保留，不提供改键。
+6. 下一阶段 / 上一阶段 / 结束场景 / 切换镜头 / 场景选项（换装与调速）仅走 VISE 标准提示（`INPUT_CONTEXT_A/X/B/LB/RB`），二级菜单槽位隔离规则见第 2.4 节；旧自定义键位、F6、预设与 `intimacy-keys.ini` 已全部移除，设置页也不再有按键绑定项。

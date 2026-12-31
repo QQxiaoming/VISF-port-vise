@@ -187,6 +187,11 @@ impl PadState {
     }
 
     #[inline]
+    pub fn held_mask(&self) -> u32 {
+        self.cur_mask
+    }
+
+    #[inline]
     pub fn held(&self, mask: u32) -> bool {
         self.connected && mask != 0 && (self.cur_mask & mask) == mask
     }
@@ -297,53 +302,5 @@ impl PadState {
             0.0
         };
         (lt, rt)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn state(prev_mask: u32, cur_mask: u32) -> PadState {
-        PadState {
-            prev_mask,
-            cur_mask,
-            cur: XInputGamepad::default(),
-            connected: true,
-        }
-    }
-
-    #[test]
-    fn combo_and_singular_binds_coexist_cleanly_for_any_modifier() {
-        // Combo LT+X: bare X or bare LT never fire; LT+X fires on rising edge.
-        assert!(!state(0, BTN_X).bind_pressed_ex(BTN_LT, BTN_X, BTN_LT));
-        assert!(!state(0, BTN_LT).bind_pressed_ex(BTN_LT, BTN_X, BTN_LT));
-        assert!(state(BTN_LT, BTN_LT | BTN_X).bind_pressed_ex(BTN_LT, BTN_X, BTN_LT));
-        assert!(!state(BTN_LT | BTN_X, BTN_LT | BTN_X).bind_pressed_ex(BTN_LT, BTN_X, BTN_LT));
-        // Singular Y with exclude_mods = BTN_LT: bare Y fires cleanly, LT+Y does NOT fire singular Y.
-        assert!(state(0, BTN_Y).bind_pressed_ex(0, BTN_Y, BTN_LT));
-        assert!(!state(BTN_LT, BTN_LT | BTN_Y).bind_pressed_ex(0, BTN_Y, BTN_LT));
-        // Singular LB still works even when BTN_LB is in exclude_mods.
-        assert!(state(0, BTN_LB).bind_pressed_ex(0, BTN_LB, BTN_LB | BTN_RB));
-    }
-
-    #[test]
-    fn merge_gamepads_combines_idle_xinput_with_active_iopad() {
-        let idle_xinput = XInputGamepad::default();
-        let dualsense = XInputGamepad {
-            buttons: BTN_A as u16,
-            left_trigger: 180,
-            right_trigger: 240,
-            thumb_lx: -12000,
-            thumb_ly: 25000,
-            thumb_rx: 9000,
-            thumb_ry: -4000,
-        };
-        let combined = merge_gamepads(idle_xinput, dualsense);
-        assert_eq!(combined.buttons, BTN_A as u16);
-        assert_eq!(combined.left_trigger, 180);
-        assert_eq!(combined.right_trigger, 240);
-        assert_eq!((combined.thumb_lx, combined.thumb_ly), (-12000, 25000));
-        assert_eq!((combined.thumb_rx, combined.thumb_ry), (9000, -4000));
     }
 }

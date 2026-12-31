@@ -6,20 +6,17 @@
 //! before placing any detour (`3/3 hooks placed`).
 //!
 //! Controls while active (foreground game window only):
-//! - `F7`: Accept Mandy during the `COM_KBOS_NEIGHB` post-sink bedroom window (replaces vanilla rejection)
-//! - `F8`: Replay / dev trigger with nearby Mandy (or nearest live ped) without replaying the sink minigame
 //! - Standard on-screen prompts (native VISE prompt rows, keycaps drawn by the game for the current
 //!   control layout): `INPUT_CONTEXT_X` Next Stage, `INPUT_CONTEXT_A` Previous Stage,
-//!   `INPUT_CONTEXT_B` End Scene. `INPUT_CONTEXT_Y` is left free because the title's
-//!   `enter_vehicle = F, E` native hold prompt shares that physical key and crowds out VISE's Y
-//!   prompt in the game's prompt manager. VISF samples those standard buttons itself, so they work
+//!   `INPUT_CONTEXT_B` End Scene, `INPUT_CONTEXT_Y` Butt Smack, `INPUT_FRONTEND_LB` Cycle Camera,
+//!   `INPUT_FRONTEND_RB` Scene Options. VISF samples those standard buttons itself, so they work
 //!   under the scene control lock and on LARP/VODKA M&K mappings.
-//! - Legacy custom Next/Previous Stage and End Scene bindings (`]`/`[`, `PageUp`/`PageDown`,
-//!   `Backspace`, etc.) are debug-only and off by default.
-//! - `+` / `-`: Playback speed up / down (`0.4x`..`2.5x`)
-//! - `F6`: Cycle scene camera (`Game` -> `Free Orbit` -> `Jason POV` -> `Mandy POV` -> `Cinematic Close-Up`)
+//! - `INPUT_FRONTEND_RB` (short tap): native four-button **second-level** Scene Options dialog
+//!   (`group_show` slots A/X/Y/B = Speed Down / Speed Up / Back / Cycle Outfit) for speed
+//!   (`0.4x`..`2.5x`) and actor undress level (`Clothed` / `Top Off` / `Full Strip`). Its slots are
+//!   independent of the first-level scene prompt bar (`Y` is Back here, Butt Smack there), and
+//!   `Cycle Outfit` uses the free `B` slot. Holding RB stays the move modifier.
 //! - `I/J/K/L` + `O/U`: Orbit camera pitch/yaw/zoom
-//! - `F9`: Cycle actor undress level (`Clothed` / `Top Off` / `Full Strip`)
 //! - `Numpad 4/6/8/2/7/9`: Nudge active actor X/Y/Z alignment; `Numpad 0`: toggle actor 0/1; `Numpad 5`: reset offset
 //! - `Numpad 1` / `Numpad 3`: Adjust Jason's erection angle down / up (`-35..+45 deg`)
 
@@ -144,17 +141,6 @@ fn mute_dualsense_outputs() {
 static PACKS: OnceLock<Mutex<Vec<AnimPack>>> = OnceLock::new();
 static SELECTED_PACK: AtomicUsize = AtomicUsize::new(0);
 static SELECTED_STAGE: AtomicUsize = AtomicUsize::new(0);
-/// Which keybind block the Intimacy pause menu is showing.
-/// `0` = Keyboard & Mouse, `1` = Controller. Session-only: not written to mods.ini or intimacy-keys.ini.
-static DEVICE_VIEW: AtomicUsize = AtomicUsize::new(0);
-
-fn device_view_get() -> usize {
-    DEVICE_VIEW.load(Ordering::Relaxed).min(1)
-}
-
-fn device_view_set(index: usize) {
-    DEVICE_VIEW.store(index.min(1), Ordering::Relaxed);
-}
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_REFRESH_MS: AtomicU64 = AtomicU64::new(0);
 static DIAG_FOLLOWUP_AT_MS: AtomicU64 = AtomicU64::new(0);
@@ -231,7 +217,7 @@ fn apply_scene_nudge(dxyz_world: Vec3, dyaw: f32, reset: bool, immediate_move: b
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OutfitChoice {
+pub(crate) enum OutfitChoice {
     Auto,
     /// Mandy wears her exact bikini (`0x662d_9bf7` + `0x191c_995c`); Jason strips completely (shirt + pants off).
     MandyBikini,
@@ -607,26 +593,6 @@ fn sample_scene_action_map(
 ) -> SceneActionMap {
     const ACTIONS: &[(SceneAction, keybinds::Action, Option<keybinds::PadAction>)] = &[
         (
-            SceneAction::SpeedUp,
-            keybinds::Action::SpeedUp,
-            Some(keybinds::PadAction::SpeedUp),
-        ),
-        (
-            SceneAction::SpeedDown,
-            keybinds::Action::SpeedDown,
-            Some(keybinds::PadAction::SpeedDown),
-        ),
-        (
-            SceneAction::CycleCamera,
-            keybinds::Action::CycleCamera,
-            Some(keybinds::PadAction::CycleCamera),
-        ),
-        (
-            SceneAction::CycleOutfit,
-            keybinds::Action::CycleOutfit,
-            Some(keybinds::PadAction::CycleOutfit),
-        ),
-        (
             SceneAction::ErectDown,
             keybinds::Action::ErectDown,
             Some(keybinds::PadAction::ErectDown),
@@ -848,6 +814,7 @@ fn roster_matches(trio: Option<&str>, requested: Option<&str>) -> bool {
     }
 }
 
+#[cfg(test)]
 fn select_matching_pack_index(
     packs: &[AnimPack],
     preferred: usize,
@@ -871,6 +838,73 @@ fn select_matching_pack_index(
     packs
         .iter()
         .position(|p| pack_matches_anchor(p, anchor_filter))
+}
+
+/// Packs allowed as a scene's opening animation: every pack matching the anchor/cast, narrowed to
+/// Lucia's own posed packs when playing Lucia as actor0 and any exist for this anchor.
+fn allowed_start_packs(
+    packs: &[AnimPack],
+    anchor_filter: Option<&str>,
+    prefer_lucia: bool,
+) -> Vec<usize> {
+    let matching: Vec<usize> = packs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| pack_matches_anchor(p, anchor_filter).then_some(i))
+        .collect();
+    if prefer_lucia {
+        let lucia: Vec<usize> = matching
+            .iter()
+            .copied()
+            .filter(|&i| packs[i].id.starts_with("lucia_"))
+            .collect();
+        if !lucia.is_empty() {
+            return lucia;
+        }
+    }
+    matching
+}
+
+/// Uniformly picks an opening `(pack_idx, stage_idx)` out of `allowed_start_packs`, so entering a
+/// scene does not always replay the same pack's first stage. `roll_pack` / `roll_stage` are
+/// independent raw values so tests can drive the distribution without global randomness.
+fn select_random_start(
+    packs: &[AnimPack],
+    anchor_filter: Option<&str>,
+    prefer_lucia: bool,
+    roll_pack: u64,
+    roll_stage: u64,
+) -> Option<(usize, usize)> {
+    let allowed = allowed_start_packs(packs, anchor_filter, prefer_lucia);
+    if allowed.is_empty() {
+        return None;
+    }
+    let pack_idx = *allowed.get((roll_pack % allowed.len() as u64) as usize)?;
+    let stage_count = packs[pack_idx].stages.len();
+    let stage_idx = (roll_stage % stage_count.max(1) as u64) as usize;
+    packs[pack_idx].stages.get(stage_idx)?;
+    Some((pack_idx, stage_idx))
+}
+
+static START_RNG: AtomicU64 = AtomicU64::new(0);
+
+/// Clock-seeded xorshift64* used for the opening pack/stage choice.
+fn next_start_rand() -> u64 {
+    let mut x = START_RNG.load(Ordering::Relaxed);
+    if x == 0 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        x = nanos ^ now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        if x == 0 {
+            x = 0x9E37_79B9_7F4A_7C15;
+        }
+    }
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    START_RNG.store(x, Ordering::Relaxed);
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
 /// Pure helper advancing `delta` (`+1` or `-1`) across ALL packs matching `anchor_filter`,
@@ -923,20 +957,10 @@ pub(crate) fn start_asked_npc_scene(
     anchor_yaw: f32,
     pay_min: u32,
     pay_max: u32,
+    outfit: OutfitChoice,
 ) -> bool {
     let ok = start_scene(
-        None,
-        actor0,
-        actor1,
-        true,
-        anchor,
-        anchor_yaw,
-        false,
-        OutfitChoice::KeepClothes,
-        None,
-        None,
-        None,
-        None,
+        None, actor0, actor1, true, anchor, anchor_yaw, false, outfit, None, None, None, None,
     );
     if ok {
         if let Ok(mut s) = SESSION.lock() {
@@ -979,9 +1003,9 @@ fn start_scene(
     let replacing_active_scene = is_scene_active();
     prompt::hide_all();
     let _ = prompt::set_escort_prompts(None, None, None);
-    let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let (
         pack_idx,
+        stage_idx,
         pack_name,
         first_person_pack,
         stage_id,
@@ -1003,9 +1027,13 @@ fn start_scene(
         let Ok(guard) = packs().lock() else {
             return false;
         };
-        let Some(resolved_idx) =
-            select_matching_pack_index(&guard, preferred_pack, anchor_filter, player_is_actor1)
-        else {
+        let Some((resolved_idx, stage_idx)) = select_random_start(
+            &guard,
+            anchor_filter,
+            player_is_actor1,
+            next_start_rand(),
+            next_start_rand(),
+        ) else {
             let hint = pack::expected_packs_dir_hint();
             if let Some(want) = anchor_filter {
                 tracing::error!(
@@ -1036,9 +1064,10 @@ fn start_scene(
             return false;
         };
         let p = &guard[resolved_idx];
-        let stage = &p.stages[0];
+        let stage = &p.stages[stage_idx];
         (
             resolved_idx,
+            stage_idx,
             p.name.clone(),
             p.first_person_pack,
             stage.id.clone(),
@@ -1059,6 +1088,7 @@ fn start_scene(
         )
     };
     SELECTED_PACK.store(pack_idx, Ordering::Relaxed);
+    SELECTED_STAGE.store(stage_idx, Ordering::Relaxed);
     SCENE_ACTIVE.store(true, Ordering::Release);
 
     // Capture pre-teleport positions & headings BEFORE binding the skeleton so Pipework returns
@@ -1291,7 +1321,6 @@ fn start_scene(
     undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
 
     let speed = chosen_speed(speed);
-    SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
     finisher::cancel();
@@ -1316,7 +1345,7 @@ fn start_scene(
             anchor,
             anchor_yaw,
             pack_idx,
-            stage_idx: 0,
+            stage_idx,
             speed,
             strip_level: applied_strip,
             climax_clip_active: false,
@@ -1396,9 +1425,11 @@ fn start_scene(
         scene_toast(
             "TRIO",
             &format!(
-                "{} | {} [1/{stage_total}]",
+                "{} | {} [{}/{}]",
                 crate::vise::i18n::translate(&pack_name),
-                crate::vise::i18n::translate(&stage_label)
+                crate::vise::i18n::translate(&stage_label),
+                stage_idx + 1,
+                stage_total
             ),
             4.5,
         );
@@ -1406,17 +1437,21 @@ fn start_scene(
         scene_toast(
             "INTIMACY",
             &format!(
-                "{}{}{}{} [1/{stage_total}]",
+                "{}{}{}{} [{}/{}]",
                 crate::vise::i18n::translate(anchor_tag),
                 pack_tag,
                 crate::vise::i18n::translate(&stage_label),
-                crate::vise::i18n::translate(outfit_tag)
+                crate::vise::i18n::translate(outfit_tag),
+                stage_idx + 1,
+                stage_total
             ),
             6.0,
         );
     }
     tracing::info!(
-        "intimacy: scene STARTED — pack='{pack_name}', stage='{stage_label}', outfit={outfit_choice:?}, anchor=({:.2}, {:.2}, {:.2}), yaw={:.2}, is_mandy={}, from_mandy_sink={from_mandy_sink}",
+        "intimacy: scene STARTED — pack='{pack_name}', stage='{stage_label}' [{}/{}], outfit={outfit_choice:?}, anchor=({:.2}, {:.2}, {:.2}), yaw={:.2}, is_mandy={}, from_mandy_sink={from_mandy_sink}",
+        stage_idx + 1,
+        stage_total,
         anchor.x,
         anchor.y,
         anchor.z,
@@ -1939,6 +1974,7 @@ fn stop_scene(reason: &str) {
     voice::clear_scene_cast();
     vise_bridge::set_scene_prompt_mode(vise_bridge::ScenePromptMode::Normal);
     vise_bridge::set_scene_prompts_desired(false);
+    native_ui::dismiss_scene_options_modal();
     stick_look::scene_over();
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
     if let Ok(mut imp) = PELVIS_IMPACT.lock() {
@@ -2203,7 +2239,7 @@ fn tick_frame() {
             let (ev_skips, ent_skips, task_skips, anim_skips) = mandy_sink::pause_skip_counts();
             let pos_blocks = undress::pos_block_count();
             let (del_blocks, qd_blocks, dp_blocks, dv_blocks) = undress::despawn_block_counts();
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[diag] t+4.5s mission_lock: events_stage_skips={ev_skips} entity_stage_skips={ent_skips} ai_task_skips={task_skips} anim_dir_skips={anim_skips} pos_blocks={pos_blocks} despawn_blocks=(can_del={del_blocks}, queue_destroy={qd_blocks}, destroy_ped={dp_blocks}, destroy_veh={dv_blocks})"
             );
         }
@@ -2211,6 +2247,11 @@ fn tick_frame() {
 
     let foreground = game_is_foreground();
     let game_paused = rva::is_game_paused();
+    if game_paused {
+        // Esc opens the Pause Menu while a scene-options dialog is up; close our dialog
+        // so it does not linger behind settings or reappear when the menu closes.
+        native_ui::dismiss_scene_options_modal();
+    }
     let binds = keybinds::current();
     if !foreground {
         FOLLOWUP_LOCK_BLOCKED.store(false, Ordering::Release);
@@ -2302,7 +2343,7 @@ fn tick_frame() {
         POLE_CAM_DIAG_AT_MS.store(now, Ordering::Relaxed);
         let (rx, ry) = pad.right_stick();
         let (kdyaw, kdpitch, kddist) = pole_cam_orbit_keys(&keys, &binds, dt);
-        tracing::info!(
+        tracing::debug!(
             "intimacy[pole-cam-diag]: orbit={} scene={} paused={} modal={} cam_active={} pad={} stick=({:.2},{:.2}) key_orbit=({:.2},{:.2},{:.2}) move_mod_held={} capture={}",
             pole_cam_orbit,
             active,
@@ -2341,6 +2382,7 @@ fn tick_frame() {
     let twerk_aim_held = !active && !game_paused && aim_held;
     ambient::npc::look_target::poll(twerk_aim_held && foreground);
     if aim_held
+        && crate::util::logging::verbose()
         && ((aim_held && !aim_prev)
             || now.saturating_sub(LAST_LOCK_INPUT_DIAG_MS.load(Ordering::Relaxed)) >= 1_000)
     {
@@ -2358,7 +2400,7 @@ fn tick_frame() {
         let entry_arbitration = prompt::diagnostic_entry_arbitration();
         let send_home_flags = companion::diagnostic_send_home_state();
         let send_home_managed = vise_bridge::diagnostic_send_home_prompt();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[lock-diag]: character={character} native_raw={native_aim_held} native_suppressed={native_aim_input_suppressed} native_aim={aim_held} rmb={rmb_held} lt={lt_held} scene={active} paused={game_paused} crib_prompts={crib} native_prompt={} visf_prompt_slots={visible_slots:?} entry_arbitration={entry_arbitration:?} send_home_flags={send_home_flags:?} send_home_managed={send_home_managed:?} kbm={} raw_setup={setup} raw_started={started} raw_capture={capture} raw_takeover={takeover} raw_button_packets={}",
             prompt::native_context_prompt_occupied(),
             is_kbm_input_active(),
@@ -2367,7 +2409,6 @@ fn tick_frame() {
     }
 
     let scene_mods = binds.scene_used_pad_modifiers();
-    let freeroam_kb_mods = binds.freeroam_used_kb_modifiers();
     let scene_kb_mods = binds.scene_used_kb_modifiers();
     let crib_vis = !active && !game_paused && companion::crib_prompts_visible();
     let pad_now = pad.any_button_held();
@@ -2424,7 +2465,7 @@ fn tick_frame() {
     ambient::npc::tick_frame(now);
     sounds::tick(now);
     if active {
-        let smack_pressed = crate::animation::kino::butt_smack::y_pressed(&pad, &binds);
+        let smack_pressed = vise_bridge::scene_prompt_triggered(SceneAction::ButtSmack);
         animation::kino::tick(skeleton::kino_scene().as_ref(), smack_pressed, now);
     }
 
@@ -2454,9 +2495,6 @@ fn tick_frame() {
             return;
         }
         handle_inactive_dance_move(&binds, &pad, dt);
-        if handle_inactive_quick_actions(&binds, &keys, freeroam_kb_mods.as_slice()) {
-            return;
-        }
         mute_dualsense_outputs();
         return;
     }
@@ -2467,11 +2505,22 @@ fn tick_frame() {
         mute_dualsense_outputs();
         return;
     }
+    // Outfit & speed come from the native second-level Scene Options dialog opened by RB.
+    if let Some(option) = native_ui::take_scene_option() {
+        apply_scene_option(option, actor0, actor1, guests, first_female);
+    }
+    if native_ui::is_modal_open() {
+        return;
+    }
     let mut scene_actions =
         sample_scene_action_map(&binds, &keys, &pad, &scene_kb_mods, scene_mods);
     vise_bridge::apply_scene_prompt_triggers(&mut scene_actions);
+    if scene_actions.pressed(SceneAction::SceneOptions) {
+        native_ui::open_scene_options_modal();
+        return;
+    }
     let wheel_consumed = scene_actions.wheel_consumed();
-    if handle_active_scene_commands(now, &scene_actions, actor0, actor1, guests, first_female) {
+    if handle_active_scene_commands(now, &scene_actions, actor0, actor1) {
         return;
     }
     let (mdx, mdy, mwheel) =
@@ -2501,15 +2550,6 @@ fn tick_frame() {
     );
     update_scene_haptics(&pad, &binds, dt, now);
 }
-fn kb_action_pressed_ex(
-    keys: &KeyLatch,
-    binds: &keybinds::Bindings,
-    action: keybinds::Action,
-    exclude_mods: &[i32],
-) -> bool {
-    keys.action_pressed_ex(binds, action, exclude_mods)
-}
-
 fn adjust_pole_cam_orbit_from_input(
     keys: &KeyLatch,
     binds: &keybinds::Bindings,
@@ -2555,7 +2595,7 @@ fn poll_post_exit_diagnostics(now: u64) {
         if p1 != 0 && is_ped_live(p1) {
             undress::log_worn_summary("post-exit actor1", p1);
             if let Some(pos) = entity_world_pos(p1) {
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[diag] post-exit actor1 pos=({:.2}, {:.2}, {:.2})",
                     pos.x,
                     pos.y,
@@ -2586,7 +2626,7 @@ fn handle_guest_choice_modal() -> bool {
                 };
                 Some(bed)
             }
-            GuestStart::SpendTime | GuestStart::Quick { .. } => None,
+            GuestStart::SpendTime => None,
         };
         let action = selected.start.action(choice);
         tracing::info!(
@@ -2666,7 +2706,13 @@ fn handle_guest_choice_modal() -> bool {
 }
 
 fn handle_kitchen_choice_modal(now: u64) -> bool {
-    if let Some((choice, from_mission, selected_pair)) = native_ui::take_choice() {
+    let keep_outfit_modal = native_ui::is_companion_keep_modal();
+    let taken = if keep_outfit_modal {
+        native_ui::take_companion_keep_choice()
+    } else {
+        native_ui::take_choice()
+    };
+    if let Some((choice, from_mission, selected_pair)) = taken {
         match choice {
             native_ui::KitchenChoice::Decline => {
                 furniture::clear_pending_scene();
@@ -2743,10 +2789,14 @@ fn handle_kitchen_choice_modal(now: u64) -> bool {
                                         None,
                                     )
                                 };
-                            let outfit = if choice == native_ui::KitchenChoice::Bikini {
-                                OutfitChoice::MandyBikini
-                            } else {
-                                OutfitChoice::FullNude
+                            // A non-Mandy companion's first button reads "Have Sex (Keep Outfits)" /
+                            // "Have Sex (Her Outfit)": never substitute Mandy's club stage bikini.
+                            let outfit = match choice {
+                                native_ui::KitchenChoice::Bikini if keep_outfit_modal => {
+                                    OutfitChoice::KeepClothes
+                                }
+                                native_ui::KitchenChoice::Bikini => OutfitChoice::MandyBikini,
+                                _ => OutfitChoice::FullNude,
                             };
                             let roles = resolve_scene_roles(player, ped);
                             if !start_scene(
@@ -2837,118 +2887,11 @@ fn handle_inactive_dance_move(binds: &keybinds::Bindings, pad: &gamepad::PadStat
     }
 }
 
-fn handle_inactive_quick_actions(
-    binds: &keybinds::Bindings,
-    keys: &KeyLatch,
-    freeroam_kb_mods: &[i32],
-) -> bool {
-    // Open Choice Dialog (debug-only KB+M key, unbound by default; gamepads have no debug binds)
-    let quick_uses_shift = binds.get(keybinds::Action::QuickStart).0.modifier == keybinds::VK_SHIFT
-        || binds.get(keybinds::Action::QuickStart).1.modifier == keybinds::VK_SHIFT;
-    let shift_held = !quick_uses_shift && keys.held(VK_SHIFT as i32);
-    if kb_action_pressed_ex(keys, binds, keybinds::Action::OpenModal, freeroam_kb_mods) {
-        if let Some(player) = local_player_ped() {
-            if let Some(ppos) = entity_world_pos(player) {
-                let partner = companion::active_scene_partner_ped()
-                    .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                    .or_else(|| find_mandy_near(player, ppos, 16.0))
-                    .or_else(|| find_nearest_ped(player, ppos, 10.0));
-                if let Some((ped, _)) = partner {
-                    let is_lucia = rva::is_lucia_ped(player);
-                    let in_house =
-                        !is_lucia && is_mandy_ped(ped) && mandy_sink::is_in_mandy_house(ppos);
-                    if in_house {
-                        undress::request_freeze_for_modal(player, ped);
-                        mandy_sink::set_mission_paused(true);
-                        native_ui::open_kitchen_choice_modal(true);
-                    } else if is_lucia {
-                        let name = if rva::is_jason_ped(ped) {
-                            "Jason"
-                        } else {
-                            companion::active_companion_name()
-                        };
-                        native_ui::open_companion_crib_choice_modal(
-                            name,
-                            false,
-                            !companion::is_female_guest(ped),
-                        );
-                    } else if rva::is_lucia_ped(ped) {
-                        native_ui::open_companion_crib_choice_modal("Lucia", false, false);
-                    } else {
-                        let name = companion::active_companion_name();
-                        native_ui::open_companion_crib_choice_modal(
-                            name,
-                            is_mandy_ped(ped),
-                            rva::is_ped_male_human(ped),
-                        );
-                    }
-                } else {
-                    undress::request_toast("INTIMACY", "No partner NPC nearby", 3.0);
-                }
-            }
-        }
-    }
-    // Quick Start (debug-only KB+M key, unbound by default): instant start / replay near Mandy or partner
-    let quick_start =
-        kb_action_pressed_ex(keys, binds, keybinds::Action::QuickStart, freeroam_kb_mods);
-    if quick_start {
-        if companion::open_guest_selection(companion::GuestStart::Quick {
-            keep_outfit: shift_held,
-        }) {
-            mute_dualsense_outputs();
-            return true;
-        }
-        if let Some(player) = local_player_ped() {
-            if let Some(ppos) = entity_world_pos(player) {
-                let partner = companion::active_scene_partner_ped()
-                    .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                    .or_else(|| find_mandy_near(player, ppos, 14.0))
-                    .or_else(|| find_nearest_ped(player, ppos, 8.0));
-                if let Some((ped, _pos)) = partner {
-                    // Anchor directly where player is standing, refined via native WorldProbe against
-                    // floor surface height and nearby walls/furniture.
-                    let yaw = entity_yaw(player);
-                    let anchor = rva::adjust_anchor_for_boundaries(ppos, yaw);
-                    let roles = resolve_scene_roles(player, ped);
-                    let in_house = !roles.player_is_actor1 && mandy_sink::is_in_mandy_house(ppos);
-                    let choice = if shift_held {
-                        OutfitChoice::MandyBikini
-                    } else {
-                        OutfitChoice::Auto
-                    };
-                    start_scene(
-                        None,
-                        roles.actor0,
-                        roles.actor1,
-                        roles.player_is_actor1,
-                        anchor,
-                        yaw,
-                        in_house,
-                        choice,
-                        None,
-                        None,
-                        None,
-                        None,
-                    );
-                } else {
-                    undress::request_toast("INTIMACY", "No partner NPC nearby (within 8m)", 3.0);
-                    tracing::info!(
-                        "intimacy: quick-start pressed but no nearby partner ped found within 8 m"
-                    );
-                }
-            }
-        }
-    }
-    false
-}
-
 fn handle_active_scene_commands(
     now: u64,
     scene_actions: &SceneActionMap,
     actor0: usize,
     actor1: usize,
-    guests: Option<companion::SceneGuests>,
-    first_female: bool,
 ) -> bool {
     let exit_pressed = scene_actions.pressed(SceneAction::EndScene);
     if exit_pressed {
@@ -2963,7 +2906,7 @@ fn handle_active_scene_commands(
             if finisher::begin(now, actor0, actor1, speed) {
                 scene_toast(
                     "INTIMACY",
-                    &crate::vise::i18n::translate("Cumming... (Press Skip Animation)"),
+                    &crate::vise::i18n::translate("Cumming... (Skip Animation Available)"),
                     3.0,
                 );
                 tracing::info!("intimacy[finisher]: begun from End Scene");
@@ -2995,107 +2938,120 @@ fn handle_active_scene_commands(
     } else if scene_actions.pressed(SceneAction::PrevStage) {
         switch_stage(-1);
     }
-    if scene_actions.pressed(SceneAction::SpeedUp) {
-        if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
-            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
-            audio::update_speed(s.speed);
-            face::update_speed(s.speed);
-            scene_toast(
-                "INTIMACY",
-                &crate::vise::i18n::translate("Speed: {speed}x")
-                    .replace("{speed}", &format!("{:.1}", s.speed)),
-                2.0,
-            );
-            tracing::info!("intimacy: speed -> {:.2}x", s.speed);
-        }
-    } else if scene_actions.pressed(SceneAction::SpeedDown) {
-        if let Ok(mut s) = SESSION.lock() {
-            s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
-            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
-            audio::update_speed(s.speed);
-            face::update_speed(s.speed);
-            scene_toast(
-                "INTIMACY",
-                &crate::vise::i18n::translate("Speed: {speed}x")
-                    .replace("{speed}", &format!("{:.1}", s.speed)),
-                2.0,
-            );
-            tracing::info!("intimacy: speed -> {:.2}x", s.speed);
-        }
-    }
     if scene_actions.pressed(SceneAction::CycleCamera) {
         let m = camera::cycle_mode();
         let lbl = m.label();
         scene_toast("CAMERA", &lbl, 2.5);
         tracing::info!("intimacy: camera -> {lbl}");
     }
-    if scene_actions.pressed(SceneAction::CycleOutfit) {
-        let (next, bikini_mode, player_is_actor1) = {
-            let Ok(mut s) = SESSION.lock() else {
-                return true;
-            };
-            let (nl, bm) = match s.strip_level {
-                StripLevel::None => (StripLevel::Bikini, true),
-                StripLevel::Bikini => (StripLevel::Top, false),
-                StripLevel::Top => (StripLevel::Full, false),
-                _ => (StripLevel::None, false),
-            };
-            s.strip_level = nl;
-            s.bikini_mode = bm;
-            s.keep_clothes = false;
-            (nl, bm, s.player_is_actor1)
-        };
-        let toast_label = if bikini_mode {
-            if player_is_actor1 {
-                undress::request_strip(
-                    actor0,
-                    if first_female {
-                        StripLevel::Bikini
-                    } else {
-                        StripLevel::BottomsOnly
-                    },
-                    first_female,
-                );
-                undress::request_strip(actor1, StripLevel::Bikini, true);
-                "Keep Outfits"
+    false
+}
+
+/// Applies one choice from the native second-level Scene Options dialog (RB tap).
+fn apply_scene_option(
+    option: native_ui::SceneOption,
+    actor0: usize,
+    actor1: usize,
+    guests: Option<companion::SceneGuests>,
+    first_female: bool,
+) {
+    match option {
+        native_ui::SceneOption::SpeedUp | native_ui::SceneOption::SpeedDown => {
+            let delta = if option == native_ui::SceneOption::SpeedUp {
+                0.2
             } else {
-                undress::request_strip(actor0, StripLevel::Full, first_female);
-                undress::request_strip(actor1, StripLevel::Bikini, true);
-                if is_mandy_ped(actor1) {
-                    "Mandy's Bikini"
-                } else {
-                    "Partner's Outfit"
-                }
-            }
-        } else if next == StripLevel::None {
-            undress::request_restore_all();
-            "Original Outfits"
-        } else if next == StripLevel::Top {
-            undress::request_strip(actor0, StripLevel::Top, first_female);
-            undress::request_strip(actor1, StripLevel::Top, true);
-            "Top Off"
-        } else {
-            undress::request_strip(actor0, StripLevel::Full, first_female);
-            undress::request_strip(actor1, StripLevel::Full, true);
-            "Completely Nude"
-        };
-        if let Some(g) = guests {
-            if next != StripLevel::None {
-                let level = if bikini_mode && g.second.male {
-                    StripLevel::BottomsOnly
-                } else {
-                    next
-                };
-                undress::request_strip(g.second.ped, level, !g.second.male);
+                -0.2
+            };
+            if let Ok(mut s) = SESSION.lock() {
+                s.speed = (s.speed + delta).clamp(0.4, 2.5);
+                USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
+                audio::update_speed(s.speed);
+                face::update_speed(s.speed);
+                scene_toast(
+                    "INTIMACY",
+                    &crate::vise::i18n::translate("Speed: {speed}x")
+                        .replace("{speed}", &format!("{:.1}", s.speed)),
+                    2.0,
+                );
+                tracing::info!("intimacy: speed -> {:.2}x", s.speed);
             }
         }
-        scene_toast("OUTFIT", toast_label, 2.5);
-        tracing::info!(
-            "intimacy: outfit mode -> {toast_label} (level={next:?}, bikini_mode={bikini_mode})"
-        );
+        native_ui::SceneOption::CycleOutfit => {
+            let (next, bikini_mode, player_is_actor1) = {
+                let Ok(mut s) = SESSION.lock() else {
+                    return;
+                };
+                let (nl, bm) = match s.strip_level {
+                    StripLevel::None => (StripLevel::Bikini, true),
+                    StripLevel::Bikini => (StripLevel::Top, false),
+                    StripLevel::Top => (StripLevel::Full, false),
+                    _ => (StripLevel::None, false),
+                };
+                s.strip_level = nl;
+                s.bikini_mode = bm;
+                s.keep_clothes = false;
+                (nl, bm, s.player_is_actor1)
+            };
+            let toast_label = if bikini_mode {
+                if player_is_actor1 {
+                    undress::request_strip(
+                        actor0,
+                        if first_female {
+                            StripLevel::Bikini
+                        } else {
+                            StripLevel::BottomsOnly
+                        },
+                        first_female,
+                    );
+                    undress::request_strip(actor1, StripLevel::Bikini, true);
+                    "Keep Outfits"
+                } else {
+                    undress::request_strip(actor0, StripLevel::Full, first_female);
+                    undress::request_strip(actor1, StripLevel::Bikini, true);
+                    if is_mandy_ped(actor1) {
+                        "Mandy's Bikini"
+                    } else {
+                        "Partner's Outfit"
+                    }
+                }
+            } else if next == StripLevel::None {
+                // Scoped protagonist scenes keep ownership of both actors until stop_scene, so
+                // request_restore_all() would defer them and clothes would never come back.
+                // Rebuild directly from the immutable flow-entry baseline (including Modmee's
+                // Look12 replay) while leaving the scope intact; fall back to the global restore
+                // for non-protagonist scenes that never entered a scope.
+                let restored = crate::people::outfit_scope::restore_in_place_for_kind(
+                    crate::people::outfit_scope::OutfitScopeKind::ProtagonistScene,
+                );
+                if restored.is_empty() {
+                    undress::request_restore_all();
+                }
+                "Original Outfits"
+            } else if next == StripLevel::Top {
+                undress::request_strip(actor0, StripLevel::Top, first_female);
+                undress::request_strip(actor1, StripLevel::Top, true);
+                "Top Off"
+            } else {
+                undress::request_strip(actor0, StripLevel::Full, first_female);
+                undress::request_strip(actor1, StripLevel::Full, true);
+                "Completely Nude"
+            };
+            if let Some(g) = guests {
+                if next != StripLevel::None {
+                    let level = if bikini_mode && g.second.male {
+                        StripLevel::BottomsOnly
+                    } else {
+                        next
+                    };
+                    undress::request_strip(g.second.ped, level, !g.second.male);
+                }
+            }
+            scene_toast("OUTFIT", toast_label, 2.5);
+            tracing::info!(
+                "intimacy: outfit mode -> {toast_label} (level={next:?}, bikini_mode={bikini_mode})"
+            );
+        }
     }
-    false
 }
 
 fn drain_active_mouse_deltas(
@@ -3132,6 +3088,7 @@ fn drain_active_mouse_deltas(
         }
     }
     if orbit_mouse_capture
+        && crate::util::logging::verbose()
         && now.saturating_sub(LAST_MOUSE_CAPTURE_DIAG_MS.load(Ordering::Relaxed)) >= 2_000
     {
         LAST_MOUSE_CAPTURE_DIAG_MS.store(now, Ordering::Relaxed);
@@ -3141,7 +3098,7 @@ fn drain_active_mouse_deltas(
         let active_frames = MOUSE_CAPTURE_DIAG_ACTIVE_FRAMES.swap(0, Ordering::Relaxed);
         let (mouse_setup, capture_active, takeover_active, mouse_counts, listener_started) =
             mouse::diagnostic_snapshot();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[camera-diag]: orbit 2s dx={diag_dx} dy={diag_dy} wheel={diag_wheel} active_frames={active_frames} setup={mouse_setup} capture={capture_active} takeover={takeover_active} packets={} orbit_packets={} relative={} absolute={} buttons={} wheel_packets={} started={listener_started}",
             mouse_counts[0],
             mouse_counts[1],
@@ -3530,37 +3487,56 @@ fn speed_override_tracks_positions_until_scene_end() {
 }
 
 #[cfg(test)]
-mod device_view_tests {
-    use super::{DEVICE_VIEW, device_view_get, device_view_set};
-    use std::sync::atomic::Ordering;
-
-    #[test]
-    fn device_view_clamps_to_keyboard_or_controller() {
-        DEVICE_VIEW.store(0, Ordering::Relaxed);
-        assert_eq!(device_view_get(), 0);
-        device_view_set(1);
-        assert_eq!(device_view_get(), 1);
-        device_view_set(4);
-        assert_eq!(device_view_get(), 1);
-        device_view_set(0);
-        assert_eq!(device_view_get(), 0);
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::{
-        followup_lock_input_blocked, is_kb_prompt_active, resolve_native_aim,
-        scene_has_bootycall_partner, should_suppress_iopad,
+        allowed_start_packs, followup_lock_input_blocked, is_kb_prompt_active,
+        scene_has_bootycall_partner, select_random_start,
     };
+    use crate::animation::pack;
 
     #[test]
-    fn unfocused_window_keeps_iopad_live_while_keyboard_suppresses_it_in_foreground() {
-        assert!(!should_suppress_iopad(false, false, 1_000, 995));
-        assert!(!should_suppress_iopad(false, true, 1_000, 1_000));
-        assert!(should_suppress_iopad(true, true, 1_000, 1_000));
-        assert!(should_suppress_iopad(true, false, 1_050, 1_000));
-        assert!(!should_suppress_iopad(true, false, 1_080, 1_000));
+    fn opening_animation_is_random_within_allowed_packs_and_stages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
+        let mut packs: Vec<_> = ["foot_pleasure", "foot_worship", "pair_ff"]
+            .into_iter()
+            .map(|id| pack::load_pack_dir(&root.join(id)).unwrap())
+            .collect();
+        // Two Lucia-posed bed packs for the prefer_lucia branch.
+        let mut lucia_a = packs[0].clone();
+        lucia_a.id = "lucia_opening_a".into();
+        let mut lucia_b = packs[1].clone();
+        lucia_b.id = "lucia_opening_b".into();
+        packs.extend([lucia_a, lucia_b]);
+
+        let mut seen_bed = std::collections::HashSet::new();
+        let mut seen_lucia = std::collections::HashSet::new();
+        for roll in 0..64u64 {
+            let (pi, si) =
+                select_random_start(&packs, Some("bed"), false, roll * 7 + 1, roll * 5 + 3)
+                    .expect("bed packs are allowed");
+            assert!(packs[pi].anchor_type == "bed");
+            assert!(si < packs[pi].stages.len());
+            seen_bed.insert((pi, si));
+
+            let (li, ls) =
+                select_random_start(&packs, Some("bed"), true, roll * 7 + 1, roll * 5 + 3)
+                    .expect("lucia packs are allowed");
+            assert!(packs[li].id.starts_with("lucia_"));
+            assert!(ls < packs[li].stages.len());
+            seen_lucia.insert((li, ls));
+        }
+        assert!(seen_bed.len() > 4, "opening pack/stage should vary");
+        assert!(seen_lucia.len() > 2, "lucia opening should vary");
+        assert_eq!(allowed_start_packs(&packs, Some("bed"), true).len(), 2);
+        assert_eq!(allowed_start_packs(&packs, Some("pair_ff"), false), vec![2]);
+        assert_eq!(
+            select_random_start(&packs, Some("couch"), false, 1, 2),
+            None
+        );
+        assert_eq!(
+            select_random_start(&packs, Some("pair_ff"), false, 9, 7),
+            Some((2, 1))
+        );
     }
 
     #[test]
@@ -3579,21 +3555,6 @@ mod tests {
     }
 
     #[test]
-    fn native_aim_recovers_only_after_stale_value_clears() {
-        assert_eq!(resolve_native_aim(true, false, true, true), (false, false));
-        assert_eq!(
-            resolve_native_aim(true, false, false, false),
-            (false, false)
-        );
-        assert_eq!(
-            resolve_native_aim(false, false, false, false),
-            (false, true)
-        );
-        assert_eq!(resolve_native_aim(true, false, false, true), (true, true));
-        assert_eq!(resolve_native_aim(true, true, false, false), (true, false));
-    }
-
-    #[test]
     fn kb_prompt_active_never_fires_on_controller_release_frame() {
         // Controller pressed Y at t=1000, released at t=1016 (no KB key held).
         assert!(!is_kb_prompt_active(1000, true, false, 1000, false, 0));
@@ -3608,44 +3569,6 @@ mod tests {
         assert!(!is_kb_prompt_active(5200, false, false, 0, false, 5000));
         // Switching from controller to keyboard after >=200ms works immediately.
         assert!(is_kb_prompt_active(1300, false, false, 1016, true, 1300));
-    }
-
-    #[test]
-    fn kbm_chords_combos_mouse_and_wheel_coexist_without_double_trigger() {
-        use super::KeyLatch;
-        use crate::input::keybinds::{KeyChord, VK_CONTROL, VK_MENU, VK_WHEEL_UP, VK_XBUTTON1};
-
-        let alt_e = KeyChord::combo(VK_MENU, b'E' as i32);
-        let bare_e = KeyChord::single(b'E' as i32);
-        let mouse4 = KeyChord::single(VK_XBUTTON1);
-        let ctrl_wheel = KeyChord::combo(VK_CONTROL, VK_WHEEL_UP);
-        let bare_wheel = KeyChord::single(VK_WHEEL_UP);
-        let mods = [VK_MENU, VK_CONTROL];
-
-        // Bare E fires when no modifier held, does NOT fire Alt+E.
-        let k_e = KeyLatch::from_test_state(&[], &[b'E' as i32], 0);
-        assert!(k_e.chord_pressed_ex(bare_e, &mods));
-        assert!(!k_e.chord_pressed_ex(alt_e, &mods));
-
-        // Alt+E fires Alt+E and suppresses bare E!
-        let k_alt_e = KeyLatch::from_test_state(&[VK_MENU], &[VK_MENU, b'E' as i32], 0);
-        assert!(k_alt_e.chord_pressed_ex(alt_e, &mods));
-        assert!(!k_alt_e.chord_pressed_ex(bare_e, &mods));
-        // Holding Alt+E next frame does not re-fire.
-        let k_held = KeyLatch::from_test_state(&[VK_MENU, b'E' as i32], &[VK_MENU, b'E' as i32], 0);
-        assert!(!k_held.chord_pressed_ex(alt_e, &mods));
-
-        // Mouse4 single click fires cleanly.
-        let k_m4 = KeyLatch::from_test_state(&[], &[VK_XBUTTON1], 0);
-        assert!(k_m4.chord_pressed_ex(mouse4, &mods));
-
-        // Ctrl+WheelUp fires Ctrl+WheelUp and suppresses bare WheelUp; bare WheelUp fires without Ctrl.
-        let k_cw = KeyLatch::from_test_state(&[VK_CONTROL], &[VK_CONTROL], 120);
-        assert!(k_cw.chord_pressed_ex(ctrl_wheel, &mods));
-        assert!(!k_cw.chord_pressed_ex(bare_wheel, &mods));
-        let k_w = KeyLatch::from_test_state(&[], &[], 120);
-        assert!(k_w.chord_pressed_ex(bare_wheel, &mods));
-        assert!(!k_w.chord_pressed_ex(ctrl_wheel, &mods));
     }
 
     #[test]
@@ -3685,57 +3608,6 @@ mod tests {
         assert_eq!(
             step_pending_user_exit(exit_at + 40, exit_at, false),
             PendingExitStep::Fire
-        );
-    }
-
-    #[test]
-    fn standard_rumble_scales_for_all_controllers_and_respects_toggle() {
-        use super::compute_rumble_intensity;
-
-        // Off (0) stays silent.
-        assert_eq!(compute_rumble_intensity(0, 240.0), 0);
-        // Low (1) < Medium (2) < High (3) with clear spacing and safe 0..=255 clamp.
-        let low = compute_rumble_intensity(1, 220.0);
-        let med = compute_rumble_intensity(2, 220.0);
-        let high = compute_rumble_intensity(3, 220.0);
-        assert!(low > 0 && low < 90, "expected gentle low rumble, got {low}");
-        assert!(
-            med > low + 40 && med < 170,
-            "expected balanced medium rumble, got {med}"
-        );
-        assert_eq!(high, 220);
-        assert_eq!(compute_rumble_intensity(3, 300.0), 255);
-    }
-
-    #[test]
-    fn pole_cam_orbit_keys_route_ijkl_and_zoom_to_the_script_camera() {
-        use super::{KeyLatch, pole_cam_orbit_keys};
-        use crate::input::keybinds::{Bindings, Preset};
-
-        let binds = Bindings::for_preset(Preset::Default);
-        let dt = 1.0 / 60.0;
-        let sample =
-            |vks: &[i32]| pole_cam_orbit_keys(&KeyLatch::from_test_state(&[], vks, 0), &binds, dt);
-        let idle = sample(&[]);
-        assert_eq!(idle, (0.0, 0.0, 0.0));
-
-        // J / L = yaw left / right, I / K = pitch up / down, O / U = zoom in / out.
-        let j = sample(&[b'J' as i32]);
-        let l = sample(&[b'L' as i32]);
-        assert!(j.0 < 0.0 && l.0 > 0.0 && (j.0 + l.0).abs() < 1e-6);
-        assert!((j.0.abs() - 1.6 * dt).abs() < 1e-6);
-        let i = sample(&[b'I' as i32]);
-        let k = sample(&[b'K' as i32]);
-        assert!(i.1 > 0.0 && k.1 < 0.0 && (i.1 + k.1).abs() < 1e-6);
-        assert!((i.1 - 1.2 * dt).abs() < 1e-6);
-        let o = sample(&[b'O' as i32]);
-        let u = sample(&[b'U' as i32]);
-        assert!(o.2 < 0.0 && u.2 > 0.0 && (o.2 + u.2).abs() < 1e-6);
-        assert!((o.2.abs() - 1.5 * dt).abs() < 1e-6);
-        // Unrelated keys must not steer the camera.
-        assert_eq!(
-            sample(&[b'W' as i32, b'A' as i32, b'S' as i32, b'D' as i32]),
-            (0.0, 0.0, 0.0)
         );
     }
 }

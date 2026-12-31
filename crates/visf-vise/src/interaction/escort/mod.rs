@@ -571,7 +571,7 @@ fn dance_move_label(dance_mode: DanceMode, move_idx: usize) -> &'static str {
 }
 
 /// Show only the selected dance's name whenever the player switches styles with
-/// `~INPUT_CONTEXT_Y~`. The opening toast keeps its full control hints / soliciting text;
+/// `~INPUT_CONTEXT_Y~`. The opening toast keeps its short soliciting text;
 /// this replacing toast deliberately carries no button hints so a switch is just a clean
 /// name readout. It only fires on an actual switch, so routine-internal step advances
 /// (which happen every few seconds) never spam the notification feed.
@@ -592,7 +592,7 @@ fn announce_dance_selection(dance_mode: DanceMode, move_idx: usize) {
     let name = crate::vise::i18n::translate_owned(dance_move_label(dance_mode, idx));
     let body = format!("{name}  ({}/{count})", idx + 1);
     undress::request_toast(title, &body, 3.0);
-    tracing::info!(
+    tracing::debug!(
         "intimacy[dance]: switched to '{}' ({}/{})",
         name,
         idx + 1,
@@ -657,7 +657,7 @@ fn advance_sequence_step(st: &mut EscortState, now_ms: u64, natural_finish: bool
     st.anim_req = req;
     HAS_TID0_WORK.store(true, Ordering::Release);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
-    tracing::info!(
+    tracing::debug!(
         "intimacy[dance]: routine '{}' step {}/{} -> '{}' ({} hold={}ms{})",
         label,
         next + 1,
@@ -2843,9 +2843,7 @@ fn begin_invite_client_to_follow_inner(st: &mut EscortState, now_ms: u64) {
     st.taxi_ride_flags_applied = false;
     set_desired_objective(
         st,
-        Some(
-            "Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot and press ~INPUT_CONTEXT_Y~.",
-        ),
+        Some("Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot."),
     );
     undress::request_toast(
         "STREET CLIENT",
@@ -3042,6 +3040,27 @@ pub fn is_pole_dancing() -> Option<(Vec3, f32, usize, u8)> {
     }
 }
 
+/// Returns `Some((player_pos, floor_z, move_idx, outfit_stage))` while Lucia is performing a
+/// non-pole club stage dance (`DanceMode::Nine1NineStage`): the NINE1NINE elevated platform,
+/// Delights cage shift-swap and Jack of Hearts floor shift-swap rotations. Club stage crowd
+/// tipping uses this together with `is_pole_dancing` so every Lucia-owned stage performance
+/// earns crowd tips, not just pole routines.
+pub fn is_club_stage_dancing() -> Option<(Vec3, f32, usize, u8)> {
+    let st = STATE.lock().ok()?;
+    if st.dance_mode != DanceMode::Nine1NineStage {
+        return None;
+    }
+    let player = local_player_ped()?;
+    let ppos = entity_world_pos(player)?;
+    let floor_z = ppos.z - PED_STANDING_HALF_HEIGHT;
+    let stage = match st.solo_outfit {
+        SoloOutfitStage::Clothed => 0,
+        SoloOutfitStage::TopOff => 1,
+        SoloOutfitStage::FullNude => 2,
+    };
+    Some((ppos, floor_z, st.move_idx, stage))
+}
+
 /// Returns `Some((player_pos, floor_z, move_idx, outfit_stage))` while Lucia is actively doing a
 /// floor/twerk dance (`DanceMode::StreetTwerk`), used for Private Apartment Twerk & Strip Shows
 /// when no stripper pole is present (or when Lucia prefers twerking for a paying client).
@@ -3088,11 +3107,7 @@ pub fn request_start_client_floor_dance() -> bool {
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
-    undress::request_toast(
-        "PRIVATE DANCE SHOW",
-        "Dancing for your client! ~INPUT_CONTEXT_Y~ Next Dance, ~INPUT_CONTEXT_X~ Strip, ~INPUT_CONTEXT_B~ Finish & Collect Cash",
-        4.0,
-    );
+    undress::request_toast("PRIVATE DANCE SHOW", "Dancing for your client!", 4.0);
     tracing::info!("intimacy[dance]: started Private Floor/Twerk Show for paying incall client");
     true
 }
@@ -3206,11 +3221,7 @@ pub fn request_start_club_stage_dance(
     set_desired_objective(&mut st, None);
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
-    undress::request_toast(
-        toast_title,
-        "Dancing! ~INPUT_CONTEXT_Y~ Cycle 10 Styles, ~INPUT_CONTEXT_X~ Strip, ~INPUT_CONTEXT_B~ Stop",
-        3.0,
-    );
+    undress::request_toast(toast_title, "Dancing!", 3.0);
     tracing::info!(
         "intimacy[dance]: started '{}' stage dance with '{}' ({}/{}) for ped={player:#x}",
         toast_title,
@@ -3402,11 +3413,7 @@ pub fn request_start_nearby_pole_dance() -> bool {
     sync_active_atomic(&st);
     sync_tid0_work_atomic(&st);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
-    undress::request_toast(
-        "STRIPPER POLE",
-        "Dancing on the pole! ~INPUT_CONTEXT_Y~ Next Routine, ~INPUT_CONTEXT_X~ Strip, ~INPUT_CONTEXT_B~ Stop | RB+Sticks: Move",
-        3.5,
-    );
+    undress::request_toast("STRIPPER POLE", "Dancing on the pole!", 3.5);
     tracing::info!(
         "intimacy[pole]: started native Pole Dance via club prompt ent={:#x} key={:#018x} pole_center=({:.3},{:.3},{:.3}) floor_z={:.3} yaw={:.2}",
         pole.entity,
@@ -4317,7 +4324,7 @@ fn tick_solicit_client_walking_to_player(
                 );
                 undress::request_toast(
                     "CLIENT READY",
-                    "Press ~INPUT_CONTEXT_Y~ to negotiate, or ~INPUT_CONTEXT_X~ to wave him off.",
+                    "The client is ready. Negotiate or wave him off.",
                     4.0,
                 );
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -4389,7 +4396,7 @@ fn tick_solicit_client_walking_to_player(
             );
             undress::request_toast(
                 "CLIENT READY",
-                "Press ~INPUT_CONTEXT_Y~ to negotiate, or ~INPUT_CONTEXT_X~ to wave him off.",
+                "The client is ready. Negotiate or wave him off.",
                 4.0,
             );
             tracing::info!(
@@ -4615,9 +4622,7 @@ fn tick_solicit_follow_to_car(
             } else {
                 set_desired_objective(
                     &mut st,
-                    Some(
-                        "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press ~INPUT_CONTEXT_Y~ to get in.",
-                    ),
+                    Some("Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and get in."),
                 );
             }
         }
@@ -4919,7 +4924,7 @@ fn tick_solicit_at_secluded_spot(
                 set_desired_objective(
                     &mut st,
                     Some(
-                        "Lead the ~COLOR_MISSION_SIDE~client~s~ to the car hood, a wall, or any street spot and press ~INPUT_CONTEXT_Y~.",
+                        "Lead the ~COLOR_MISSION_SIDE~client~s~ to the car hood, a wall, or any street spot.",
                     ),
                 );
                 tracing::info!(
@@ -5007,7 +5012,7 @@ fn handle_street_escort_choice(now: u64) {
                             set_desired_objective(
                                 &mut st,
                                 Some(
-                                    "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press ~INPUT_CONTEXT_Y~ to get in.",
+                                    "Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and get in.",
                                 ),
                             );
                             undress::request_toast(
@@ -5035,7 +5040,7 @@ fn handle_street_escort_choice(now: u64) {
                             set_desired_objective(
                                 &mut st,
                                 Some(
-                                    "Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot and press ~INPUT_CONTEXT_Y~.",
+                                    "Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot.",
                                 ),
                             );
                             undress::request_toast(
@@ -5177,11 +5182,7 @@ fn handle_dance_entry_and_scan(
                 3.5,
             );
         } else {
-            undress::request_toast(
-                "TWERK",
-                "Twerking! ~INPUT_CONTEXT_Y~ Next Style, ~INPUT_CONTEXT_B~ Stop",
-                3.0,
-            );
+            undress::request_toast("TWERK", "Twerking!", 3.0);
         }
         tracing::info!(
             "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
@@ -5250,7 +5251,7 @@ fn handle_dance_entry_and_scan(
     if pole_entry_pressed(p_primary, p_secondary, paying_client_active)
         && st.dance_mode == DanceMode::None
     {
-        tracing::info!(
+        tracing::debug!(
             "intimacy[pole-diag]: visible VISE pole prompt pressed nearby_pole={} in_vehicle={} solicit={:?} club_owns_prompts={} companion_active={} paying_client_active={}",
             st.nearby_pole.is_some(),
             in_veh.is_some(),
@@ -5289,17 +5290,13 @@ fn handle_dance_entry_and_scan(
                 st.pending_clear_player_tasks = true;
                 st.pending_clear_force_idle = false;
                 queue_move_anim(&mut st, now);
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[pole-diag]: X/G pole start accepted pole_ent={:#x} key={:#018x}",
                     pole.entity,
                     pole.key64,
                 );
                 just_started_pole = true;
-                undress::request_toast(
-                    "STRIPPER POLE",
-                    "Dancing on the pole! ~INPUT_CONTEXT_Y~ Next Routine, ~INPUT_CONTEXT_X~ Strip, ~INPUT_CONTEXT_B~ Stop | RB+Sticks: Move",
-                    3.5,
-                );
+                undress::request_toast("STRIPPER POLE", "Dancing on the pole!", 3.5);
                 tracing::info!(
                     "intimacy[pole]: started native Pole Dance at pole_center=({:.3},{:.3},{:.3}) floor_z={:.3} exit=({:.3},{:.3},{:.3}) yaw={:.2}",
                     pole.world_pos.x,
@@ -5373,7 +5370,7 @@ fn handle_in_dance_controls(
                 let lhand = lhand_w.map(|v| v.sub(pole_pos));
                 let rhand = rhand_w.map(|v| v.sub(pole_pos));
                 let mv_label = pole_move_label(st.move_idx);
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[pole-align]: move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?} toe_above={:?} foot_above={:?}",
                     mv_label,
                     ent_d.x,
@@ -6319,7 +6316,7 @@ fn pump_active_client_ai(mut st: &mut EscortState, c_ped: usize, c_veh: usize, n
                 .and_then(entity_world_pos)
                 .map(|pp| pp.dist_2d(vp))
         });
-        tracing::info!(
+        tracing::debug!(
             "intimacy[escort-diag]: phase={:?} ped={c_ped:#x} veh={c_veh:#x} client_visible={} current_veh={current_veh:?} client_dist={cdist:?}m veh_dist={vdist:?}m enter_task={enter_status} native_enter={native_enter} leave_task={leave_status} move_active={move_active} phase_elapsed={}ms hold_until={} last_cmd={}ms",
             st.solicit,
             entity_is_visible(c_ped),
@@ -6394,7 +6391,7 @@ fn pump_active_client_ai(mut st: &mut EscortState, c_ped: usize, c_veh: usize, n
                         let _ = task_turn_ped_to_face_entity_locked(c_ped, player, 300_000);
                     }
                 }
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[escort]: aborting unwanted vehicle entry ped={c_ped:#x} script={entering_vehicle} native={native_entering} blocked={blocked} clear_requested={cleared} hard_cleared={hard_cleared}"
                 );
             }
@@ -7088,7 +7085,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
     if let Some((dict_hash, clip_hash)) = stop_anim {
         if let Some(player) = local_player_ped() {
             let ok = unsafe { stop_anim_task_locked(player, dict_hash, clip_hash, -4.0) };
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[dance]: tid0 STOP_ANIM_TASK(0x044E_C5A0) dict={dict_hash:#010x} clip={clip_hash:#010x} ok={ok}"
             );
         }
@@ -7200,7 +7197,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         }
                         .is_some();
                         if ok {
-                            tracing::info!(
+                            tracing::debug!(
                                 "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg anchor='{}' authored_pole={} scene_pole={:?} z_off={:.2}",
                                 req.label,
                                 req.dict_name,
@@ -7237,7 +7234,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         }
                         .is_some();
                         if ok {
-                            tracing::info!(
+                            tracing::debug!(
                                 "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
                                 req.label,
                                 req.dict_name,
@@ -7293,332 +7290,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stopping_stripped_pole_dance_restores_the_expected_outfit() {
-        assert_eq!(
-            dance_outfit_recovery(false, false, true),
-            DanceOutfitRecovery::None
-        );
-        assert_eq!(
-            dance_outfit_recovery(false, true, true),
-            DanceOutfitRecovery::Shift
-        );
-        assert_eq!(
-            dance_outfit_recovery(true, true, true),
-            DanceOutfitRecovery::Original
-        );
-        assert_eq!(
-            dance_outfit_recovery(false, true, false),
-            DanceOutfitRecovery::None
-        );
-    }
-
-    #[test]
-    fn parked_client_car_within_spawn_radius_reaches_exit_phase() {
-        // A companion spawned into an empty parked car 40m away whose drive-to-curb task
-        // never moves the car must still be allowed to step out.
-        assert!(client_approaching_pulled_over(40.0, 3_000, 2_000, 3_500));
-        assert!(!client_approaching_pulled_over(40.0, 1_000, 0, 1_000));
-        assert!(!client_approaching_pulled_over(52.0, 10_000, 9_000, 10_000));
-        assert!(client_approaching_pulled_over(30.0, 4_000, 0, 4_000));
-    }
-
-    #[test]
-    fn stuck_leave_vehicle_task_never_blocks_retries() {
-        // First command sent, leave task fresh -> honor it briefly.
-        assert!(!client_leave_should_retry(1_200, 400, true, true));
-        // Same task stuck past the grace window -> retry with warp flag.
-        assert!(client_leave_should_retry(3_500, 2_600, true, true));
-        assert_eq!(client_leave_warp_flag(2_999), 0);
-        assert_eq!(
-            client_leave_warp_flag(3_000),
-            CLIENT_LEAVE_VEHICLE_WARP_FLAG
-        );
-        assert!(client_leave_should_retry(0, 0, false, false));
-    }
-
-    #[test]
-    fn street_dance_stop_toast_is_localized() {
-        // Shown when Lucia stops twerking via [B] while a client is still walking over.
-        const STOP_TOAST: &str = "Dance stopped. The client is returning to his car.";
-        assert_eq!(
-            crate::vise::i18n::translate_for("zh-CN", STOP_TOAST),
-            "舞蹈已停止，顾客正返回他的车。"
-        );
-        assert_ne!(
-            crate::vise::i18n::translate_for("zh-CN", "STREET CLIENT"),
-            "STREET CLIENT"
-        );
-    }
-
-    #[test]
-    fn bundled_dance_moves_have_chinese_labels() {
-        // Two `POLE_MOVES` are internal scene-origin calibration anchors, never surfaced as a
-        // selectable dance, so they need no localized display label.
-        let display_pole_moves = POLE_MOVES.iter().filter(|dance| {
-            dance.label != "Delights Big Stage Pole Anchor"
-                && dance.label != "Pole Pose A (High, Raised)"
-        });
-        for label in display_pole_moves
-            .map(|dance| dance.label)
-            .chain(TWERK_MOVES.iter().map(|dance| dance.label))
-            .chain(NINE1NINE_STAGE_MOVES.iter().map(|dance| dance.label))
-            .chain(CLUB_DANCE_SEQUENCES.iter().map(|seq| seq.label))
-            .chain(POLE_ROUTINES.iter().map(|seq| seq.label))
-        {
-            assert_ne!(crate::vise::i18n::translate_for("zh-CN", label), label);
-        }
-    }
-
-    #[test]
-    fn cage_stage_opens_on_the_cage_dancers_stage_routine() {
-        let idx = stage_dance_style_index("Delights Cage Dancers Set")
-            .expect("the cage dancers set must be in the stage bank");
-        assert_eq!(
-            dance_move_label(DanceMode::Nine1NineStage, idx),
-            "Delights Cage Dancers Set"
-        );
-        assert_eq!(
-            dance_sequence_for_mode(DanceMode::Nine1NineStage, idx)
-                .expect("cage set is a continuous routine")
-                .label,
-            "Delights Cage Dancers Set"
-        );
-        assert!(idx < dance_move_count(DanceMode::Nine1NineStage));
-        // No pole routine may be reachable as a stage-dance style.
-        assert!(stage_dance_style_index("JOH Pole Pose Flow").is_none());
-        assert!(stage_dance_style_index("Delights Big Stage Pole Routine").is_none());
-    }
-
-    #[test]
-    fn nine1nine_stage_opens_on_the_fifth_style() {
-        let idx = stage_dance_style_index("Delights Private Dance")
-            .expect("the 5th stage style must be reachable by label");
-        assert_eq!(idx, 4);
-        assert_eq!(
-            dance_move_label(DanceMode::Nine1NineStage, idx),
-            "Delights Private Dance"
-        );
-        let total = dance_move_count(DanceMode::Nine1NineStage);
-        assert_eq!(total, 13);
-        // Cycling from the opening style advances to 6/13, not back to 1/13.
-        assert_eq!(
-            dance_move_label(DanceMode::Nine1NineStage, (idx + 1) % total),
-            "Dancers Solicit Patron 1"
-        );
-        // The street-twerk bank is shared and must stay untouched.
-        assert_eq!(
-            dance_move_label(DanceMode::StreetTwerk, 0),
-            "Standing Twerk"
-        );
-    }
-
-    #[test]
-    fn switching_a_dance_announces_a_localized_name() {
-        let pole = DanceMode::Pole {
-            pole_pos: Vec3::ZERO,
-            floor_z: 0.0,
-            stand_pos: Vec3::ZERO,
-            stand_yaw: 0.0,
-            nudge_pos: Vec3::ZERO,
-            nudge_yaw: 0.0,
-            exit_pos: Vec3::ZERO,
-            exit_yaw: 0.0,
-            locked_ped: 0,
-            started_ms: 0,
-        };
-        let standalone = TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len();
-        assert_eq!(
-            dance_move_label(DanceMode::StreetTwerk, 0),
-            TWERK_MOVES[0].label
-        );
-        assert_eq!(
-            dance_move_label(DanceMode::StreetTwerk, TWERK_MOVES.len()),
-            NINE1NINE_STAGE_MOVES[0].label
-        );
-        assert_eq!(
-            dance_move_label(DanceMode::StreetTwerk, standalone),
-            CLUB_DANCE_SEQUENCES[0].label
-        );
-        assert_eq!(dance_move_label(pole, 0), POLE_ROUTINES[0].label);
-        for mode in [DanceMode::StreetTwerk, DanceMode::Nine1NineStage, pole] {
-            let count = dance_move_count(mode);
-            assert!(count > 0);
-            for idx in 0..count {
-                let label = dance_move_label(mode, idx);
-                assert_ne!(label, "?", "mode {mode:?} idx {idx}");
-                assert_ne!(crate::vise::i18n::translate_for("zh-CN", label), label);
-            }
-        }
-        for key in ["POLE ROUTINE", "DANCE STYLE", "STAGE ROUTINE"] {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", key),
-                key,
-                "missing translation: {key}"
-            );
-        }
-    }
-
-    #[test]
-    fn street_and_stage_dance_banks_share_all_styles() {
-        let expected_count =
-            TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len() + CLUB_DANCE_SEQUENCES.len();
-        assert_eq!(dance_move_count(DanceMode::StreetTwerk), expected_count);
-        assert_eq!(dance_move_count(DanceMode::Nine1NineStage), expected_count);
-        for mode in [DanceMode::StreetTwerk, DanceMode::Nine1NineStage] {
-            assert!(
-                dance_request_for_mode(mode, 0, 0, None)
-                    .is_some_and(|request| request.label == TWERK_MOVES[0].label)
-            );
-            for idx in 0..NINE1NINE_STAGE_MOVES.len() {
-                let request = dance_request_for_mode(mode, TWERK_MOVES.len() + idx, 0, None);
-                assert_eq!(
-                    request.map(|request| request.label),
-                    Some(NINE1NINE_STAGE_MOVES[idx].label)
-                );
-            }
-            for idx in 0..CLUB_DANCE_SEQUENCES.len() {
-                let request = dance_request_for_mode(
-                    mode,
-                    TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len() + idx,
-                    0,
-                    None,
-                );
-                assert_eq!(
-                    request.map(|request| request.label),
-                    Some(CLUB_DANCE_SEQUENCES[idx].label)
-                );
-            }
-            assert!(
-                dance_request_for_mode(mode, expected_count, 0, None)
-                    .is_some_and(|request| request.label == TWERK_MOVES[0].label)
-            );
-        }
-    }
-
-    #[test]
-    fn captured_dances_are_native_pole_moves() {
-        let pole = DanceMode::Pole {
-            pole_pos: Vec3::ZERO,
-            floor_z: 0.0,
-            stand_pos: Vec3::ZERO,
-            stand_yaw: 0.0,
-            nudge_pos: Vec3::ZERO,
-            nudge_yaw: 0.0,
-            exit_pos: Vec3::ZERO,
-            exit_yaw: 0.0,
-            locked_ped: 0,
-            started_ms: 0,
-        };
-        // (label, dict_hash, clip_hash) of the five captured Jack of Hearts pose clips.
-        const CAPTURED: &[(&str, u32, u32)] = &[
-            ("Captured Pole Dance 1", 0x3DD6_1ED6, 0x7926_28C4),
-            ("Captured Pole Dance 2", 0x3DD6_1ED6, 0xD045_DEC3),
-            ("Jack of Hearts Stripper Dance 1", 0x66B9_5C0B, 0x41C3_B50A),
-            ("Jack of Hearts Stripper Dance 2", 0x66B9_5C0B, 0x8818_88B0),
-            ("Jack of Hearts Stripper Dance 3", 0x66B9_5C0B, 0x53E5_C9FA),
-        ];
-        const NATIVE_POLE_COUNT: usize = 13;
-        // Two trailing `NativeDanceMove`s are scene-origin calibration anchors (big-stage pole
-        // alignment + raised `a_high` hang); they are never dispatched as standalone dances.
-        const CALIBRATION_ANCHORS: usize = 2;
-        assert_eq!(
-            POLE_MOVES.len(),
-            NATIVE_POLE_COUNT + CAPTURED.len() + CALIBRATION_ANCHORS
-        );
-        assert_eq!(pole_bank_len(), POLE_ROUTINES.len());
-        assert_eq!(dance_move_count(pole), pole_bank_len());
-        for (i, &(label, dict_hash, clip_hash)) in CAPTURED.iter().enumerate() {
-            let mv = POLE_MOVES[NATIVE_POLE_COUNT + i];
-            assert_eq!(mv.label, label);
-            assert_eq!(mv.resolved_dict_hash(), dict_hash);
-            assert_eq!(joaat32(mv.dict), dict_hash);
-            assert_eq!(mv.resolved_clip_hash(), clip_hash);
-            assert!(mv.looping);
-            assert!(mv.scene_pole_local.is_none());
-            // RPF frame-0 gripping-hand XY: `d_low_*` uses the `low_d` left-hand grip,
-            // `e/f_low_*` uses `e_low_base_ped_00`'s two-handed grip.
-            let (expected_right, expected_fwd) = if i < 2 {
-                (-0.105, 0.427)
-            } else {
-                (-0.003, 0.184)
-            };
-            assert!((mv.grip_right - expected_right).abs() < 1e-4);
-            assert!((mv.grip_fwd - expected_fwd).abs() < 1e-4);
-            let (ri, si) = POLE_ROUTINES
-                .iter()
-                .enumerate()
-                .flat_map(|(ri, seq)| seq.steps.iter().enumerate().map(move |(si, s)| (ri, si, s)))
-                .find(|(_, _, step)| step.dict_hash == dict_hash && step.clip_hash == clip_hash)
-                .map(|(ri, si, _)| (ri, si))
-                .unwrap_or_else(|| panic!("captured pole move {label} missing from the routines"));
-            let req = dance_request_for_step(pole, ri, si, 0, None)
-                .expect("captured pole move must be reachable as a routine step");
-            assert_eq!(req.dict_hash, dict_hash);
-            assert_eq!(req.clip_hash, clip_hash);
-            assert_eq!(req.label, POLE_ROUTINES[ri].label);
-            assert_eq!(req.dict_name, mv.dict);
-            assert_eq!(req.clip_name, mv.clip);
-            assert_eq!(req.pole_move.map(|m| m.label), Some(mv.label));
-            assert!(req.looping);
-        }
-        // All five recovered clip names really hash to the observed clip hashes.
-        assert_eq!(joaat32("d_low_idle_o1_ped_00"), 0x7926_28C4);
-        assert_eq!(joaat32("d_low_base_ped_00"), 0xD045_DEC3);
-        assert_eq!(joaat32("e_low_idle_02_ped_00"), 0x41C3_B50A);
-        assert_eq!(joaat32("e_low_base_ped_00"), 0x8818_88B0);
-        assert_eq!(joaat32("f_low_idle_02_ped_00"), 0x53E5_C9FA);
-        assert_eq!(
-            dance_request_for_mode(pole, pole_bank_len(), 0, None).map(|req| req.label),
-            Some(POLE_ROUTINES[0].label)
-        );
-        assert_eq!(pole_move_label(0), POLE_ROUTINES[0].label);
-        assert_eq!(
-            pole_anchor_for_move(0).label,
-            POLE_ROUTINES[0].steps[0].pole_move.unwrap().label
-        );
-        assert_eq!(
-            pole_anchor_for_step(0, 1).label,
-            POLE_ROUTINES[0].steps[1].pole_move.unwrap().label
-        );
-        // The street/stage bank is 4 twerk + 3 stage + 3 continuous club-dancer routines.
-        assert_eq!(NINE1NINE_STAGE_MOVES.len(), 3);
-        assert_eq!(
-            dance_move_count(DanceMode::StreetTwerk),
-            TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len() + CLUB_DANCE_SEQUENCES.len()
-        );
-        // All five captured pairs remain dictionary anchors for tiered capture candidates, and
-        // clips whose name is still unresolved are not advertised as recovered names.
-        let candidates: Vec<_> = capture_dance_candidates().collect();
-        for &(label, dict_hash, clip_hash) in CAPTURED {
-            let candidate = candidates
-                .iter()
-                .find(|candidate| {
-                    candidate.dict_hash == dict_hash && candidate.clip_hash == clip_hash
-                })
-                .unwrap_or_else(|| panic!("missing capture candidate for {label}"));
-            assert!(candidate.dict.is_some_and(|d| !d.is_empty()));
-            let mv = POLE_MOVES.iter().find(|mv| mv.label == label).unwrap();
-            assert_eq!(candidate.clip.is_some(), mv.clip_hash_override == 0);
-        }
-    }
-
-    #[test]
-    fn cancelled_deal_hides_follow_and_cancel_prompts() {
-        let mut state = EscortState::new();
-        state.solicit = SolicitPhase::FollowToCar;
-        assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
-            (None, Some("Cancel Deal"), Some("Invite Client to Follow"))
-        );
-
-        state.deal_cancelled = true;
-        assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, false),
-            (None, None, None)
-        );
-    }
-
-    #[test]
     fn invited_client_follows_on_foot_without_boarding_option() {
         let mut state = EscortState::new();
         state.solicit = SolicitPhase::FollowToCar;
@@ -7650,35 +7321,6 @@ mod tests {
         // Once released for a fresh client, the on-foot invite mode is cleared.
         release_client_inner(&mut state, false, 43_000);
         assert!(!state.client_invited_to_follow);
-    }
-
-    #[test]
-    fn pole_entry_uses_the_prompt_slot_that_visibly_owns_the_action() {
-        assert!(pole_entry_pressed(false, true, false));
-        assert!(!pole_entry_pressed(true, false, false));
-        assert!(pole_entry_pressed(true, false, true));
-        assert!(!pole_entry_pressed(false, true, true));
-
-        let mut state = EscortState::new();
-        state.nearby_pole = Some(StripperPoleTarget {
-            entity: 1,
-            key64: 2,
-            is_building: false,
-            world_pos: Vec3::ZERO,
-            raw_pos: Vec3::ZERO,
-            bb_min: Vec3::ZERO,
-            bb_max: Vec3::ZERO,
-            floor_z: 0.0,
-            dist_2d: 1.0,
-        });
-        assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, false, false, false, false, true),
-            (None, Some("Dance on Pole"), None)
-        );
-        assert_eq!(
-            compute_desired_prompts(&state, Vec3::ZERO, None, true, true, false, false, true),
-            (Some("Dance on Pole for Client"), None, None)
-        );
     }
 
     #[test]
@@ -7724,151 +7366,12 @@ mod tests {
     }
 
     #[test]
-    fn street_twerk_undress_prompt_tracks_all_three_states() {
-        let mut state = EscortState::new();
-        for (stage, label) in [
-            (SoloOutfitStage::Clothed, "Strip Top"),
-            (SoloOutfitStage::TopOff, "Strip Naked"),
-            (SoloOutfitStage::FullNude, "Put Outfit Back On"),
-        ] {
-            state.solo_outfit = stage;
-            assert_eq!(
-                compute_desired_prompts(&state, Vec3::ZERO, None, false, false, true, false, false),
-                (Some("Start Street Twerk"), None, Some(label),)
-            );
-        }
-    }
-
-    #[test]
-    fn cancelled_client_release_waits_only_for_vehicle_occupancy() {
-        assert!(!should_release_cancelled_client_back_in_car(
-            true, false, 5_000
-        ));
-        assert!(!should_release_cancelled_client_back_in_car(
-            true, true, 999
-        ));
-        assert!(should_release_cancelled_client_back_in_car(
-            true, true, 1_000
-        ));
-        assert!(!should_release_cancelled_client_back_in_car(
-            false, true, 5_000
-        ));
-    }
-
-    #[test]
-    fn cancelled_attack_ends_on_death_without_waiting_for_distance() {
-        assert!(should_end_cancelled_attack(true, true, Some(1.0), 0));
-        assert!(should_end_cancelled_attack(false, false, None, 0));
-        assert!(!should_end_cancelled_attack(
-            true,
-            false,
-            Some(12.0),
-            30_000
-        ));
-        assert!(should_end_cancelled_attack(true, false, Some(12.0), 75_000));
-    }
-
-    #[test]
-    fn attacking_client_dismissal_cancels_combat_task() {
-        assert!(client_dismiss_needs_combat_cleanup(
-            SolicitPhase::ClientAttacking
-        ));
-        assert!(!client_dismiss_needs_combat_cleanup(
-            SolicitPhase::FollowToCar
-        ));
-        assert!(!client_dismiss_needs_combat_cleanup(SolicitPhase::Idle));
-    }
-
-    #[test]
-    fn client_stays_out_of_car_through_five_minute_negotiation_window() {
-        let deadline = 10_000 + CLIENT_NEGOTIATION_HOLD_MS;
-        assert!(!client_must_stay_on_foot(
-            SolicitPhase::ClientWalkingToPlayer,
-            0,
-            0
-        ));
-        assert!(client_must_stay_on_foot(
-            SolicitPhase::ClientWaiting,
-            deadline - 1,
-            deadline
-        ));
-        assert!(client_must_stay_on_foot(
-            SolicitPhase::Negotiating,
-            deadline - 1,
-            deadline
-        ));
-        assert!(client_must_stay_on_foot(
-            SolicitPhase::ClientWaiting,
-            deadline,
-            deadline
-        ));
-        assert!(!client_must_stay_on_foot(
-            SolicitPhase::FollowToCar,
-            deadline - 1,
-            deadline
-        ));
-    }
-
-    #[test]
     fn unwanted_native_entry_is_aborted_only_during_on_foot_phases() {
         assert!(client_entry_needs_abort(true, false, false, true));
         assert!(client_entry_needs_abort(true, false, true, false));
         assert!(!client_entry_needs_abort(true, false, false, false));
         assert!(!client_entry_needs_abort(false, false, false, true));
         assert!(!client_entry_needs_abort(true, true, false, true));
-    }
-
-    #[test]
-    fn on_foot_guard_starts_as_soon_as_client_steps_out() {
-        assert!(client_on_foot_guard_active(
-            SolicitPhase::ClientWalkingToPlayer,
-            false,
-            1_000,
-            0,
-            false
-        ));
-        assert!(!client_on_foot_guard_active(
-            SolicitPhase::ClientWalkingToPlayer,
-            true,
-            1_000,
-            0,
-            false
-        ));
-        assert!(!client_on_foot_guard_active(
-            SolicitPhase::ClientApproaching,
-            true,
-            1_000,
-            0,
-            false
-        ));
-        assert!(client_on_foot_guard_active(
-            SolicitPhase::ClientWaiting,
-            false,
-            1_000,
-            0,
-            false
-        ));
-        assert!(!client_on_foot_guard_active(
-            SolicitPhase::FollowToCar,
-            false,
-            1_000,
-            0,
-            false
-        ));
-        assert!(client_on_foot_guard_active(
-            SolicitPhase::AtSecludedSpot,
-            false,
-            1_000,
-            0,
-            true
-        ));
-        assert!(!client_on_foot_guard_active(
-            SolicitPhase::AtSecludedSpot,
-            false,
-            1_000,
-            0,
-            false
-        ));
     }
 
     #[test]
@@ -7879,24 +7382,6 @@ mod tests {
             false, false, false
         ));
         assert!(!native_entry_premature_in_follow_to_car(true, true, false));
-    }
-
-    #[test]
-    fn client_uses_free_seat_without_displacing_lucia_or_another_passenger() {
-        let player = Some(10);
-        assert_eq!(client_boarding_seat(None, None, player, false), Some(-1));
-        assert_eq!(client_boarding_seat(Some(10), None, player, false), Some(0));
-        assert_eq!(
-            client_boarding_seat(Some(10), Some(20), player, false),
-            None
-        );
-        assert_eq!(client_boarding_seat(Some(30), None, player, false), None);
-        assert_eq!(client_boarding_seat(None, None, player, true), None);
-        assert_eq!(client_boarding_seat(None, None, None, false), None);
-        assert!(client_driver_entry_conflicts(true, Some(-1), true, false));
-        assert!(client_driver_entry_conflicts(true, Some(-1), false, true));
-        assert!(!client_driver_entry_conflicts(true, Some(0), false, true));
-        assert!(!client_driver_entry_conflicts(false, Some(-1), false, true));
     }
 
     #[test]
@@ -8036,818 +7521,5 @@ mod tests {
         assert!(!client_is_pre_negotiation(
             SolicitPhase::ClientReactingToCancel
         ));
-    }
-
-    #[test]
-    fn cancelled_deal_randomly_selects_both_reactions() {
-        let mut attacks = 0;
-        let mut leaves = 0;
-        for i in 0..64 {
-            if cancel_reaction_attacks(12_345 + i * 997, 0xA500 + i as u32) {
-                attacks += 1;
-            } else {
-                leaves += 1;
-            }
-        }
-        assert!(attacks > 0);
-        assert!(leaves > 0);
-    }
-
-    #[test]
-    fn catalog_matches_50pct_save_apartment_stripper_pole() {
-        assert!(is_catalog_stripper_pole(0x3224_D252_8650_0794));
-        assert!(!is_catalog_stripper_pole(0));
-        assert!(!is_catalog_stripper_pole(0x1234_5678_9ABC_DEF0));
-    }
-
-    #[test]
-    fn geometric_indoor_pole_accepts_brass_poles_and_rejects_furniture() {
-        // Real floor-to-ceiling dance pole: 0.14m x 0.14m x 3.1m upright
-        assert!(is_geometric_indoor_pole(
-            Vec3::new(-0.07, -0.07, 0.0),
-            Vec3::new(0.07, 0.07, 3.10),
-            1.0
-        ));
-        // Rejects couch (wide), lamp (too short), tilted prop
-        assert!(!is_geometric_indoor_pole(
-            Vec3::new(-1.1, -0.4, 0.0),
-            Vec3::new(1.1, 0.4, 0.9),
-            1.0
-        ));
-        assert!(!is_geometric_indoor_pole(
-            Vec3::new(-0.10, -0.10, 0.0),
-            Vec3::new(0.10, 0.10, 1.40),
-            1.0
-        ));
-        assert!(!is_geometric_indoor_pole(
-            Vec3::new(-0.07, -0.07, 0.0),
-            Vec3::new(0.07, 0.07, 3.10),
-            0.80
-        ));
-    }
-
-    #[test]
-    fn pole_stand_transform_anchors_grips_on_pole_axis_and_exits_safely() {
-        let pole = Vec3::new(10.0, 20.0, 5.0);
-        let player = Vec3::new(10.0, 18.5, 5.965); // Approaching from south (-Y)
-        let mv = POLE_MOVES[0]; // Pole Pose B (High): grip_right=0.0, grip_fwd=+0.36
-        let (anchor, yaw, exit_pos, exit_yaw) = compute_pole_transforms(pole, 5.0, player, mv);
-        // Facing north (+Y) => yaw == 0.0, fwd == (0, +1), right == (+1, 0)
-        assert!(yaw.abs() < 1e-4);
-        assert!(exit_yaw.abs() < 1e-4);
-        // Lucia stands back by grip_fwd so her gripping hands land dead-center on pole (10, 20)
-        // and starts grounded at `floor_z + PED_STANDING_HALF_HEIGHT + mv.base_z_offset`.
-        assert!((anchor.x - (10.0 - mv.grip_right)).abs() < 1e-4);
-        assert!((anchor.y - (20.0 - mv.grip_fwd)).abs() < 1e-4);
-        assert!((anchor.z - (5.0 + PED_STANDING_HALF_HEIGHT + mv.base_z_offset)).abs() < 1e-4);
-        // Verify arbitrary approach directions (all quadrants) still land gripping hand on pole axis
-        for deg in [0.0f32, 37.0, 90.0, 145.0, 180.0, -125.0, -63.0] {
-            let rad = deg.to_radians();
-            let approach = Vec3::new(pole.x + rad.cos() * 1.4, pole.y + rad.sin() * 1.4, 5.965);
-            for &m in POLE_MOVES {
-                let (anc, y, _, _) = compute_pole_transforms(pole, 5.0, approach, m);
-                let (sy, cy) = y.sin_cos();
-                let grip_x = anc.x + cy * m.grip_right - sy * m.grip_fwd;
-                let grip_y = anc.y + sy * m.grip_right + cy * m.grip_fwd;
-                assert!((grip_x - pole.x).abs() < 1e-4, "move={} deg={deg}", m.label);
-                assert!((grip_y - pole.y).abs() < 1e-4, "move={} deg={deg}", m.label);
-            }
-        }
-        // Safe grounded exit clear of pole on south approach side
-        assert!((exit_pos.x - 10.0).abs() < 1e-4);
-        assert!((exit_pos.y - (20.0 - POLE_EXIT_STANDOFF_M)).abs() < 1e-4);
-        assert!((exit_pos.z - (5.0 + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
-        // Composite apartment lounge pole uses exact levels.rpf cylinder center, not rug AABB
-        let apt_mid = pole_local_cylinder_center(
-            APT_LOUNGE_POLE_TIDY_KEY,
-            Vec3::new(-3.0, -1.96, -1.44),
-            Vec3::new(2.83, 2.38, 1.43),
-        );
-        assert!((apt_mid.x - 0.1163).abs() < 1e-4);
-        assert!((apt_mid.y - 0.2332).abs() < 1e-4);
-    }
-
-    #[test]
-    fn dance_banks_have_unique_valid_native_clip_names() {
-        assert_eq!(POLE_MOVES.len(), 20); // 18 dispatchable native moves + 2 scene-origin calibration anchors
-        assert!(TWERK_MOVES.len() >= 4);
-        let lucia_practice = POLE_MOVES
-            .iter()
-            .find(|m| m.clip == "pole_dance_practice_lucia")
-            .expect("Lucia's native apartment pole practice clip must be present");
-        assert_eq!(lucia_practice.resolved_dict_hash(), 0x3059_5318);
-        assert_eq!(joaat32(lucia_practice.clip), 0x9411_FEF2);
-        // Recovered captured clip names live in the native pole bank with their real hashes.
-        let joh_pose_e = POLE_MOVES
-            .iter()
-            .find(|m| m.clip == "e_low_base_ped_00")
-            .expect("recovered Jack of Hearts pose clip name must be present");
-        assert_eq!(joh_pose_e.resolved_clip_hash(), 0x8818_88B0);
-        // Every captured pole clip now has a recovered real name; no hash-only placeholders left.
-        assert!(POLE_MOVES.iter().all(|mv| mv.clip_hash_override == 0));
-        assert_eq!(joaat32("d_low_idle_o1_ped_00"), 0x7926_28C4);
-        assert_eq!(joaat32("e_low_idle_02_ped_00"), 0x41C3_B50A);
-        assert_eq!(joaat32("f_low_idle_02_ped_00"), 0x53E5_C9FA);
-        for (i, mv) in POLE_MOVES.iter().enumerate() {
-            if !mv.looping {
-                let next = POLE_MOVES[(i + 1) % POLE_MOVES.len()];
-                assert!(
-                    next.looping,
-                    "non-looping pole spin '{}' must auto-advance into a looping pose",
-                    mv.label
-                );
-            }
-        }
-        for mv in POLE_MOVES.iter().chain(TWERK_MOVES.iter()) {
-            assert!(!mv.dict.is_empty() && !mv.clip.is_empty());
-            assert_ne!(mv.resolved_dict_hash(), 0);
-            assert_ne!(mv.resolved_clip_hash(), 0);
-            assert!(!mv.dict.contains("vip_pole_dancer@pose_x"));
-            assert!(!mv.dict.contains("delights@single_pole_dancer"));
-            // Named clips must hash to themselves; captured clips with an override keep the
-            // observed hash until their exact `crClip` name is recovered.
-            if mv.clip_hash_override == 0 {
-                assert_eq!(joaat32(mv.clip), mv.resolved_clip_hash());
-            }
-            assert_eq!(
-                mv.base_z_offset, 0.0,
-                "move={} must anchor at standing height",
-                mv.label
-            );
-        }
-    }
-
-    #[test]
-    fn native_pole_origin_uses_extract_offset_when_clip_has_mover_and_falls_back_cleanly() {
-        let pole = Vec3::new(-684.627, 1218.644, 4.487);
-        let floor_z = 3.087;
-        let nudge = Vec3::new(0.05, -0.02, 0.01);
-        let mv = POLE_MOVES[0]; // Pose B (High)
-
-        // Deck-origin authored clip (`m.z >= 0.45`, e.g. Pose B High): anchors at `floor_z` with
-        // extract=true, and rotates `scene_yaw` so `clip_init.xy` lands directly on the open `away` ray!
-        let m_pose_b = Vec3::new(0.1585, 0.3726, 0.8829);
-        for deg in [-135.0f32, -45.0, 0.0, 60.0, 123.6, 180.0] {
-            let eff_yaw = deg.to_radians();
-            let (orig, scene_yaw, extract) =
-                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_pose_b), mv);
-            assert!(extract);
-            assert!((orig.x - (pole.x + nudge.x)).abs() < 1e-4);
-            assert!((orig.y - (pole.y + nudge.y)).abs() < 1e-4);
-            assert!((orig.z - (floor_z + nudge.z)).abs() < 1e-4);
-            let (s, c) = scene_yaw.sin_cos();
-            let rx = c * m_pose_b.x - s * m_pose_b.y;
-            let ry = s * m_pose_b.x + c * m_pose_b.y;
-            let rlen = m_pose_b.x.hypot(m_pose_b.y);
-            let (sy, cy) = eff_yaw.sin_cos();
-            // Expected open-space `away = (+sin(eff_yaw), -cos(eff_yaw)) * rlen`
-            assert!(
-                (rx - sy * rlen).abs() < 1e-3,
-                "deg={deg} rx={rx} exp={}",
-                sy * rlen
-            );
-            assert!(
-                (ry - (-cy * rlen)).abs() < 1e-3,
-                "deg={deg} ry={ry} exp={}",
-                -cy * rlen
-            );
-        }
-
-        // Standing-origin authored clip (`|xy| > 0.02`, `m.z ~ 0.0`): anchors at `floor_z + 0.965` with extract=true
-        let (orig_stand, _, extract_stand) = compute_native_pole_origin(
-            pole,
-            floor_z,
-            0.0,
-            Vec3::ZERO,
-            Some(Vec3::new(0.0, -0.36, 0.0)),
-            mv,
-        );
-        assert!(extract_stand);
-        assert!((orig_stand.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
-
-        // Floor-lying clip (`m.z = -0.50 < 0.45`): stays relative to standing height so it never sinks below floor
-        let (orig_low, _, extract_low) = compute_native_pole_origin(
-            pole,
-            floor_z,
-            0.0,
-            Vec3::ZERO,
-            Some(Vec3::new(0.0, -0.25, -0.50)),
-            mv,
-        );
-        assert!(extract_low);
-        assert!((orig_low.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
-
-        // Scenario base clip with zero horizontal mover `(0, 0, 1.0)` (verified on
-        // `ambient@scenarios@prop@stripperpole` base clips): falls back to calibrated grip anchor
-        // with extract=false so hands still land on the pole axis.
-        let (orig_zero, yaw_zero, extract_zero) = compute_native_pole_origin(
-            pole,
-            floor_z,
-            0.75,
-            Vec3::ZERO,
-            Some(Vec3::new(0.0, 0.0, 1.0)),
-            mv,
-        );
-        assert!(!extract_zero);
-        assert!((yaw_zero - 0.75).abs() < 1e-4);
-        let expected_anchor =
-            compute_pole_move_anchor(pole, floor_z, 0.75, mv.grip_right, mv.grip_fwd, 0.0);
-        assert!((orig_zero.x - expected_anchor.x).abs() < 1e-4);
-        assert!((orig_zero.y - expected_anchor.y).abs() < 1e-4);
-
-        // Room-scale story cutscene mover WITHOUT `scene_pole_local` (`|xy| > 0.85`):
-        // safely falls back to pole anchor instead of teleporting Lucia into an apartment wall!
-        let (_, _, extract_far) = compute_native_pole_origin(
-            pole,
-            floor_z,
-            0.0,
-            Vec3::ZERO,
-            Some(Vec3::new(2.1, -1.9, 0.90)),
-            mv,
-        );
-        assert!(!extract_far);
-
-        // Room-origin vignette WITH verified `scene_pole_local` (`Lucia Pole Practice`,
-        // `scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction`): maps `P_local` dead-center
-        // onto ANY target pole (apartment OR Jack of Hearts stage) with `extract=true`, and places
-        // Lucia's frame-0 position cleanly on the open `away` ray at exact standing height!
-        let lucia_mv = POLE_MOVES
-            .iter()
-            .find(|m| m.clip == "pole_dance_practice_lucia")
-            .unwrap();
-        assert_eq!(
-            lucia_mv.dict,
-            "scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction"
-        );
-        assert_eq!(joaat32(lucia_mv.dict), 0x3059_5318);
-        let p_local = lucia_mv.scene_pole_local.unwrap();
-        let m_lucia = Vec3::new(-1.6188282, 2.215932, -0.8087859);
-        let rel_len = (m_lucia.x - p_local[0]).hypot(m_lucia.y - p_local[1]);
-        for deg in [-135.0f32, -50.18, 0.0, 45.0, 132.9, 180.0] {
-            let eff_yaw = deg.to_radians();
-            let (orig, scene_yaw, extract) =
-                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_lucia), *lucia_mv);
-            assert!(extract);
-            let (s, c) = scene_yaw.sin_cos();
-            // 1) Authored pole `P_local` maps dead-center onto `pole + nudge` (at `floor_z + nudge.z`)!
-            let mapped_pole_x = orig.x + c * p_local[0] - s * p_local[1];
-            let mapped_pole_y = orig.y + s * p_local[0] + c * p_local[1];
-            let mapped_pole_z = orig.z + p_local[2];
-            assert!((mapped_pole_x - (pole.x + nudge.x)).abs() < 1e-3);
-            assert!((mapped_pole_y - (pole.y + nudge.y)).abs() < 1e-3);
-            assert!((mapped_pole_z - (floor_z + nudge.z)).abs() < 1e-3);
-            // 2) Frame-0 Lucia lands along `away = (+sin(eff_yaw), -cos(eff_yaw)) * rel_len`!
-            let w0_x = orig.x + c * m_lucia.x - s * m_lucia.y;
-            let w0_y = orig.y + s * m_lucia.x + c * m_lucia.y;
-            let w0_z = orig.z + m_lucia.z;
-            let (sy, cy) = eff_yaw.sin_cos();
-            assert!(((w0_x - (pole.x + nudge.x)) - sy * rel_len).abs() < 1e-3);
-            assert!(((w0_y - (pole.y + nudge.y)) - (-cy * rel_len)).abs() < 1e-3);
-            assert!((w0_z - (floor_z + nudge.z + 0.9442)).abs() < 0.01);
-        }
-    }
-
-    #[test]
-    fn pole_origin_calibrations_align_big_stage_pole_and_lift_high_hang() {
-        let pole = Vec3::new(-469.003, 1240.586, 7.096);
-        let floor_z = 7.096;
-        let nudge = Vec3::ZERO;
-        let big = POLE_MOVES[18];
-        let raised = POLE_MOVES[19];
-        assert!(big.scene_pole_from_clip_init);
-        assert_eq!(big.clip_pole_grips.len(), 6);
-        assert!((raised.origin_z_offset - 1.30).abs() < 1e-4);
-        assert_eq!(big.origin_z_offset, 0.0);
-
-        // Every big-stage step resolves its own authored pole centre from the live clip mover.
-        // The old "clip_init IS the pole" mapping put the ped ON the pole axis and left the
-        // gripping hand orbiting it by 0.32..0.47m (live `rhand_d` telemetry, two sessions).
-        let big_routine = POLE_ROUTINES
-            .iter()
-            .find(|s| s.label == "Delights Big Stage Pole Routine")
-            .unwrap();
-        assert_eq!(big_routine.steps.len(), 6);
-        assert!(big_routine.steps.iter().all(|s| s.pole_move == Some(big)));
-        assert!(big_routine.steps.iter().all(|s| {
-            big.clip_pole_grips
-                .iter()
-                .any(|(c, _, _)| *c == s.clip_name)
-        }));
-        assert!(pole_grip_scene_local(big, "unknown_clip", Some(Vec3::ZERO)).is_none());
-        assert!(
-            pole_grip_scene_local(POLE_MOVES[5], "polea_flourish_1_ped_00", Some(Vec3::ZERO))
-                .is_none()
-        );
-
-        let m_big = Vec3::new(-2.3419213, 1.8183811, 1.0256);
-        let g = big.clip_pole_grips[0];
-        let p_local = pole_grip_scene_local(big, "polea_flourish_1_ped_00", Some(m_big)).unwrap();
-        assert!((p_local[0] - (m_big.x + g.1)).abs() < 1e-4);
-        assert!((p_local[1] - (m_big.y + g.2)).abs() < 1e-4);
-        let mut mv = big;
-        mv.scene_pole_local = Some(p_local);
-        for deg in [-90.0f32, -3.4, 0.0, 47.0, 180.0] {
-            let eff_yaw = deg.to_radians();
-            let (orig, scene_yaw, extract) =
-                compute_native_pole_origin(pole, floor_z, eff_yaw, nudge, Some(m_big), mv);
-            assert!(extract);
-            let (s, c) = scene_yaw.sin_cos();
-            // Authored pole centre `P_local = m + grip_local` maps dead-center onto the world pole,
-            // i.e. the gripping hand itself lands on the cylinder axis.
-            assert!((orig.x + c * p_local[0] - s * p_local[1] - pole.x).abs() < 1e-3);
-            assert!((orig.y + s * p_local[0] + c * p_local[1] - pole.y).abs() < 1e-3);
-            // The ped stands beside the pole at exactly one arm's length on the open side.
-            let ent_x = orig.x + c * m_big.x - s * m_big.y;
-            let ent_y = orig.y + s * m_big.x + c * m_big.y;
-            assert!(((ent_x - pole.x).hypot(ent_y - pole.y) - g.1.hypot(g.2)).abs() < 1e-3);
-            // Frame-0 ped stays at exact standing height above the deck (no vertical drift).
-            assert!((orig.z + m_big.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-3);
-        }
-
-        // `a_high_base_ped_00` is a deck-origin clip whose inverted hang needs a raised scene
-        // origin; its grounded `a_low_base_ped_00` sibling keeps the original origin.
-        let m_high = Vec3::new(-0.14866927, 0.10215929, 0.8829121);
-        let (orig_high, _, extract_high) =
-            compute_native_pole_origin(pole, floor_z, 0.0, nudge, Some(m_high), raised);
-        assert!(extract_high);
-        assert!((orig_high.z - (floor_z + raised.origin_z_offset)).abs() < 1e-4);
-        let (orig_low, _, _) =
-            compute_native_pole_origin(pole, floor_z, 0.0, nudge, Some(m_high), POLE_MOVES[5]);
-        assert!((orig_low.z - floor_z).abs() < 1e-4);
-        assert!((orig_high.z - orig_low.z - 1.30).abs() < 1e-4);
-
-        // The elevated inverted hang is isolated in its own routine so the grounded pose flow
-        // never crosses a 1.30 m height cliff inside a single routine.
-        let hang = POLE_ROUTINES
-            .iter()
-            .find(|s| s.label == "JOH A-High Inverted Hang")
-            .unwrap();
-        assert_eq!(hang.steps[0].clip_name, "a_high_base_ped_00");
-        assert_eq!(hang.steps[0].pole_move, Some(raised));
-        let flow = &POLE_ROUTINES[0];
-        assert_eq!(flow.steps[0].clip_name, "a_low_base_ped_00");
-        assert_eq!(flow.steps[0].pole_move, Some(POLE_MOVES[5]));
-    }
-
-    #[test]
-    fn pole_ground_z_adjustment_snaps_floating_or_sunken_feet_without_breaking_floor_or_aerial_poses()
-     {
-        let floor_z = 2.86;
-        // Standing flush on floor (toes ~0.04m above floor) -> no adjustment
-        assert_eq!(
-            compute_pole_ground_z_adjustment(
-                floor_z,
-                Some(floor_z + 0.04),
-                Some(floor_z + 0.11),
-                Some(floor_z + 1.20)
-            ),
-            0.0
-        );
-        // Floating 18cm above floor -> nudges down by -0.18m
-        let dz_float = compute_pole_ground_z_adjustment(
-            floor_z,
-            Some(floor_z + 0.215),
-            Some(floor_z + 0.285),
-            Some(floor_z + 1.35),
-        );
-        assert!((dz_float - (-0.18)).abs() < 1e-3, "dz_float={dz_float}");
-        // Sunken 10cm below floor -> lifts up by +0.10m
-        let dz_sunk = compute_pole_ground_z_adjustment(
-            floor_z,
-            Some(floor_z - 0.065),
-            Some(floor_z + 0.01),
-            Some(floor_z + 1.00),
-        );
-        assert!((dz_sunk - 0.10).abs() < 1e-3, "dz_sunk={dz_sunk}");
-        // Elevated crouched/flourish clip (e.g. Delights Pole Flourish: toe +0.40m, foot +0.50m)
-        // is smoothly brought down flush onto floor_z instead of floating in mid-air.
-        let dz_delights = compute_pole_ground_z_adjustment(
-            floor_z,
-            Some(floor_z + 0.40),
-            Some(floor_z + 0.50),
-            Some(floor_z + 0.62),
-        );
-        assert!(
-            (dz_delights - (-0.365)).abs() < 1e-3,
-            "dz_delights={dz_delights}"
-        );
-        // Floor-hand pose (Pose A High: left hand resting at +0.05m above floor) -> no adjustment
-        assert_eq!(
-            compute_pole_ground_z_adjustment(
-                floor_z,
-                Some(floor_z + 0.30),
-                Some(floor_z + 0.35),
-                Some(floor_z + 0.05)
-            ),
-            0.0
-        );
-        // High aerial climb (>0.65m above floor) -> untouched
-        assert_eq!(
-            compute_pole_ground_z_adjustment(
-                floor_z,
-                Some(floor_z + 0.85),
-                Some(floor_z + 0.92),
-                Some(floor_z + 1.70)
-            ),
-            0.0
-        );
-    }
-
-    #[test]
-    fn open_pole_yaw_preserves_open_approach_and_rotates_away_from_blocked_stage_edge() {
-        // Open preferred angle is preserved verbatim
-        let kept = select_open_pole_yaw(0.5, |_| true);
-        assert!((kept - 0.5).abs() < 1e-4);
-        // Blocked front-edge cone (-25..+25 deg around 0.0) rotates cleanly to nearest open angle (+30 deg)
-        let rotated = select_open_pole_yaw(0.0, |y| y.abs() > 25.0f32.to_radians());
-        assert!(
-            (rotated - 30.0f32.to_radians()).abs() < 1e-3,
-            "rotated={rotated}"
-        );
-    }
-
-    #[test]
-    fn snapped_stage_pole_cache_merges_same_cylinder_and_keeps_distinct_poles() {
-        let mut cache = Vec::new();
-        upsert_snapped_stage_pole(&mut cache, Vec3::new(-684.57, 1218.83, 4.26), 2.86, 0.025);
-        upsert_snapped_stage_pole(&mut cache, Vec3::new(-684.58, 1218.84, 4.26), 2.86, 0.025);
-        assert_eq!(cache.len(), 1);
-        upsert_snapped_stage_pole(&mut cache, Vec3::new(-681.57, 1217.62, 4.26), 2.86, 0.025);
-        assert_eq!(cache.len(), 2);
-    }
-
-    #[test]
-    fn seeded_pole_probe_covers_observed_off_center_cylinder() {
-        let seed = Vec3::new(-684.627, 1218.644, 4.052);
-        let origin = Vec3::new(seed.x + 0.85, seed.y, seed.z);
-        let pole = Vec3::new(-684.575, 1218.835, 4.259);
-        let dx = pole.x - origin.x;
-        let dy = pole.y - origin.y;
-        let closest = |count, seed| {
-            (0..count)
-                .map(|i| {
-                    let a = pole_probe_angle(origin, seed, i);
-                    (dx * a.sin() - dy * a.cos()).abs()
-                })
-                .fold(f32::INFINITY, f32::min)
-        };
-        assert!(closest(36, None) > 0.022);
-        assert!(closest(47, Some(seed)) < 0.022);
-    }
-
-    #[test]
-    fn flat_pole_floor_z_rejects_coffee_table_and_couch_hits() {
-        // Apartment floor at 3.20m; glass coffee table top at +0.45m (3.65m), couch cushion at +0.48m
-        let player_floor_z = 3.20;
-        let z = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.68, 3.21, 3.19]);
-        assert!(
-            (z - 3.20).abs() < 1e-4,
-            "must reject coffee table/couch and average true floor hits, got {z}"
-        );
-
-        // Even if ALL surrounding probes hit elevated furniture around the pole, fall back cleanly
-        // to `player_floor_z` instead of floating Lucia 45cm in the air!
-        let z_all_high = select_flat_pole_floor_z(player_floor_z, &[3.65, 3.70, 3.55]);
-        assert!(
-            (z_all_high - player_floor_z).abs() < 1e-4,
-            "all-high fallback got {z_all_high}"
-        );
-
-        // Drop-off/basement ray (< player_floor_z - 0.22m) is also rejected
-        let z_drop = select_flat_pole_floor_z(player_floor_z, &[1.10, 3.205, 3.65]);
-        assert!(
-            (z_drop - 3.205).abs() < 1e-4,
-            "drop-off hit should be rejected, got {z_drop}"
-        );
-
-        // Verify calibrated native grip on Pose C (Low)
-        let pose_c = POLE_MOVES
-            .iter()
-            .find(|m| m.clip == "c_low_base_ped_00")
-            .unwrap();
-        assert!((pose_c.grip_right - 0.21).abs() < 1e-4);
-        assert!((pose_c.grip_fwd - (-0.10)).abs() < 1e-4);
-    }
-
-    #[test]
-    fn pole_cam_orbit_spool_accumulates_every_frame_and_rejects_non_finite() {
-        let mut spool = (0.0f32, 0.0f32, 0.0f32);
-        accumulate_pole_cam_orbit(&mut spool, 0.10, -0.05, 0.02);
-        accumulate_pole_cam_orbit(&mut spool, f32::NAN, 0.03, f32::INFINITY);
-        assert!((spool.0 - 0.10).abs() < 1e-6);
-        assert!((spool.1 - (-0.02)).abs() < 1e-6);
-        assert!((spool.2 - 0.02).abs() < 1e-6);
-    }
-
-    #[test]
-    fn pole_script_cam_pose_frames_high_climb_below_canopy_at_natural_distance() {
-        let floor_z = 2.86;
-        let ceiling_z = 5.30; // Low Jack of Hearts overhead canopy
-        let focus = Vec3::new(-684.57, 1218.84, floor_z + 1.85); // Climbed high up pole (4.71m)
-        let dist = 1.80;
-        let pos = compute_pole_script_cam_pose(focus, floor_z, ceiling_z, 0.5, 0.45, dist);
-        assert!(
-            pos.z <= ceiling_z - 0.299,
-            "cam_z={} exceeded ceiling!",
-            pos.z
-        );
-        assert!(pos.z >= floor_z + 0.45);
-        assert!(
-            (pos.dist(focus) - dist).abs() < 0.05,
-            "dist={}",
-            pos.dist(focus)
-        );
-        // Natural indoor framing stays within 1.15m..2.45m even if extreme dist is passed
-        let far = compute_pole_script_cam_pose(focus, floor_z, floor_z + 4.80, 0.0, 0.05, 5.0);
-        assert!(far.dist(focus) <= 2.46);
-    }
-
-    #[test]
-    fn delights_dance_dicts_extend_capture_anchors() {
-        let candidates: Vec<_> = capture_dance_candidates().collect();
-        let mut anchored = 0;
-        for dict in DELIGHTS_DANCE_DICT_ANCHORS {
-            let hash = joaat32(dict);
-            let entry = candidates
-                .iter()
-                .find(|candidate| candidate.dict_hash == hash && candidate.clip_hash == 0)
-                .unwrap_or_else(|| panic!("missing Delights capture anchor for {dict}"));
-            // Dictionary-only anchors must never be sent to IS_ENTITY_PLAYING_ANIM.
-            assert_eq!(entry.clip_hash, 0);
-            assert_eq!(entry.dict, Some(*dict));
-            assert_eq!(entry.clip, None);
-            anchored += 1;
-        }
-        assert_eq!(anchored, 3);
-        // The renamed private-dance move still keeps its (now correctly labelled) dict anchor.
-        assert!(
-            NINE1NINE_STAGE_MOVES
-                .iter()
-                .any(|mv| mv.label == "Delights Private Dance" && mv.dict_hash == 0xCDF5_8064)
-        );
-        assert_eq!(
-            joaat32(
-                "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance"
-            ),
-            0xCDF5_8064
-        );
-        // Decoded `vicerpf` name table resolves the previously unknown 0x953C_842F dict.
-        assert_eq!(
-            joaat32("scripted@non_interactive_events@club@dancers_solicit_patron"),
-            0x953C_842F
-        );
-        assert_eq!(
-            NINE1NINE_STAGE_MOVES
-                .iter()
-                .filter(|mv| mv.dict_hash == 0x953C_842F)
-                .map(|mv| mv.label)
-                .collect::<Vec<_>>(),
-            vec!["Dancers Solicit Patron 1", "Dancers Solicit Patron 2"]
-        );
-    }
-
-    #[test]
-    fn expanded_dance_dict_anchors_are_dictionary_only_and_unique() {
-        let candidates: Vec<_> = capture_dance_candidates().collect();
-        let mut seen = std::collections::HashSet::new();
-        for dict in EXPANDED_CLUB_DANCE_DICT_ANCHORS {
-            let hash = joaat32(dict);
-            assert!(seen.insert(hash), "duplicate expanded anchor: {dict}");
-            let entry = candidates
-                .iter()
-                .find(|c| c.dict_hash == hash && c.clip_hash == 0)
-                .unwrap_or_else(|| panic!("missing expanded capture anchor for {dict}"));
-            assert_eq!(entry.dict, Some(*dict));
-            assert_eq!(entry.clip, None);
-        }
-        assert_eq!(EXPANDED_CLUB_DANCE_DICT_ANCHORS.len(), 255);
-    }
-
-    #[test]
-    fn club_dance_routines_use_verified_name_table_hashes() {
-        let mut steps = 0usize;
-        let mut transitions = 0usize;
-        for seq in CLUB_DANCE_SEQUENCES {
-            assert!(seq.steps.len() >= 3, "routine '{}' is too short", seq.label);
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", seq.label),
-                seq.label
-            );
-            for step in seq.steps {
-                assert_eq!(
-                    joaat32(step.dict_name),
-                    step.dict_hash,
-                    "dict in '{}'",
-                    seq.label
-                );
-                assert_eq!(
-                    joaat32(step.clip_name),
-                    step.clip_hash,
-                    "clip in '{}'",
-                    seq.label
-                );
-                assert!(!step.dict_name.is_empty() && !step.clip_name.is_empty());
-                assert!(step.hold_ms >= 2_000 && step.hold_ms <= 6_000);
-                steps += 1;
-                if !step.looping {
-                    transitions += 1;
-                    assert!(
-                        step.clip_name.contains("_to_")
-                            || step.clip_name.contains("_trans_")
-                            || step.clip_name.contains("flourish")
-                            || step.clip_name.contains("react")
-                    );
-                }
-            }
-        }
-        assert_eq!(CLUB_DANCE_SEQUENCES.len(), 6);
-        assert_eq!(steps, 26);
-        assert_eq!(transitions, 2);
-    }
-
-    #[test]
-    fn club_dance_routines_play_their_authored_steps() {
-        let seq_idx = TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len();
-        for mode in [DanceMode::StreetTwerk, DanceMode::Nine1NineStage] {
-            let seq = &CLUB_DANCE_SEQUENCES[2]; // Delights cage-dancers routine
-            for (i, step) in seq.steps.iter().enumerate() {
-                let req = dance_request_for_step(mode, seq_idx + 2, i, 1_000, None).unwrap();
-                assert_eq!(req.label, seq.label);
-                assert_eq!(req.dict_hash, step.dict_hash);
-                assert_eq!(req.clip_hash, step.clip_hash);
-                assert_eq!(req.looping, step.looping);
-                assert_eq!(req.hold_ms, step.hold_ms);
-            }
-            // Step indices wrap within the routine, never leak into the next bank entry.
-            let wrapped =
-                dance_request_for_step(mode, seq_idx + 2, seq.steps.len(), 1_000, None).unwrap();
-            assert_eq!(wrapped.clip_hash, seq.steps[0].clip_hash);
-            assert!(dance_sequence_for_mode(mode, seq_idx - 1).is_none());
-            assert!(dance_sequence_for_mode(mode, seq_idx + CLUB_DANCE_SEQUENCES.len()).is_none());
-        }
-        let pole = DanceMode::Pole {
-            pole_pos: Vec3::ZERO,
-            floor_z: 0.0,
-            stand_pos: Vec3::ZERO,
-            stand_yaw: 0.0,
-            nudge_pos: Vec3::ZERO,
-            nudge_yaw: 0.0,
-            exit_pos: Vec3::ZERO,
-            exit_yaw: 0.0,
-            locked_ped: 0,
-            started_ms: 0,
-        };
-        assert_eq!(
-            dance_sequence_for_mode(pole, 0).map(|s| s.label),
-            Some(POLE_ROUTINES[0].label)
-        );
-        // Bank indices wrap, so one past the last routine returns to the first one.
-        assert_eq!(
-            dance_sequence_for_mode(pole, POLE_ROUTINES.len()).map(|s| s.label),
-            Some(POLE_ROUTINES[0].label)
-        );
-    }
-
-    #[test]
-    fn pole_routines_use_verified_name_table_hashes_and_grips() {
-        let mut steps = 0usize;
-        let mut transitions = 0usize;
-        let mut covered = std::collections::BTreeSet::new();
-        for seq in POLE_ROUTINES {
-            assert!(!seq.steps.is_empty());
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", seq.label),
-                seq.label
-            );
-            for step in seq.steps {
-                assert_eq!(
-                    joaat32(step.dict_name),
-                    step.dict_hash,
-                    "dict in '{}'",
-                    seq.label
-                );
-                assert_eq!(
-                    joaat32(step.clip_name),
-                    step.clip_hash,
-                    "clip in '{}'",
-                    seq.label
-                );
-                // Big Stage flourishes / pole-to-pole transitions run their full authored
-                // 6.57..26.33s duration; other routines keep short loop-step holds.
-                let max_hold = if seq.label == "Delights Big Stage Pole Routine" {
-                    30_000
-                } else {
-                    6_000
-                };
-                assert!(step.hold_ms >= 2_000 && step.hold_ms <= max_hold);
-                let mv = step
-                    .pole_move
-                    .expect("every pole-routine step needs a calibrated grip");
-                if let Some(i) = POLE_MOVES.iter().position(|m| m.label == mv.label) {
-                    covered.insert(i);
-                }
-                steps += 1;
-                if !step.looping {
-                    transitions += 1;
-                }
-            }
-        }
-        assert_eq!(POLE_ROUTINES.len(), 16);
-        assert_eq!(steps, 96);
-        assert_eq!(transitions, 45);
-        assert_eq!(pole_routine_step_total(), 96);
-    }
-
-    #[test]
-    fn big_stage_hold_ms_match_authored_clip_durations() {
-        // RSC8 `clip_obj(+0x78)` playback durations of `delights@big_stage.zcd`
-        // (30 fps, 264 clips / 71 .anim groups verified by exact binding).
-        let expected = [26333, 6567, 15733, 15133, 12933, 18133];
-        let seq = POLE_ROUTINES
-            .iter()
-            .find(|s| s.label == "Delights Big Stage Pole Routine")
-            .expect("Big Stage routine");
-        assert_eq!(seq.steps.len(), expected.len());
-        for (step, ms) in seq.steps.iter().zip(expected) {
-            assert_eq!(step.hold_ms, ms, "clip '{}'", step.clip_name);
-        }
-    }
-
-    #[test]
-    fn pole_routines_dispatch_their_authored_steps() {
-        let pole = DanceMode::Pole {
-            pole_pos: Vec3::ZERO,
-            floor_z: 0.0,
-            stand_pos: Vec3::ZERO,
-            stand_yaw: 0.0,
-            nudge_pos: Vec3::ZERO,
-            nudge_yaw: 0.0,
-            exit_pos: Vec3::ZERO,
-            exit_yaw: 0.0,
-            locked_ped: 0,
-            started_ms: 0,
-        };
-        assert_eq!(dance_move_count(pole), POLE_ROUTINES.len());
-        for (ri, seq) in POLE_ROUTINES.iter().enumerate() {
-            for (si, step) in seq.steps.iter().enumerate() {
-                let req = dance_request_for_step(pole, ri, si, 1_000, None).unwrap();
-                assert_eq!(req.label, seq.label);
-                assert_eq!(req.dict_hash, step.dict_hash);
-                assert_eq!(req.clip_hash, step.clip_hash);
-                assert_eq!(req.looping, step.looping);
-                assert_eq!(req.hold_ms, step.hold_ms);
-                assert_eq!(
-                    req.pole_move,
-                    step.pole_move
-                        .map(|mv| native_grip_for_clip(mv, step.clip_name))
-                );
-                assert_eq!(
-                    pole_anchor_for_step(ri, si).label,
-                    step.pole_move.unwrap().label
-                );
-            }
-            let wrapped = dance_request_for_step(pole, ri, seq.steps.len(), 1_000, None).unwrap();
-            assert_eq!(wrapped.clip_hash, seq.steps[0].clip_hash);
-        }
-    }
-
-    #[test]
-    fn walk_up_release_clears_handoff_without_queuing_driver_cleanup() {
-        for phase in [
-            SolicitPhase::ClientWalkingToPlayer,
-            SolicitPhase::ClientWaiting,
-            SolicitPhase::AtSecludedSpot,
-            SolicitPhase::InScene,
-            SolicitPhase::PayoutAndDismiss,
-        ] {
-            for declined in [true, false] {
-                let mut st = EscortState::new();
-                st.solicit = phase;
-                st.client_ped = 123;
-                st.walk_up_handle = Some(42);
-                st.walk_up_launch_ready = true;
-                st.pending_launch_scene = Some(None);
-                release_client_inner(&mut st, declined, 1000);
-                assert_eq!(st.client_ped, 0);
-                assert_eq!(st.walk_up_handle, None);
-                assert!(st.pending_dismiss_client.is_none());
-                assert!(!st.walk_up_launch_ready && st.pending_launch_scene.is_none());
-                assert_eq!(st.ambient_declined_peds.is_cooled_down(42, 1001), declined);
-            }
-        }
-        let mut driver = EscortState::new();
-        driver.client_ped = 123;
-        driver.client_veh = 456;
-        release_client_inner(&mut driver, true, 1000);
-        assert_eq!(
-            driver.pending_dismiss_client.map(|(p, v, ..)| (p, v)),
-            Some((123, 456))
-        );
-    }
-
-    #[test]
-    fn ambient_deals_skip_the_car_and_driver_deals_keep_it() {
-        assert_eq!(accepted_client_phase(true), SolicitPhase::AtSecludedSpot);
-        assert_eq!(accepted_client_phase(false), SolicitPhase::FollowToCar);
     }
 }

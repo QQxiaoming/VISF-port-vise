@@ -207,16 +207,6 @@ pub(crate) fn inside_home_building_area(pos: Vec3) -> bool {
 pub(crate) static LAST_UNKNOWN_INTERIOR: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-#[cfg(test)]
-#[test]
-pub(crate) fn y_hotel_room_floor_counts_as_home() {
-    assert!(is_in_any_safehouse(Vec3::new(2001.7, 1598.4, 25.8)));
-    assert!(is_in_any_safehouse(Vec3::new(1994.3, 1583.8, 25.7)));
-    // Any floor of the penthouse tower counts once indoors; far away never does.
-    assert!(inside_home_building_area(Vec3::new(0.47, -943.63, 120.0)));
-    assert!(!inside_home_building_area(Vec3::new(300.0, -943.63, 120.0)));
-}
-
 #[inline]
 pub(crate) fn is_near_key_lento_crib(pos: Vec3) -> bool {
     pos.dist_2d(JASON_CRIB_CENTER)

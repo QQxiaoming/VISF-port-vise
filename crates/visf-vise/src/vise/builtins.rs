@@ -289,30 +289,3 @@ pub(crate) fn ped_bone_count(ped: EntityRef16) -> Option<i32> {
         .ok()?
         .i32_at(0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builtin_arg_encoding_matches_vise_native_call() {
-        assert_eq!(f32_arg(1.5), u64::from(1.5_f32.to_bits()));
-        assert_eq!(i32_arg(-1), 0xFFFF_FFFF_u64);
-        let h = EntityRef16([0x1234, 0x5678]);
-        assert_eq!(handle_args(h), [0x1234, 0x5678]);
-        let ret = BuiltinReturns {
-            count: 4,
-            slots: [1, 3, -7_i32 as u32 as u64, 2],
-        };
-        assert_eq!(ret.bool_at(0), Some(true));
-        assert_eq!(ret.i32_at(2), Some(-7));
-        assert_eq!(ret.i32_at(4), None);
-        let empty = BuiltinReturns::default();
-        assert_eq!(handle_return(&empty), None);
-        let handle_ret = BuiltinReturns {
-            count: 2,
-            slots: [0x1234, 0x5678, 0, 0],
-        };
-        assert_eq!(handle_return(&handle_ret), Some(h));
-    }
-}

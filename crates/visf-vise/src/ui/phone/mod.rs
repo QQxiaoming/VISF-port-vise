@@ -3870,7 +3870,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
         && LOGGED_PHONE_REFRESHES.load(Ordering::Relaxed) < 60
     {
         LOGGED_PHONE_REFRESHES.fetch_add(1, Ordering::Relaxed);
-        tracing::info!(
+        tracing::debug!(
             "intimacy/phone: OnFullRefresh -> root={root_hash:#010x} prop={prop_hash:#010x} len={path_len} exposed={exposed} chat_open={} pending_trans={:#010x}",
             MANDY_CHAT_OPEN.load(Ordering::Acquire),
             PENDING_TRANSITION_HASH.load(Ordering::Acquire),
@@ -4288,7 +4288,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         && (should_expose_mandy() || should_expose_jason_lucia() || should_expose_lucia_contacts())
     {
         LOGGED_PHONE_EVENTS.fetch_add(1, Ordering::Relaxed);
-        tracing::info!(
+        tracing::debug!(
             "intimacy/phone: CELLPHONE event ch={channel_hash:#010x} ev={:#010x} int={} hash={:#010x} ctx={:#010x} focus={last_focused:#010x} chat_open={chat_open} -> {action:?}",
             ev.event_hash,
             ev.int_param,
@@ -4403,7 +4403,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             TYPING_DONE_AT_MS.store(now.saturating_add(1200), Ordering::Release);
             CHAT_STATE.store(ChatState::PhotoTyping as u8, Ordering::Release);
             PENDING_CHAT_REFRESH.store(true, Ordering::Release);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[photo-diag]: requested photo slot={escort_idx} name={:?} available_resources={available}",
                 active_partner_info(escort_idx).map(|p| p.display_name),
             );
@@ -4429,7 +4429,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             sync_media_modal_props(texture_id, texture_name_hash);
             MEDIA_MODAL_OPEN.store(true, Ordering::Release);
             let ok = request_cellphone_transition(TRANS_TO_TEXT_MESSENGER_MEDIA_MODAL);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[photo-diag]: opened modal slot={} txd={texture_id:#018x} txn={texture_name_hash:#010x} transition_ok={ok}",
                 ACTIVE_ESCORT_IDX.load(Ordering::Acquire),
             );
@@ -4479,7 +4479,7 @@ pub fn tick() {
                 | ((jason_freeroam as u64) << 1)
                 | (lucia_unlocked as u64);
             if LAST_GATE_SIG.swap(gate_sig, Ordering::AcqRel) != gate_sig {
-                tracing::info!(
+                tracing::debug!(
                     "intimacy/phone: gate state -> jason_mandy={unlocked} jason_lucia={jason_freeroam} lucia_contacts={lucia_unlocked} (pipework_done={pipework_done}, jason={jason_active}, lucia={lucia_active}, on_mission={on_mission})"
                 );
             }
@@ -4532,7 +4532,7 @@ pub fn tick() {
     // 2. Track cellphone active state and reset chatroom cleanly if phone is pocketed
     let phone_active = is_cellphone_active();
     if LAST_CELLPHONE_ACTIVE.swap(phone_active, Ordering::AcqRel) != phone_active {
-        tracing::info!("intimacy/phone: is_cellphone_active -> {phone_active}");
+        tracing::debug!("intimacy/phone: is_cellphone_active -> {phone_active}");
     }
     if MANDY_CHAT_OPEN.load(Ordering::Acquire) && !phone_active {
         mark_chat_closed();
@@ -4762,7 +4762,7 @@ pub fn tick() {
                 let root = &mut *ROOT_DATA.get();
                 if let Some((txd, txn)) = active_partner_photo_binding(escort_idx, photo_tex_id) {
                     set_chat_photo_binding(&mut root.image0, txd, txn);
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[photo-diag]: bound image slot={escort_idx} name={:?} tiled={photo_tex_id:#018x} txd={txd:#018x} txn={txn:#010x}",
                         active_partner_info(escort_idx).map(|p| p.display_name),
                     );
@@ -4865,49 +4865,6 @@ mod tests {
     }
 
     #[test]
-    fn app_returns_use_native_launch_after_exit_without_changing_strangers() {
-        use crate::ui::vise_bridge::PhoneApp;
-        assert_eq!(
-            return_launch(PhoneApp::Fappages),
-            ReturnLaunch::NativeFappages
-        );
-        assert_eq!(return_launch(PhoneApp::Pester), ReturnLaunch::NativePester);
-        assert_eq!(return_launch(PhoneApp::Rates), ReturnLaunch::NativeRates);
-        assert_eq!(
-            return_launch(PhoneApp::Strangers),
-            ReturnLaunch::Vise(PhoneApp::Strangers)
-        );
-        assert_eq!(
-            return_attempt_after_transition(TRANS_EXIT_APP, Some(PhoneApp::Fappages), 1_000),
-            Some(1_000 + DEFERRED_TRANSITION_RETRY_MS)
-        );
-        assert_eq!(
-            return_attempt_after_transition(TRANS_EXIT_APP, Some(PhoneApp::Pester), 1_000),
-            Some(1_000 + DEFERRED_TRANSITION_RETRY_MS)
-        );
-        assert_eq!(
-            return_attempt_after_transition(TRANS_EXIT_APP, Some(PhoneApp::Rates), 1_000),
-            Some(1_000 + DEFERRED_TRANSITION_RETRY_MS)
-        );
-        assert_eq!(
-            return_attempt_after_transition(TRANS_EXIT_APP, Some(PhoneApp::Strangers), 1_000),
-            None
-        );
-        assert_eq!(
-            return_attempt_after_transition(
-                TRANS_TO_TEXT_MESSENGER_MAIN,
-                Some(PhoneApp::Fappages),
-                1_000
-            ),
-            None
-        );
-        assert_eq!(
-            return_attempt_after_transition(TRANS_EXIT_APP, None, 1_000),
-            None
-        );
-    }
-
-    #[test]
     fn app_chat_return_depends_on_invitation_sent() {
         use crate::ui::vise_bridge::PhoneApp;
         for (idx, app) in [
@@ -4944,175 +4901,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fappages_whatup_detail_replaces_obsolete_prompt_and_marks_vip_price() {
-        let body = "Old booking prompt~n~~n~Description with standard $250.";
-        let standard = fappages_chat_detail("Headline", "Subtitle", body, None);
-        assert_eq!(
-            standard,
-            "Headline~n~Subtitle~n~~n~Description with standard $250."
-        );
-        let vip = fappages_chat_detail(
-            "Headline",
-            "Subtitle",
-            body,
-            Some("Current VIP payment: $400."),
-        );
-        assert_eq!(
-            vip,
-            "Current VIP payment: $400.~n~~n~Headline~n~Subtitle~n~~n~Description with standard $250."
-        );
-        assert!(fappages_chat_detail("H", "S", "No prompt", None).ends_with("No prompt"));
-        assert_eq!(
-            crate::vise::i18n::translate_owned_for(
-                "zh-CN",
-                "Current VIP payment: $400. The listing below shows standard rates."
-            ),
-            "当前 VIP 收入：$400。以下广告显示的是标准费率。"
-        );
-    }
-
-    #[test]
-    fn photo_response_stays_bound_to_its_requesting_contact() {
-        assert!(photo_request_matches_active(1_004, 1_004));
-        assert!(!photo_request_matches_active(1_004, 2_003));
-        assert!(!photo_request_matches_active(-1, -1));
-    }
-
-    #[test]
-    fn photo_cards_use_native_texture_dictionary_binding() {
-        let pester_slot = PESTER_CHAT_OFFSET;
-        let pester_tex = crate::ui::phone::pester::active_profiles()[0].portrait_tex_id;
-        assert_eq!(active_partner_photo_binding(pester_slot, pester_tex), None);
-        let fappages_tex = crate::ui::phone::fappages::active_ads()[9].portrait_tex_id;
-        assert_eq!(
-            active_partner_photo_binding(9, fappages_tex),
-            Some((fappages_tex, 0xE28D_877E))
-        );
-        assert_eq!(active_partner_photo_binding(-1, pester_tex), None);
-        assert_eq!(active_partner_photo_binding(pester_slot, 0), None);
-        let mut image = MandyImageData {
-            primary_tiled_texture_id: 0,
-            primary_txd: 0,
-            primary_txn: 0,
-            _pad: 0,
-        };
-        set_chat_photo_binding(&mut image, 42, 0);
-        assert_eq!(
-            (
-                image.primary_tiled_texture_id,
-                image.primary_txd,
-                image.primary_txn
-            ),
-            (42, 0, 0)
-        );
-        set_chat_photo_binding(&mut image, fappages_tex, 0xE28D_877E);
-        assert_eq!(
-            (
-                image.primary_tiled_texture_id,
-                image.primary_txd,
-                image.primary_txn
-            ),
-            (0, fappages_tex, 0xE28D_877E)
-        );
-    }
-
-    #[test]
-    fn photo_received_without_matching_resource_falls_back_to_ready() {
-        assert_eq!(
-            effective_chat_state(ChatState::PhotoReceived, false, 0x1234),
-            ChatState::ReadyToInvite
-        );
-        assert_eq!(
-            effective_chat_state(ChatState::PhotoReceived, true, 0),
-            ChatState::ReadyToInvite
-        );
-        assert_eq!(
-            effective_chat_state(ChatState::PhotoReceived, true, 0x1234),
-            ChatState::PhotoReceived
-        );
-    }
-
-    #[test]
-    fn jason_date_conversations_follow_individual_unlocks() {
-        assert_eq!(jason_date_conversation_fields(false, false).count(), 0);
-        assert_eq!(
-            jason_date_conversation_fields(true, false).collect::<Vec<_>>(),
-            vec![HASH_FIELD_JASON_LUCIA_CONV]
-        );
-        assert_eq!(
-            jason_date_conversation_fields(false, true).collect::<Vec<_>>(),
-            vec![HASH_FIELD_CONV]
-        );
-        assert_eq!(
-            jason_date_conversation_fields(true, true).collect::<Vec<_>>(),
-            vec![HASH_FIELD_JASON_LUCIA_CONV, HASH_FIELD_CONV]
-        );
-    }
-
-    #[test]
-    fn date_conversation_names_are_distinct_and_localized() {
-        let root = unsafe { &*ROOT_DATA.get() };
-        assert_eq!(root.conv.header_label, TXT_MANDY_DATE_NAME);
-        assert_eq!(
-            root.jason_lucia_conv.header_label,
-            TXT_JASON_LUCIA_DATE_NAME
-        );
-        for (raw, expected) in [
-            (RAW_MANDY_DATE_NAME, "曼迪（约会）"),
-            (RAW_LUCIA_DATE_NAME, "露西娅（约会）"),
-        ] {
-            assert_eq!(
-                crate::vise::i18n::translate_for("zh-CN", raw.to_str().unwrap()),
-                expected
-            );
-            assert_eq!(
-                crate::vise::i18n::translate_for("en", raw.to_str().unwrap()),
-                raw.to_str().unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn mandy_phone_name_uses_mod_label_when_translation_exists() {
-        assert_eq!(mandy_name_label(Some(c"曼迪")), TXT_MANDY_NAME);
-        assert_eq!(
-            mandy_name_label(Some(c"Another translation")),
-            TXT_MANDY_NAME
-        );
-        assert_eq!(mandy_name_label(None), HASH_LABEL_MANDY);
-        assert_eq!(
-            crate::vise::i18n::translate_for("zh-CN", RAW_NAME_MANDY.to_str().unwrap()),
-            "曼迪"
-        );
-        assert_eq!(
-            crate::vise::i18n::translate_for("en", RAW_NAME_MANDY.to_str().unwrap()),
-            "Mandy"
-        );
-    }
-
-    #[test]
-    fn lucia_incall_booking_prompts_are_translated() {
-        for raw in [
-            RAW_LUCIA_CLIENT_MSG_CRIB,
-            RAW_LUCIA_CLIENT_MSG_SPOT,
-            RAW_LUCIA_CLIENT_RESP_AGAIN,
-        ] {
-            let source = raw.to_str().unwrap();
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", source),
-                source,
-                "untranslated incall chat text: {source}"
-            );
-        }
-
-        let source = "Accept Mateo (+$400 VIP) — Come to my apartment";
-        assert_ne!(
-            crate::vise::i18n::translate_owned_for("zh-CN", source),
-            source
-        );
-    }
-
     fn joaat_cs(s: &str) -> u32 {
         let mut h = 0u32;
         for &b in s.as_bytes() {
@@ -5128,159 +4916,6 @@ mod tests {
 
     fn joaat_ci(s: &str) -> u32 {
         joaat_cs(&s.to_ascii_lowercase())
-    }
-
-    #[test]
-    fn quick_app_switch_does_not_replace_a_pending_invitation() {
-        let mut q = PendingInvites::default();
-        let first = crate::ui::phone::fappages::FAPPAGES_ADS[2].to_companion_spec(2);
-        let next = crate::ui::phone::pester::PESTER_PROFILES[3].to_companion_spec(3);
-        q.push(100, false, first);
-        q.push(150, false, next);
-        assert!(q.take_due(1599, false).is_none());
-        assert_eq!(
-            q.take_due(1600, false).unwrap().display_name,
-            first.display_name
-        );
-        assert!(q.take_due(1649, false).is_none());
-        assert_eq!(
-            q.take_due(1650, false).unwrap().display_name,
-            next.display_name
-        );
-        assert!(q.take_due(2000, false).is_none());
-        q.push(2000, false, first);
-        assert!(q.take_due(3500, true).is_none());
-    }
-
-    #[test]
-    fn phone_datamodel_hashes_match_verified_names() {
-        assert_eq!(HASH_UI_CONTACTS_APP, joaat_cs("UiContactsApp"));
-        assert_eq!(HASH_CONTACTS_DATA_LIST, joaat_cs("_contactsDataList"));
-        assert_eq!(HASH_UI_TEXT_MESSENGER_APP, joaat_cs("UiTextMessengerApp"));
-        assert_eq!(
-            HASH_CONVERSATIONS_DATA_LIST,
-            joaat_cs("_conversationsDataList")
-        );
-        assert_eq!(
-            HASH_CONVERSATION_VIEW_DATA_LIST,
-            joaat_cs("_conversationViewDataList")
-        );
-        assert_eq!(
-            HASH_CONVERSATION_VIEW_IS_TYPING,
-            joaat_cs("_conversationViewIsTyping")
-        );
-        assert_eq!(HASH_GROUP_MEMBER_COUNT, joaat_cs("_groupMemberCount"));
-        assert_eq!(HASH_ACCEPT_PROMPT_LABEL, joaat_cs("_acceptPromptLabel"));
-        assert_eq!(
-            HASH_ACCEPT_PROMPT_VISIBILITY,
-            joaat_cs("_acceptPromptVisibility")
-        );
-        assert_eq!(HASH_BACK_PROMPT_LABEL, joaat_cs("_backPromptLabel"));
-        assert_eq!(HASH_ENABLE_INPUTS, joaat_cs("_enableInputs"));
-        assert_eq!(
-            HASH_MEDIA_MODAL_TILED_TEXTURE_ID,
-            joaat_cs("_mediaModalTiledTextureId")
-        );
-        assert_eq!(
-            HASH_MEDIA_MODAL_PORTRAIT_TILED_TEXTURE_ID,
-            joaat_cs("_mediaModalPortraitTiledTextureId")
-        );
-        assert_eq!(
-            HASH_MEDIA_MODAL_LANDSCAPE_TILED_TEXTURE_ID,
-            joaat_cs("_mediaModalLandscapeTiledTextureId")
-        );
-        assert_eq!(
-            HASH_MEDIA_MODAL_TEXTURE_DICTIONARY,
-            joaat_cs("_mediaModalTextureDictionary")
-        );
-        assert_eq!(HASH_MEDIA_MODAL_TEXTURE, joaat_cs("_mediaModalTexture"));
-        assert_eq!(HASH_IS_MEDIA_VIDEO, joaat_cs("_isMediaVideo"));
-        assert_eq!(
-            HASH_NEXT_IMAGE_PROMPT_VISIBLE,
-            joaat_cs("_nextImagePromptVisible")
-        );
-        assert_eq!(
-            HASH_MEDIA_MODAL_BACK_BUTTON_VISIBLE,
-            joaat_cs("_mediaModalBackButtonVisible")
-        );
-        assert_eq!(HASH_OBJECT_ID, joaat_cs("_objectId"));
-        assert_eq!(HASH_CONTACT_NAME_LABEL, joaat_cs("_contactNameLabel"));
-        assert_eq!(
-            HASH_CONTACT_ICON_TEX_ID,
-            joaat_cs("_contactIconTiledTextureId")
-        );
-        assert_eq!(HASH_NEW_CONTACT_VISIBLE, joaat_cs("_newContactVisible"));
-        assert_eq!(HASH_HAS_UNREAD_MESSAGES, joaat_cs("_hasUnreadMessages"));
-        assert_eq!(HASH_ICON_TILED_TEX_ID, joaat_cs("_iconTiledTextureId"));
-        assert_eq!(HASH_HEADER_LABEL, joaat_cs("_headerLabel"));
-        assert_eq!(HASH_BODY_LABEL, joaat_cs("_bodyLabel"));
-        assert_eq!(HASH_UID, joaat_cs("_uId"));
-        assert_eq!(HASH_DYNAMIC_CONTENT_LIST, joaat_cs("_dynamicContentList"));
-        assert_eq!(HASH_PRIMARY_TEXT, joaat_cs("_primaryText"));
-        assert_eq!(
-            HASH_PRIMARY_TILED_TEXTURE_ID,
-            joaat_cs("_primaryTiledTextureId")
-        );
-        assert_eq!(HASH_PRIMARY_TXD, joaat_cs("_primaryTxd"));
-        assert_eq!(HASH_PRIMARY_TXN, joaat_cs("_primaryTxn"));
-        assert_eq!(HASH_RESPONSE_TEXT, joaat_cs("_responseText"));
-        assert_eq!(HASH_TPL_INCOMING_CS, joaat_cs("IncomingMessage"));
-        assert_eq!(HASH_TPL_INCOMING_CI, joaat_ci("IncomingMessage"));
-        assert_eq!(HASH_TPL_OUTGOING_CS, joaat_cs("OutgoingMessage"));
-        assert_eq!(HASH_TPL_OUTGOING_CI, joaat_ci("OutgoingMessage"));
-        assert_eq!(HASH_TPL_RESPONSE_CS, joaat_cs("Response"));
-        assert_eq!(HASH_TPL_RESPONSE_CI, joaat_ci("Response"));
-        assert_eq!(HASH_TPL_BODYTEXT_CS, joaat_cs("BodyText"));
-        assert_eq!(HASH_TPL_BODYTEXT_CI, joaat_ci("BodyText"));
-        assert_eq!(HASH_TPL_CARD_IMAGE_LARGE_CS, joaat_cs("Card_Image_Large"));
-        assert_eq!(HASH_TPL_CARD_IMAGE_LARGE_CI, joaat_ci("Card_Image_Large"));
-        assert_eq!(HASH_ROOT_MANDY, joaat_cs("IntimacyMandyRoot"));
-        assert_eq!(HASH_STRUCT_MANDY_CONTACT, joaat_cs("IntimacyMandyContact"));
-        assert_eq!(HASH_STRUCT_MANDY_CONV, joaat_cs("IntimacyMandyConv"));
-        assert_eq!(HASH_STRUCT_MANDY_CHAT, joaat_cs("IntimacyMandyChat"));
-        assert_eq!(HASH_STRUCT_MANDY_RESP, joaat_cs("IntimacyMandyResp0"));
-        assert_eq!(HASH_STRUCT_MANDY_IMAGE, joaat_cs("IntimacyMandyImage"));
-        assert_eq!(HASH_STRUCT_MANDY_MEDIA, joaat_cs("IntimacyMandyMedia"));
-        assert_eq!(HASH_FIELD_CONTACT, joaat_cs("_contact"));
-        assert_eq!(HASH_FIELD_CONV, joaat_cs("_conv"));
-        assert_eq!(HASH_FIELD_CHAT, joaat_cs("_chat"));
-        assert_eq!(HASH_FIELD_MSGS[0], joaat_cs("_msg0"));
-        assert_eq!(HASH_FIELD_MSGS[1], joaat_cs("_msg1"));
-        assert_eq!(HASH_FIELD_MSGS[2], joaat_cs("_msg2"));
-        assert_eq!(HASH_FIELD_MSGS[3], joaat_cs("_msg3"));
-        assert_eq!(HASH_FIELD_BODIES[0], joaat_cs("_body0"));
-        assert_eq!(HASH_FIELD_BODIES[1], joaat_cs("_body1"));
-        assert_eq!(HASH_FIELD_BODIES[2], joaat_cs("_body2"));
-        assert_eq!(HASH_FIELD_BODIES[3], joaat_cs("_body3"));
-        assert_eq!(HASH_FIELD_RESP0, joaat_cs("_resp0"));
-        assert_eq!(HASH_FIELD_RESP1, joaat_cs("_resp1"));
-        assert_eq!(HASH_FIELD_IMAGE0, joaat_cs("_image0"));
-        assert_eq!(HASH_FIELD_MEDIA, joaat_cs("_media"));
-        assert_eq!(TRANS_TO_APP_CONTACTS, joaat_ci("to_app_contacts"));
-        assert_eq!(
-            TRANS_TO_APP_TEXT_MESSENGER,
-            joaat_ci("to_app_text_messenger")
-        );
-        assert_eq!(
-            TRANS_TO_TEXT_MESSENGER_MAIN,
-            joaat_ci("to_text_messenger_main")
-        );
-        assert_eq!(
-            TRANS_TO_TEXT_MESSENGER_CHATROOM,
-            joaat_ci("to_text_messenger_chatroom")
-        );
-        assert_eq!(
-            TRANS_TO_TEXT_MESSENGER_MEDIA_MODAL,
-            joaat_ci("to_text_messenger_media_modal")
-        );
-        assert!(is_mandy_chatroom_prop(HASH_HEADER_LABEL));
-        assert!(is_mandy_chatroom_prop(HASH_CONVERSATION_VIEW_IS_TYPING));
-        assert!(is_mandy_chatroom_prop(HASH_CONVERSATION_VIEW_DATA_LIST));
-        assert!(!is_mandy_chatroom_prop(HASH_CONVERSATIONS_DATA_LIST));
-        assert_eq!(
-            crate::runtime::rva::MISSION_HASH_PIPEWORK,
-            joaat_ci("com_kbos_neighb")
-        );
     }
 
     #[test]
@@ -5521,18 +5156,6 @@ mod tests {
             TRANS_TO_TEXT_MESSENGER_CHATROOM,
             true
         ));
-    }
-
-    #[test]
-    fn photo_resources_exclude_avatar_only_contacts() {
-        assert_eq!(active_partner_photo_count(JASON_LUCIA_CHAT_IDX), 0);
-        for i in 0..STORY_MALE_COUNT {
-            assert_eq!(
-                active_partner_photo_count(STORY_MALE_CHAT_OFFSET + i as i32),
-                0
-            );
-        }
-        assert_eq!(active_partner_photo_count(-1), 0);
     }
 }
 

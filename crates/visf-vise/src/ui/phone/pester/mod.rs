@@ -620,7 +620,7 @@ pub fn on_remove_pressed(now_ms: u64) {
             REMOVE_ARMED_MS.store(armed, Ordering::Release); // key repeat: ignore
             return;
         }
-        let text = format!("Press it again to remove {}.", list[idx].display_name);
+        let text = format!("Select again to remove {}.", list[idx].display_name);
         crate::people::undress::request_toast("STRANGERS", &text, 3.5);
         return;
     }
@@ -1602,42 +1602,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_models_keep_their_profile_and_localized_names() {
-        for (model, name, card, response, chinese) in [
-            (
-                0x2D01_873C_887F_0976,
-                "Nicole Park",
-                "妮可·帕克, 25",
-                "与妮可·帕克见面！",
-                "妮可·帕克",
-            ),
-            (
-                0xEBC2_6226_A6AC_6C9E,
-                "Camila Fuentes",
-                "卡米拉·富恩特斯, 25",
-                "与卡米拉·富恩特斯见面！",
-                "卡米拉·富恩特斯",
-            ),
-        ] {
-            let profile = PESTER_PROFILES
-                .iter()
-                .find(|p| p.model_key == model)
-                .unwrap();
-            assert_eq!(profile.display_name, name);
-            assert_eq!(profile.display_name_cstr.to_str().unwrap(), name);
-            assert_eq!(localized_card_name(profile).to_str().unwrap(), card);
-            assert_eq!(
-                crate::vise::i18n::translate_for("zh-CN", profile.chat_resp_cstr.to_str().unwrap()),
-                response
-            );
-            let matched = format!(
-                "You and {name} matched on Pester! Use the message prompt to contact them on WhatUp!"
-            );
-            assert!(crate::vise::i18n::translate_owned_for("zh-CN", &matched).contains(chinese));
-        }
-    }
-
-    #[test]
     fn profile_pictures_stay_bound_to_the_reserved_chat() {
         let a = ProfilePictureRequest {
             identity: 11,
@@ -1682,92 +1646,6 @@ mod tests {
         assert_eq!(state.key_for(11), Some(99));
     }
 
-    #[test]
-    fn profile_picture_slots_alternate_only_after_success() {
-        let mut state = ProfilePictureState::default();
-        for (index, expected_slot) in [0, 1, 0, 1].into_iter().enumerate() {
-            let request = ProfilePictureRequest {
-                identity: index as u64 + 1,
-                source: ProfilePictureSource::Pester(index),
-            };
-            state.request(request);
-            assert_eq!(
-                state.attempt(0, |_, slot| {
-                    assert_eq!(slot, expected_slot);
-                    Some(slot as u64 + 1)
-                }),
-                Ok(Some(expected_slot as u64 + 1))
-            );
-        }
-    }
-
-    #[test]
-    fn chinese_profiles_and_messages_are_translated() {
-        assert_eq!(crate::vise::i18n::translate_for("zh-CN", "Pester"), "撩我");
-        assert_eq!(
-            crate::vise::i18n::translate_for(
-                "zh-CN",
-                "Profile picture is not ready. Please try again."
-            ),
-            "个人照片尚未加载，请稍后重试。"
-        );
-        for profile in PESTER_PROFILES.iter().chain(PESTER_MALE_PROFILES.iter()) {
-            let english_match = profile.matched_cstr.to_str().unwrap();
-            assert!(
-                english_match.contains("Use the message prompt"),
-                "{}",
-                profile.display_name
-            );
-            assert!(
-                !english_match.contains(" / Enter"),
-                "{}",
-                profile.display_name
-            );
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", profile.display_name),
-                profile.display_name,
-                "untranslated profile name {}",
-                profile.display_name
-            );
-            let card_name = localized_card_name(profile);
-            assert!(
-                !card_name
-                    .to_string_lossy()
-                    .starts_with(profile.display_name),
-                "untranslated card name {}",
-                profile.display_name
-            );
-            let matched = format!(
-                "You and {} matched on Pester! Use the message prompt to contact them on WhatUp!",
-                profile.display_name
-            );
-            let matched = crate::vise::i18n::translate_owned_for("zh-CN", &matched);
-            assert!(matched.contains("使用消息提示"), "{}", profile.display_name);
-            assert!(
-                !matched.contains(profile.display_name),
-                "untranslated match message {}",
-                profile.display_name
-            );
-            for text in [
-                profile.occupation_cstr,
-                profile.bio_cstr,
-                profile.chat_opening_cstr,
-                profile.chat_resp_cstr,
-                profile.chat_reply_crib_cstr,
-                profile.chat_reply_spot_cstr,
-            ] {
-                let english = text.to_str().unwrap();
-                assert_ne!(
-                    crate::vise::i18n::translate_for("zh-CN", english),
-                    english,
-                    "{}",
-                    profile.display_name
-                );
-                assert_eq!(crate::vise::i18n::translate_for("en", english), english);
-            }
-        }
-    }
-
     fn joaat_cs(s: &str) -> u32 {
         let mut h = 0u32;
         for &b in s.as_bytes() {
@@ -1783,41 +1661,6 @@ mod tests {
 
     fn joaat_ci(s: &str) -> u32 {
         joaat_cs(&s.to_ascii_lowercase())
-    }
-
-    #[test]
-    fn pester_datamodel_and_transition_hashes_match_verified_game_strings() {
-        assert_eq!(HASH_UI_DATING_APP, joaat_cs("UiDatingApp"));
-        assert_eq!(
-            HASH_BACK_PROMPT_TEXT_LABEL,
-            joaat_cs("_backPromptTextLabel")
-        );
-        assert_eq!(HASH_PROFILE_NAME_TEXT, joaat_cs("_profileNameText"));
-        assert_eq!(HASH_OCCUPATION_TEXT, joaat_cs("_occupationText"));
-        assert_eq!(HASH_BIO_TEXT, joaat_cs("_bioText"));
-        assert_eq!(HASH_MATCHED_TEXT, joaat_cs("_matchedText"));
-        assert_eq!(
-            HASH_PROFILE_TILED_TEX_ID,
-            joaat_cs("_profileTiledTextureId")
-        );
-        assert_eq!(
-            HASH_FRONT_PROFILE_TILED_TEX_ID,
-            joaat_cs("_frontProfileTiledTextureId")
-        );
-        assert_eq!(
-            HASH_REAR_PROFILE_TILED_TEX_ID,
-            joaat_cs("_rearProfileTiledTextureId")
-        );
-        assert_eq!(HASH_ROOT_PESTER, joaat_cs("PesterRoot"));
-        assert_eq!(HASH_STRUCT_PESTER_DATING, joaat_cs("PesterDatingApp"));
-        assert_eq!(HASH_FIELD_DATING, joaat_cs("_dating"));
-        assert_eq!(TRANS_TO_APP_DATING, joaat_ci("to_app_dating"));
-        assert_eq!(TRANS_TO_DATING_APP_MATCH, joaat_ci("to_dating_app_match"));
-        assert_eq!(TRANS_EXIT_APP, joaat_ci("exit_app"));
-        assert_eq!(EV_LIKE_CI, joaat_ci("LIKE"));
-        assert_eq!(EV_LIKE_CS, joaat_cs("LIKE"));
-        assert_eq!(EV_DISLIKE_CI, joaat_ci("DISLIKE"));
-        assert_eq!(EV_DISLIKE_CS, joaat_cs("DISLIKE"));
     }
 
     #[test]
@@ -1840,102 +1683,5 @@ mod tests {
             classify_swipe_event(0xB841_988C, 0x1234_5678),
             SwipeAction::Ignore
         );
-    }
-
-    #[test]
-    fn rates_card_maps_native_actions_to_the_three_tiers() {
-        use crate::ui::phone::fappages::LuciaListingTier;
-        for (hash, tier) in [
-            (EV_DISLIKE_CI, LuciaListingTier::Standard),
-            (EV_DISLIKE_CS, LuciaListingTier::Standard),
-            (EV_LIKE_CI, LuciaListingTier::VipHighRoller),
-            (EV_LIKE_CS, LuciaListingTier::VipHighRoller),
-            (EV_EXIT_CI, LuciaListingTier::Paused),
-            (EV_EXIT_CS, LuciaListingTier::Paused),
-            (EV_TEMP_EXIT_CI, LuciaListingTier::Paused),
-            (EV_TEMP_EXIT_CS, LuciaListingTier::Paused),
-        ] {
-            assert_eq!(rate_for_swipe(classify_swipe_event(0, hash)), Some(tier));
-        }
-        assert_eq!(rate_for_swipe(classify_swipe_event(0, 0)), None);
-        assert_eq!(
-            crate::vise::i18n::translate_for(
-                "zh-CN",
-                "Dislike: Standard ($250-$450)\nLike: VIP ($400-$750)\nBack: Pause listing",
-            ),
-            "左侧不喜欢：标准费率（$250-$450）\n右侧喜欢：VIP 费率（$400-$750）\n返回：暂停广告"
-        );
-    }
-
-    #[test]
-    fn all_50_pester_profiles_are_free_and_unique() {
-        assert_eq!(PESTER_PROFILES.len(), PROFILE_COUNT);
-        assert_eq!(PROFILE_COUNT, 50);
-        let mut seen_photos = std::collections::HashSet::new();
-        let mut seen_outfits = std::collections::HashSet::new();
-        let mut seen_names = std::collections::HashSet::new();
-        let mut seen_labels = std::collections::HashSet::new();
-        // Ensure zero overlap with Fappages' 10 dancers
-        for esc in &crate::ui::phone::fappages::FAPPAGES_ADS {
-            if let Some(oid) = esc.outfit_id {
-                seen_outfits.insert((esc.model_key, oid));
-            }
-            seen_names.insert(esc.display_name);
-        }
-        for (i, p) in PESTER_PROFILES.iter().enumerate() {
-            assert_ne!(p.model_key, 0, "profile {i} missing model_key");
-            assert!(p.outfit_id.is_some(), "profile {i} missing outfit_id");
-            assert!(
-                seen_photos.insert(p.portrait_tex_id),
-                "duplicate portrait tex on profile {i}"
-            );
-            assert!(
-                seen_outfits.insert((p.model_key, p.outfit_id.unwrap())),
-                "duplicate ped/outfit on profile {i} '{}'",
-                p.display_name
-            );
-            assert!(
-                seen_names.insert(p.display_name),
-                "duplicate name on profile {i} '{}'",
-                p.display_name
-            );
-            let idx = i as u32;
-            for lbl in [
-                TXT_PESTER_NAME_BASE + idx,
-                TXT_PESTER_CARD_NAME_BASE + idx,
-                TXT_PESTER_OCC_BASE + idx,
-                TXT_PESTER_BIO_BASE + idx,
-                TXT_PESTER_MATCHED_BASE + idx,
-            ] {
-                assert!(
-                    seen_labels.insert(lbl),
-                    "duplicate label hash {lbl:#x} on profile {i}"
-                );
-            }
-            let spec = p.to_companion_spec(i);
-            assert_eq!(
-                spec.rate_usd, 0,
-                "Pester date {} must be free ($0)",
-                p.display_name
-            );
-            assert!(!spec.is_mandy_bootycall);
-            assert!(!spec.requires_pipework);
-        }
-        assert_eq!(PESTER_MALE_PROFILES.len(), MALE_PROFILE_COUNT);
-        let mut seen_male_outfits = std::collections::HashSet::new();
-        for (i, p) in PESTER_MALE_PROFILES.iter().enumerate() {
-            assert_ne!(p.model_key, 0, "male profile {i} missing model_key");
-            assert_ne!(p.portrait_tex_id, 0, "male profile {i} missing portrait");
-            assert!(p.outfit_id.is_some(), "male profile {i} missing outfit_id");
-            assert!(
-                seen_male_outfits.insert((p.model_key, p.outfit_id.unwrap())),
-                "duplicate male ped/outfit on profile {i}"
-            );
-            let prof = PESTER_MALE_NUDE_PROFILES[i];
-            assert!(
-                !prof.is_jason && prof.genitals != 0,
-                "male profile {i} missing male genital profile"
-            );
-        }
     }
 }

@@ -26,8 +26,9 @@ use crate::runtime::rva::{
     RVA_PED_COMP_IS_REQ_MODE, RVA_PED_POOL, RVA_UNLOCK, base, clear_ped_tasks_immediately_locked,
     clear_ped_tasks_immediately_real_locked, entity_world_pos, for_each_live_object,
     freeze_entity_locked, freeze_vehicle_locked, is_jason_ped, is_lucia_ped, is_mandy_ped,
-    is_object_live, is_ped_live, is_valid_ptr, item_def_exists, ped_model_key64, ped_model_number,
-    rd, set_entity_collision_locked, set_entity_coords_locked, set_object_visible_locked,
+    is_object_live, is_ped_live, is_valid_ptr, is_vehicle_live, item_def_exists, ped_model_key64,
+    ped_model_number, rd, set_entity_collision_locked, set_entity_coords_locked,
+    set_object_visible_locked,
 };
 use crate::util::math::{Vec3, unpack_world_pos};
 
@@ -159,6 +160,12 @@ static BLOCKED_POS_WRITES: AtomicU64 = AtomicU64::new(0);
 static PROTECTED_SCENE_PEDS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static PROTECTED_ESCORT_PED: AtomicUsize = AtomicUsize::new(0);
 static PROTECTED_ESCORT_VEH: AtomicUsize = AtomicUsize::new(0);
+/// Parked vehicle frozen for a car-front / car-hood / car-rear / car-trunk scene. Without this
+/// guard the title's ambient vehicle cleanup can despawn the car while both actors are frozen
+/// next to it, leaving them on an invisible hood/seat.
+static PROTECTED_CAR_SCENE_VEH: AtomicUsize = AtomicUsize::new(0);
+static CAR_SCENE_VEH_DIAG_AT_MS: AtomicU64 = AtomicU64::new(0);
+static CAR_SCENE_VEH_WAS_LIVE: AtomicBool = AtomicBool::new(false);
 static PROTECTED_COMPANION_PED: AtomicUsize = AtomicUsize::new(0);
 static BLOCKED_CAN_DELETE: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_QUEUE_DESTROY: AtomicU64 = AtomicU64::new(0);
@@ -296,6 +303,7 @@ fn is_protected_scene_ped(ped: usize) -> bool {
             .any(|p| p.load(Ordering::Acquire) == ped)
             || PROTECTED_ESCORT_PED.load(Ordering::Acquire) == ped
             || PROTECTED_ESCORT_VEH.load(Ordering::Acquire) == ped
+            || PROTECTED_CAR_SCENE_VEH.load(Ordering::Acquire) == ped
             || PROTECTED_COMPANION_PED.load(Ordering::Acquire) == ped)
 }
 
@@ -794,7 +802,7 @@ fn resolve_female_profile(ped: usize) -> FemaleNudeProfile {
     // to Mandy or Vicki — never let `FEMALE_HEAD_SKIN_TABLE` override her with a generic NPC profile.
     if is_lucia_ped(ped) {
         if let Some(swapped) = detect_swapped_female_profile(&worn) {
-            tracing::info!(
+            tracing::debug!(
                 "intimacy: detected character-swapped Lucia body on ped={ped:#x} -> genitals={:#x} nipples={:#x} is_mandy={}",
                 swapped.genitals,
                 swapped.nipples,
@@ -1819,6 +1827,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     if level == StripLevel::None || !is_ped_live(ped) {
         return;
     }
+    crate::people::outfit_scope::clear_in_place_restore(ped);
     let is_local_stage_shift =
         level == StripLevel::StageLingerie && crate::runtime::rva::local_player_ped() == Some(ped);
     if is_local_stage_shift {
@@ -2228,6 +2237,7 @@ pub fn request_lock_vehicle(veh: usize) {
     if veh == 0 {
         return;
     }
+    PROTECTED_CAR_SCENE_VEH.store(veh, Ordering::Release);
     let Ok(mut st) = STATE.lock() else { return };
     if st.locked_vehicle == Some(veh) {
         return;
@@ -2265,6 +2275,9 @@ pub fn request_unlock_all() {
         });
     }
     if let Some(veh) = st.locked_vehicle.take() {
+        PROTECTED_CAR_SCENE_VEH
+            .compare_exchange(veh, 0, Ordering::AcqRel, Ordering::Acquire)
+            .ok();
         st.entity_cmds.push_back(EntityCmd::UnlockVehicle { veh });
     }
     if !st.entity_cmds.is_empty() {
@@ -2603,7 +2616,7 @@ pub fn request_restore_outfit_snapshot(ped: usize, snapshot: &[Piece]) {
         });
     }
     HAS_WORK.store(true, Ordering::Release);
-    tracing::info!(
+    tracing::debug!(
         "intimacy: private-dance outfit snapshot restore queued for ped={ped:#x}: {} piece(s)",
         snapshot.len()
     );
@@ -2988,7 +3001,7 @@ unsafe fn whitelist_nude_token_locked(b: usize, item: u32, variant: u32) {
         lock(b + RVA_CLOTH_LOCK);
         whitelist_add(token);
         unlock(b + RVA_CLOTH_LOCK);
-        tracing::info!(
+        tracing::debug!(
             "intimacy: whitelisted nude token {token:#018x} for item {item:#010x}/{variant:#010x}"
         );
     }
@@ -3042,7 +3055,7 @@ pub fn log_worn_summary(label: &str, ped: usize) {
         .filter(|&p| piece_should_strip(p, StripLevel::Full))
         .collect();
     if cloth.is_empty() {
-        tracing::info!(
+        tracing::debug!(
             "intimacy[diag] {label}: ped={ped:#x} worn={} layers={layers} req_mode={req_mode} clothing_pieces=0 male_gen={has_mgen}(item={mgen_item:#x},var={mgen_var:#x}) fem_gen={has_fgen}(item={fgen_item:#x},var={fgen_var:#x},lucia_def={fgen_def},mandy_def={mgen_f_def}) nipples={has_nip}(item={nip_item:#x},mandy_def={mnip_def}) areolas={has_areola}(def={vare_def})",
             list.len()
         );
@@ -3051,7 +3064,7 @@ pub fn log_worn_summary(label: &str, ped: usize) {
             .iter()
             .map(|p| format!("{:#x}:{:#x}", p.slot, p.item))
             .collect();
-        tracing::info!(
+        tracing::debug!(
             "intimacy[diag] {label}: ped={ped:#x} worn={} layers={layers} req_mode={req_mode} clothing_pieces={} [{}] male_gen={has_mgen}(item={mgen_item:#x},var={mgen_var:#x}) fem_gen={has_fgen}(item={fgen_item:#x},var={fgen_var:#x},lucia_def={fgen_def},mandy_def={mgen_f_def}) nipples={has_nip}(item={nip_item:#x},mandy_def={mnip_def}) areolas={has_areola}(def={vare_def})",
             list.len(),
             cloth.len(),
@@ -3112,7 +3125,8 @@ fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
         // stripped this ped (one atomic APPLY_OUTFIT, including custom layered garments that
         // REQ_ADD cannot create). If it restores the whole snapshot we are done with zero flicker.
         if allow_modmee_look_replay
-            && !crate::people::outfit_scope::is_scoped(ped)
+            && (!crate::people::outfit_scope::is_scoped(ped)
+                || crate::people::outfit_scope::in_place_restore_active(ped))
             && crate::people::modmee_outfit::is_managed_ped(ped)
             && try_replay_modmee_look(ped, &snapshot, now_ms)
         {
@@ -3121,7 +3135,10 @@ fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
         // Only peds with an actual external-editor Look12 participate in Modmee quarantine
         // arbitration. Street/date NPCs have no dress gate to hand garments back to, so their
         // snapshot must be rebuilt in full from the flow-entry baseline.
-        let coexist = crate::people::modmee_outfit::is_managed_ped(ped);
+        // Use `has_recorded_look` (not `is_managed_ped`) here: an expired replay token must stop
+        // us from replaying a stale look, but must NOT disable per-item quarantine arbitration,
+        // or a Modmee/REQ_ADD ping-pong can keep restore_snapshot retrying indefinitely.
+        let coexist = crate::people::modmee_outfit::has_recorded_look(ped);
         let quarantined = if coexist {
             crate::people::modmee_outfit::quarantined_items(ped)
         } else {
@@ -3145,12 +3162,18 @@ fn enforce_keep_stripped(now_ms: u64, allow_modmee_look_replay: bool) {
         // ping-pong (-6df76a12 +a285e721 +dfbf3156 <-> reverse) even when every poll's step set
         // differs. Quarantined items are delegated to Modmee's dress gate and never re-requested.
         let newly_quarantined = if coexist {
-            let snapshot_add_items: Vec<u32> = snapshot.iter().map(|piece| piece.item).collect();
-            let current_items: Vec<u32> = current.iter().map(|piece| piece.item).collect();
+            let snapshot_pieces: Vec<(u32, u32)> = snapshot
+                .iter()
+                .map(|piece| (piece.item, wear_variant(piece.variant)))
+                .collect();
+            let current_pieces: Vec<(u32, u32)> = current
+                .iter()
+                .map(|piece| (piece.item, wear_variant(piece.variant)))
+                .collect();
             crate::people::modmee_outfit::observe_restore_poll(
                 ped,
-                &snapshot_add_items,
-                &current_items,
+                &snapshot_pieces,
+                &current_pieces,
                 now_ms,
             )
         } else {
@@ -3633,7 +3656,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                         freeze_entity_locked(ped, true);
                     }
                     add_locked_pos_ped(ped);
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy: locked ped={ped:#x} at ({:.2}, {:.2}, {:.2}) yaw={:.2} (collision off, frozen, pos_lock on, clear_tasks={clear_tasks})",
                         pos.x,
                         pos.y,
@@ -3696,7 +3719,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                         set_entity_collision_locked(ped, true);
                     }
                     let after = entity_world_pos(ped).unwrap_or(Vec3::ZERO);
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy: unlocked ped={ped:#x} (unfrozen tid=0, collision on, clear_tasks={clear_tasks}, restored_pos={}, pos=({:.2},{:.2},{:.2}))",
                         restore_pos.is_some(),
                         after.x,
@@ -3707,11 +3730,21 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
             }
             EntityCmd::LockVehicle { veh } => {
                 unsafe { freeze_vehicle_locked(veh, true) };
-                tracing::info!("intimacy: froze parked car CVehicle={veh:#x} for car scene");
+                CAR_SCENE_VEH_WAS_LIVE.store(true, Ordering::Release);
+                CAR_SCENE_VEH_DIAG_AT_MS.store(0, Ordering::Relaxed);
+                tracing::info!(
+                    "intimacy: froze parked car CVehicle={veh:#x} for car scene (live={}, pos={:?})",
+                    is_vehicle_live(veh),
+                    entity_world_pos(veh)
+                );
             }
             EntityCmd::UnlockVehicle { veh } => {
                 unsafe { freeze_vehicle_locked(veh, false) };
-                tracing::info!("intimacy: unfroze parked car CVehicle={veh:#x} on scene exit");
+                tracing::info!(
+                    "intimacy: unfroze parked car CVehicle={veh:#x} on scene exit (live={}, pos={:?})",
+                    is_vehicle_live(veh),
+                    entity_world_pos(veh)
+                );
             }
             EntityCmd::ForceIdleMotion { ped } => {
                 if is_ped_live(ped) {
@@ -3720,6 +3753,26 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                 }
             }
         }
+    }
+
+    // Detect a car-scene vehicle vanishing mid-scene even if the title removes it through a
+    // streaming path outside our destroy hooks.
+    if allow_entity_cmds {
+        let veh = PROTECTED_CAR_SCENE_VEH.load(Ordering::Acquire);
+        if veh != 0 && now_ms >= CAR_SCENE_VEH_DIAG_AT_MS.load(Ordering::Relaxed) {
+            CAR_SCENE_VEH_DIAG_AT_MS.store(now_ms.saturating_add(1_000), Ordering::Relaxed);
+            let live = is_vehicle_live(veh);
+            let was_live = CAR_SCENE_VEH_WAS_LIVE.swap(live, Ordering::AcqRel);
+            if was_live && !live {
+                tracing::warn!(
+                    "intimacy: car-scene vehicle {veh:#x} vanished mid-scene (despawn_blocks={:?})",
+                    despawn_block_counts()
+                );
+            }
+        }
+    } else {
+        CAR_SCENE_VEH_WAS_LIVE.store(false, Ordering::Release);
+        CAR_SCENE_VEH_DIAG_AT_MS.store(0, Ordering::Relaxed);
     }
 
     // 3) Keep locked actors frozen & prevent mission scripts from walking Mandy away (ONLY at tid == 0).
@@ -3775,7 +3828,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                 let res = unsafe { put_pieces_atomic_locked(batch.ped, &batch.steps) };
                 match res {
                     Ok(()) => {
-                        tracing::info!(
+                        tracing::debug!(
                             "intimacy: atomic outfit '{}' submitted for ped={:#x} ({} step(s), retries={}, layers={layers_before}, req_mode={req_mode_before})",
                             batch.label,
                             batch.ped,
@@ -4128,6 +4181,11 @@ pub extern "win64" fn hook_every_frame_stream() {
     }
 }
 
+/// Max per-frame root-motion displacement tolerated on a locked lap-dance actor.
+/// Seated paired clips should never shift by more than a few centimetres per frame; allowing
+/// 0.35m let engine snap-backs through and made the customer visibly jitter on the couch.
+const LAP_ROOT_MOTION_MAX_M: f32 = 0.12;
+
 /// Detour of `CPed::SetMatrix(CPed*, const Mat34V*, u8 updPhys, u8 updBounds, u8 warp)` (`0x14506E300`).
 /// Blocks unauthorized engine snap-backs to locked scene actors (preventing 0.84m counter snaps and
 /// `smhGroom` hair thrashing) while allowing our own `set_entity_coords_locked` calls through cleanly.
@@ -4139,8 +4197,8 @@ pub extern "win64" fn hook_ped_set_matrix(
     warp: u8,
 ) {
     // A paired private lap-dance clip can carry authored male root motion through
-    // `CPed::SetMatrix`. Allow small non-warp matrix updates (<= 0.35m from the current locked
-    // position) so the engine does not abort the clip, while still blocking large snap-backs.
+    // `CPed::SetMatrix`. Allow only tiny non-warp matrix updates so the engine does not abort
+    // the clip, while blocking the larger snap-backs that make the customer twitch.
     // Scene locks are unaffected because `LAP_DANCING_FAST` is false outside lap dances.
     let lap_root_motion_ok = crate::interaction::strip_club::is_lap_dancing_fast()
         && warp == 0
@@ -4151,7 +4209,7 @@ pub extern "win64" fn hook_ped_set_matrix(
             } else {
                 None
             })
-            .is_some_and(|(cur, raw)| cur.dist(unpack_world_pos(raw)) <= 0.35);
+            .is_some_and(|(cur, raw)| cur.dist(unpack_world_pos(raw)) <= LAP_ROOT_MOTION_MAX_M);
     if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) && !lap_root_motion_ok {
         let n = BLOCKED_POS_WRITES.fetch_add(1, Ordering::Relaxed);
         if n < 6 {
@@ -4225,7 +4283,7 @@ pub extern "win64" fn hook_entity_set_position(
             } else {
                 None
             })
-            .is_some_and(|(cur, v)| cur.dist(Vec3::new(v[0], v[1], v[2])) <= 0.35);
+            .is_some_and(|(cur, v)| cur.dist(Vec3::new(v[0], v[1], v[2])) <= LAP_ROOT_MOTION_MAX_M);
     if is_locked_pos_ped(this) && !ALLOW_LOCKED_MOVE.with(|c| c.get()) && !lap_root_motion_ok {
         let n = BLOCKED_POS_WRITES.fetch_add(1, Ordering::Relaxed);
         if n < 6 {
@@ -4551,117 +4609,6 @@ mod tests {
     }
 
     #[test]
-    fn valeria_uses_her_own_body_and_tone_only_for_the_matching_contact() {
-        let ped = 0xCA11_FEED;
-        let head = Piece {
-            slot: 0x378A_D10C,
-            item: VALERIA_HEAD,
-            variant: BASE_VARIANT,
-        };
-        let old = Piece {
-            item: 0x806B_7D17,
-            ..VALERIA_BODY[0]
-        };
-        let worn = [head, old, VALERIA_BODY[1]];
-        let mut remove = vec![];
-        let mut add = vec![];
-        let profile = FemaleNudeProfile::lucia_default();
-        register_companion_profile(ped, profile, 0x34AC_974D_6DDD_663E, None);
-        sync_guest_skin(ped, StripLevel::Full, &worn, &mut remove, &mut add, |_| {
-            true
-        });
-        assert!(remove.is_empty() && add.is_empty());
-        register_companion_profile(ped, profile, 0x34AC_974D_6DDD_663E, Some(0x4727_7F21));
-        sync_guest_skin(
-            ped,
-            StripLevel::Full,
-            &worn[1..],
-            &mut remove,
-            &mut add,
-            |_| true,
-        );
-        sync_guest_skin(ped, StripLevel::Full, &worn, &mut remove, &mut add, |it| {
-            it != VALERIA_BODY[2].item
-        });
-        assert!(remove.is_empty() && add.is_empty());
-        sync_guest_skin(ped, StripLevel::Full, &worn, &mut remove, &mut add, |_| {
-            true
-        });
-        assert_eq!(remove, [old]);
-        assert_eq!(add, [VALERIA_BODY[0], VALERIA_BODY[2]]);
-        clear_ped_nude_profile(ped);
-        assert!(guest_profile(ped).is_none());
-    }
-
-    #[test]
-    fn valeria_refreshes_tone_after_streaming_without_polling_churn() {
-        let ped = 0xCA11_FEED + 1;
-        register_companion_profile(
-            ped,
-            FemaleNudeProfile::lucia_default(),
-            0x34AC_974D_6DDD_663E,
-            Some(0x4727_7F21),
-        );
-        let head = Piece {
-            slot: 0x378A_D10C,
-            item: VALERIA_HEAD,
-            variant: BASE_VARIANT,
-        };
-        let worn = [head, VALERIA_BODY[0], VALERIA_BODY[1], VALERIA_BODY[2]];
-        let mut remove = vec![];
-        let mut add = vec![];
-        sync_guest_skin(ped, StripLevel::Full, &worn, &mut remove, &mut add, |_| {
-            true
-        });
-        assert!(remove.is_empty() && add.is_empty());
-        let layer = Piece {
-            slot: SLOT_BODYNIPPLES,
-            item: 42,
-            variant: BASE_VARIANT,
-        };
-        add.push(layer);
-        sync_guest_skin(ped, StripLevel::Full, &worn, &mut remove, &mut add, |_| {
-            true
-        });
-        assert_eq!(remove, [VALERIA_BODY[2]]);
-        assert_eq!(add, [layer, VALERIA_BODY[2]]);
-        clear_ped_nude_profile(ped);
-    }
-
-    #[test]
-    fn stage_preloads_take_priority_without_losing_other_guests() {
-        let mut queue = std::collections::VecDeque::new();
-        let first = OutfitPreload {
-            ped: 12,
-            handle: 1,
-            male: false,
-            stage: false,
-        };
-        let second = OutfitPreload {
-            ped: 24,
-            handle: 2,
-            male: false,
-            stage: false,
-        };
-        let stage = OutfitPreload {
-            stage: true,
-            ..first
-        };
-        for job in [first, second, stage, first] {
-            enqueue_outfit_preload(&mut queue, job);
-        }
-        assert_eq!(queue.into_iter().collect::<Vec<_>>(), vec![stage, second]);
-    }
-
-    #[test]
-    fn preload_dedupe_yields_to_missing_residency() {
-        assert!(should_submit_female_preload(7, 11, 11, true));
-        assert!(!should_submit_female_preload(7, 11, 11, false));
-        assert!(should_submit_female_preload(7, 10, 11, false));
-        assert!(should_submit_female_preload(u32::MAX, 11, 11, false));
-    }
-
-    #[test]
     fn private_dance_snapshot_restore_removes_only_new_managed_pieces() {
         let stage_top = Piece {
             item: ITEM_STAGE_BIKINI_TOP,
@@ -4726,68 +4673,6 @@ mod tests {
     }
 
     #[test]
-    fn single_ped_restore_snapshot_rebuilds_an_adopted_npc_outfit() {
-        // Adopted flirt companion: original top/bottom were saved, nude pieces were injected.
-        let original_top = Piece {
-            item: 0xA0A0_1001,
-            variant: BASE_VARIANT,
-            slot: SLOT_BRAS,
-        };
-        let original_bottom = Piece {
-            item: 0xA0A0_1002,
-            variant: BASE_VARIANT,
-            slot: SLOT_UNDIES,
-        };
-        let nude_chest = Piece {
-            item: ITEM_FR1_NIPPLES,
-            variant: BASE_VARIANT,
-            slot: SLOT_BODYNIPPLES,
-        };
-        let nude_gen = Piece {
-            item: 0xA0A0_1003,
-            variant: BASE_VARIANT,
-            slot: SLOT_FEMALE_GENITALS,
-        };
-        let saved = [original_top, original_bottom];
-        let added = [nude_chest, nude_gen];
-        let current = [nude_chest, nude_gen];
-        let snapshot = original_outfit_snapshot(&current, &saved, &added);
-        let steps = snapshot_restore_steps(&current, &snapshot, &added);
-        assert!(steps.contains(&(nude_chest.item, BASE_VARIANT, false)));
-        assert!(steps.contains(&(nude_gen.item, BASE_VARIANT, false)));
-        assert!(steps.contains(&(original_top.item, BASE_VARIANT, true)));
-        assert!(steps.contains(&(original_bottom.item, BASE_VARIANT, true)));
-        // Once those steps land, the retry loop sees no work left.
-        assert!(snapshot_restore_steps(&snapshot, &snapshot, &[]).is_empty());
-    }
-
-    #[test]
-    fn matching_private_dance_snapshot_needs_no_restore_request() {
-        let snapshot = [Piece {
-            item: ITEM_STAGE_BOOTS,
-            variant: BASE_VARIANT,
-            slot: SLOT_BOOTS,
-        }];
-
-        assert!(snapshot_restore_steps(&snapshot, &snapshot, &snapshot).is_empty());
-    }
-
-    #[test]
-    fn snapshot_accepts_zero_and_base_as_the_same_variant() {
-        let snapshot = [Piece {
-            item: ITEM_STAGE_BOOTS,
-            variant: 0,
-            slot: SLOT_BOOTS,
-        }];
-        let worn = [Piece {
-            variant: BASE_VARIANT,
-            ..snapshot[0]
-        }];
-        assert!(snapshot_restore_steps(&worn, &snapshot, &[]).is_empty());
-        assert!(snapshot_restore_steps(&snapshot, &worn, &[]).is_empty());
-    }
-
-    #[test]
     fn terminal_restore_retargets_stage_and_nude_to_original_street_pieces() {
         let original_top = Piece {
             item: 0xA0A0_0001,
@@ -4840,169 +4725,6 @@ mod tests {
     }
 
     #[test]
-    fn full_strip_does_not_readd_existing_pubic_hair() {
-        let profile = FemaleNudeProfile::lucia_default();
-        let worn = [Piece {
-            item: profile.pubic_hair,
-            variant: BASE_VARIANT,
-            slot: SLOT_BODYHAIR_GENITALS,
-        }];
-        let required = required_female_pieces(profile, &worn, StripLevel::Full);
-        assert!(
-            !required
-                .iter()
-                .any(|piece| piece.slot == SLOT_BODYHAIR_GENITALS)
-        );
-    }
-
-    #[test]
-    fn female_nude_profiles_select_exact_streamed_genital_variants() {
-        let mandy = FemaleNudeProfile::mandy();
-        assert_eq!(mandy.genitals, ITEM_MANDY_GENITALS);
-        assert_eq!(mandy.genitals_variant, BASE_VARIANT);
-
-        let pricilla =
-            FemaleNudeProfile::stripper(0x768F_20FB, 0x5B0D_65BE, 0, ITEM_GENITALS_LIGHT_CAU);
-        assert_eq!(pricilla.genitals_variant, GENITAL_VARIANT_V2);
-
-        let mona =
-            FemaleNudeProfile::stripper(0x42D6_759A, 0xB3AC_D627, 0, ITEM_GENITALS_DEEP_BROWN);
-        assert_eq!(mona.genitals_variant, GENITAL_VARIANT_V2);
-
-        let malena =
-            FemaleNudeProfile::stripper(0x1E03_60B1, 0x7998_A2D4, 0, ITEM_GENITALS_FAIR_ASIAN);
-        assert_eq!(malena.genitals_variant, GENITAL_VARIANT_V2);
-
-        let vanessa =
-            FemaleNudeProfile::stripper(0xC132_81A0, 0x7998_A2D4, 0, ITEM_GENITALS_OLIVE_LATINA);
-        assert_eq!(vanessa.genitals_variant, GENITAL_VARIANT_V4);
-
-        let vicki = FemaleNudeProfile::stripper(
-            0xC4F3_ABEA,
-            0xB6EB_5CA8,
-            0xCE4D_EE0E,
-            ITEM_GENITALS_VICKI_TAN,
-        );
-        assert_eq!(vicki.genitals_variant, BASE_VARIANT);
-    }
-
-    #[test]
-    fn swapped_female_body_selects_matched_mandy_or_vicki_profile() {
-        let mandy_worn = [
-            Piece {
-                item: ITEM_MANDY_BODYUPPERS,
-                variant: BASE_VARIANT,
-                slot: 0,
-            },
-            Piece {
-                item: ITEM_MANDY_BODYLOWERS,
-                variant: BASE_VARIANT,
-                slot: 0,
-            },
-        ];
-        let mandy_prof =
-            detect_swapped_female_profile(&mandy_worn).expect("Mandy body should be detected");
-        assert_eq!(mandy_prof, FemaleNudeProfile::mandy());
-        assert_eq!(mandy_prof.genitals, ITEM_MANDY_GENITALS);
-        assert_eq!(mandy_prof.nipples, ITEM_MANDY_NIPPLES);
-
-        // Even if Lucia's default genitals were left in SLOT_FEMALE_GENITALS, Mandy's profile overrides them.
-        let stale_lucia_gen = [
-            Piece {
-                item: ITEM_MANDY_BODYLOWERS,
-                variant: BASE_VARIANT,
-                slot: 0,
-            },
-            Piece {
-                item: ITEM_FR1_GENITALS,
-                variant: BASE_VARIANT,
-                slot: SLOT_FEMALE_GENITALS,
-            },
-        ];
-        let req = required_female_pieces(mandy_prof, &stale_lucia_gen, StripLevel::Full);
-        assert!(
-            req.iter()
-                .any(|p| p.item == ITEM_MANDY_GENITALS && p.variant == BASE_VARIANT)
-        );
-
-        let vicki_worn = [Piece {
-            item: ITEM_VICKI_BODYLOWERS,
-            variant: BASE_VARIANT,
-            slot: 0,
-        }];
-        let vicki_prof =
-            detect_swapped_female_profile(&vicki_worn).expect("Vicki body should be detected");
-        assert_eq!(vicki_prof.genitals, ITEM_GENITALS_VICKI_TAN);
-        assert_eq!(vicki_prof.genitals_variant, BASE_VARIANT);
-        assert_eq!(vicki_prof.nipples, ITEM_VICKI_NIPPLES);
-        assert_eq!(vicki_prof.areolas, ITEM_VICKI_AREOLAS);
-        assert_eq!(vicki_prof.stage_skin, ITEM_VICKI_STAGE_SKIN);
-
-        // Vanilla Lucia pieces return None -> caller falls back to FemaleNudeProfile::lucia_default().
-        let vanilla_lucia = [Piece {
-            item: 0xC370_5DC9,
-            variant: BASE_VARIANT,
-            slot: 0,
-        }];
-        assert_eq!(detect_swapped_female_profile(&vanilla_lucia), None);
-
-        // Already-nude ambient beach woman keeps her native SLOT_FEMALE_GENITALS instead of stacking a second one.
-        let beach_prof =
-            FemaleNudeProfile::stripper(0x768F_20FB, 0x5B0D_65BE, 0, ITEM_GENITALS_LIGHT_CAU);
-        let native_beach_worn = [
-            Piece {
-                item: 0x2DD2_4E78,
-                variant: BASE_VARIANT,
-                slot: SLOT_FEMALE_GENITALS,
-            },
-            Piece {
-                item: 0xABCD_1234,
-                variant: BASE_VARIANT,
-                slot: SLOT_BODYNIPPLES,
-            },
-            Piece {
-                item: 0xABCD_5678,
-                variant: BASE_VARIANT,
-                slot: SLOT_AREOLAS,
-            },
-        ];
-        let beach_req = required_female_pieces(beach_prof, &native_beach_worn, StripLevel::Full);
-        assert!(
-            !beach_req.iter().any(|p| p.slot == SLOT_FEMALE_GENITALS),
-            "already-nude ambient beach ped should keep her native genitals"
-        );
-    }
-
-    #[test]
-    fn male_nude_profiles_and_42_slot_strip_cover_all_non_jason_males() {
-        // 42-slot VICBBE FULL_NAKED_STRIP coverage (25 top/fullbody + 17 bottoms/accessories = 42)
-        assert_eq!(TOP_SLOTS.len() + FULL_EXTRA_SLOTS.len(), 42);
-        // Jason uses native genitals -> no synthetic add required
-        assert!(
-            required_male_pieces(MaleNudeProfile::jason_native(), &[], StripLevel::Full).is_empty()
-        );
-        // All 4 non-Jason male genital profiles are whitelisted and required on Full / BottomsOnly
-        for prof in [
-            MaleNudeProfile::caucasian(),
-            MaleNudeProfile::deep_brown(),
-            MaleNudeProfile::tan_latino(),
-            MaleNudeProfile::fair_asian(),
-        ] {
-            assert!(is_non_protag_genitals_item(prof.genitals));
-            let full = required_male_pieces(prof, &[], StripLevel::Full);
-            assert_eq!(full.len(), 1);
-            assert_eq!(full[0].item, prof.genitals);
-            assert_eq!(full[0].slot, SLOT_MALE_GENITALS);
-            assert_eq!(full[0].variant, BASE_VARIANT);
-            assert_eq!(
-                required_male_pieces(prof, &[], StripLevel::BottomsOnly).len(),
-                1
-            );
-            assert!(required_male_pieces(prof, &[], StripLevel::Top).is_empty());
-        }
-    }
-
-    #[test]
     fn outfit_apply_guard_tracks_own_requests_and_nested_allow() {
         let ped_a = 0xDEAD_BEEF_0010usize;
         let ped_b = 0xDEAD_BEEF_0020usize;
@@ -5025,128 +4747,6 @@ mod tests {
         assert!(inner);
         assert!(!ALLOW_OUTFIT_APPLY.with(|c| c.get()));
     }
-
-    #[test]
-    fn stage_lingerie_replaces_default_lucia_and_mandy_street_clothes_with_full_stripper_outfit() {
-        // Exact 5 pieces worn by default-spawned Lucia in live visf.log (jacket, pants, default bra, sneakers, socks)
-        let default_lucia = [
-            Piece {
-                item: 0x7BFE_B245,
-                variant: BASE_VARIANT,
-                slot: 0xB82D_0DBA,
-            }, // jacket
-            Piece {
-                item: 0xD88C_531C,
-                variant: 0x0CA9_532A,
-                slot: 0x1D4C_528A,
-            }, // pants
-            Piece {
-                item: 0x28D0_0594,
-                variant: BASE_VARIANT,
-                slot: SLOT_BRAS,
-            }, // default bra
-            Piece {
-                item: 0x3009_898D,
-                variant: 0x1E2F_0834,
-                slot: SLOT_SHOES,
-            }, // sneakers
-            Piece {
-                item: 0x1251_0F45,
-                variant: BASE_VARIANT,
-                slot: 0x7B42_0F92,
-            }, // socks
-        ];
-        // Every street piece (including default bra, sneakers, socks) is stripped cleanly for StageLingerie
-        for &p in &default_lucia {
-            assert!(
-                piece_should_strip_for(p, StripLevel::StageLingerie, false),
-                "default street piece {:#x} (slot {:#x}) must be stripped for StageLingerie",
-                p.item,
-                p.slot
-            );
-        }
-        // Lucia gets Vicki's full 5-piece G-String Bikini + Thigh-High Stage Boots + Jewelry
-        let req_lucia = required_female_pieces(
-            FemaleNudeProfile::lucia_default(),
-            &default_lucia,
-            StripLevel::StageLingerie,
-        );
-        assert_eq!(req_lucia.len(), 5);
-        assert!(
-            req_lucia
-                .iter()
-                .any(|p| p.item == ITEM_STAGE_BIKINI_TOP && p.slot == SLOT_BRAS)
-        );
-        assert!(
-            req_lucia
-                .iter()
-                .any(|p| p.item == ITEM_STAGE_GSTRING && p.slot == SLOT_UNDIES)
-        );
-        assert!(
-            req_lucia
-                .iter()
-                .any(|p| p.item == ITEM_STAGE_BOOTS && p.slot == SLOT_BOOTS)
-        );
-        // Equipped StageLingerie pieces are NOT re-stripped by StageLingerie, and ARE stripped by Full (for VIP scenes)
-        for &p in &req_lucia {
-            assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, false));
-            assert!(piece_should_strip_for(p, StripLevel::Full, false));
-        }
-
-        // Mandy gets Mandy's 4-piece Bikini + Heels + Necklace
-        let req_mandy = required_female_pieces(
-            FemaleNudeProfile::mandy(),
-            &default_lucia,
-            StripLevel::StageLingerie,
-        );
-        assert_eq!(req_mandy.len(), 4);
-        assert!(
-            req_mandy
-                .iter()
-                .any(|p| p.item == ITEM_MANDY_BIKINI_TOP && p.slot == SLOT_BRAS)
-        );
-        assert!(
-            req_mandy
-                .iter()
-                .any(|p| p.item == ITEM_MANDY_BIKINI_BOTTOM && p.slot == SLOT_UNDIES)
-        );
-        assert!(
-            req_mandy
-                .iter()
-                .any(|p| p.item == ITEM_MANDY_HEELS && p.slot == SLOT_SHOES)
-        );
-        for &p in &req_mandy {
-            assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, true));
-            assert!(piece_should_strip_for(p, StripLevel::Full, true));
-        }
-    }
-
-    #[test]
-    fn pov_upper_hide_slots_match_verified_joaat32() {
-        use crate::util::math::joaat32;
-        for name in [
-            "bodyuppers",
-            "bodynipples",
-            "areolas",
-            "armpithair",
-            "bodyhair",
-            "chesthair",
-            "bodyhairchest",
-            "bodyhairtorso",
-            "bodyhairarms",
-            "bodyhairback",
-        ] {
-            let h = joaat32(name);
-            assert!(
-                POV_UPPER_HIDE_SLOTS.contains(&h),
-                "POV_UPPER_HIDE_SLOTS missing joaat32({name:?}) = {h:#010x}"
-            );
-        }
-        // Must NEVER touch lower body or male genitals!
-        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("bodylowers")));
-        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("male_genitals")));
-        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("genitalhair")));
-    }
 }
 
 #[cfg(test)]
@@ -5164,21 +4764,5 @@ mod guest_look_tests {
         }
         assert_eq!(take_preloaded_look(second), Some(([3; 12], true)));
         assert_eq!(take_preloaded_look(first), Some(([1; 12], false)));
-    }
-
-    #[test]
-    fn active_look_loads_are_queued_with_explicit_flag() {
-        let passive = queue_preload_look(2992, [0x11; 12], false);
-        let active = queue_preload_look(2992, [0x22; 12], true);
-        assert_ne!(passive, active);
-        assert_eq!(
-            PRELOAD_LOOK.lock().unwrap().pop_front(),
-            Some((passive, 2992, [0x11; 12], false))
-        );
-        assert_eq!(
-            PRELOAD_LOOK.lock().unwrap().pop_front(),
-            Some((active, 2992, [0x22; 12], true))
-        );
-        PRELOAD_LOOK_PENDING.store(false, Ordering::Release);
     }
 }

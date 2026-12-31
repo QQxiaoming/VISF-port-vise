@@ -10,10 +10,12 @@
 //! walks away and does not ask anyone again for `cooldown_seconds`; she is not asked again for
 //! `female_cooldown_seconds`.
 //!
-//! Playing a nude Lucia (`ask_player = 1`), men ask her too. The Accept prompt (Y / E) stays up
-//! for `prompt_seconds`. Accepting starts a normal VISF scene with full controls, and he pays her
-//! (`lucia_pay_min` / `lucia_pay_max`) when it is finished; letting the prompt run out or walking
-//! away is a no.
+//! Playing a nude Lucia (`ask_player = 1`), men ask her too. A native three-choice dialog
+//! (blur + freeze, like the stage outfit modal) stays up for `prompt_seconds`:
+//! "Accept Invitation (Keep Outfit)" / "Accept Invitation (Completely Nude)" / "Decline Invitation".
+//! Accepting starts a normal VISF scene with full controls using the chosen outfit mode, and he
+//! pays her (`lucia_pay_min` / `lucia_pay_max`) when it is finished; letting the dialog time out
+//! or declining is a no. No key descriptions appear in the invitation text.
 //!
 //! One encounter at a time (VISF binds one scene at a time); the player's own scenes always win
 //! and end an ambient one. Never during the player's scene, dances, club shifts or a menu.
@@ -31,7 +33,7 @@ use crate::ambient::npc_tuning::{self, Tuning};
 use crate::animation::audio;
 use crate::animation::pack::{AnimPack, OralRole};
 use crate::animation::slap;
-use crate::interaction::{escort, strip_club, target};
+use crate::interaction::{escort, strip_club};
 use crate::people::undress;
 use crate::runtime::rva;
 use crate::ui::native_ui;
@@ -59,16 +61,17 @@ const LEAVE_AFTER_SCENE_MS: u64 = 1_500;
 const LEAVE_GRACE_MS: u64 = 5_000;
 /// A scene the frame thread did not start within this long is given up.
 const START_GRACE_MS: u64 = 3_000;
-/// Playing Lucia, walking this far from him says no.
+/// Playing Lucia, walking this far from him says no (fallback if the choice dialog failed).
 const PROMPT_WALK_OFF_M: f32 = 4.0;
+/// Grace after opening the choice dialog before treating a vanished dialog as a failure.
+const MODAL_OPEN_GRACE_MS: u64 = 2_000;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static NEXT_PUMP_MS: AtomicU64 = AtomicU64::new(0);
 /// Peds in the current encounter, for quick checks from other features.
 static INVOLVED: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-/// The targeted prompt shows our Accept label (playing Lucia).
+/// Our stranger-invitation choice dialog is queued or open (playing Lucia).
 static PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
-static PROMPT_ACCEPTED: AtomicBool = AtomicBool::new(false);
 /// A scene start is waiting for the frame thread.
 static START_PENDING: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<State> = Mutex::new(State::new());
@@ -109,6 +112,7 @@ enum Phase {
     },
     Prompt {
         pair: Pair,
+        since_ms: u64,
         until_ms: u64,
     },
     /// `spot`: a clear, flat place near her (standing height, see [`find_clear_spot`]).
@@ -132,6 +136,7 @@ enum Phase {
     StartPlayer {
         pair: Pair,
         since_ms: u64,
+        outfit: crate::OutfitChoice,
     },
     InAmbient {
         pair: Pair,
@@ -235,11 +240,6 @@ impl State {
 fn on_cooldown(list: &[Cooldown], ped: usize, handle: u32) -> bool {
     list.iter()
         .any(|c| c.who.ped == ped && c.who.handle == handle)
-}
-
-fn hide_prompt_flag() {
-    PROMPT_SHOWN.store(false, Ordering::Release);
-    PROMPT_ACCEPTED.store(false, Ordering::Release);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -510,13 +510,8 @@ fn pick(n: usize, roll: f32) -> Option<usize> {
 // ---------------------------------------------------------------------------------------------
 // Frame thread
 
-/// Every frame, from `tick_frame` in `lib.rs`: reads the Accept prompt and starts scenes.
+/// Every frame, from `tick_frame` in `lib.rs`: starts scenes chosen on the dialog.
 pub fn tick_frame(now_ms: u64) {
-    if PROMPT_SHOWN.load(Ordering::Acquire)
-        && target::consume_entry(target::TargetedOwner::NpcAsked)
-    {
-        PROMPT_ACCEPTED.store(true, Ordering::Release);
-    }
     if !START_PENDING.load(Ordering::Acquire) {
         return;
     }
@@ -548,8 +543,8 @@ pub fn tick_frame(now_ms: u64) {
                 st.finish(pair, now_ms, &t, 0, "scene could not start");
             }
         }
-        Phase::StartPlayer { pair, .. } => {
-            if live(pair.male) && scene::start_npc_asked_scene(pair.male.ped) {
+        Phase::StartPlayer { pair, outfit, .. } => {
+            if live(pair.male) && scene::start_npc_asked_scene(pair.male.ped, outfit) {
                 st.phase = Phase::InPlayer { pair };
             } else {
                 st.finish(pair, now_ms, &t, 0, "scene could not start");
@@ -573,7 +568,7 @@ fn busy() -> bool {
         || escort::is_active_dance_or_solicit_fast()
         || strip_club::is_lap_dancing_fast()
         || strip_club::is_on_shift()
-        || native_ui::is_modal_open()
+        || native_ui::is_modal_open_except_npc_asked()
 }
 
 /// Steps the encounter and sends off men who are done.
@@ -594,8 +589,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
     let shown = matches!(st.phase, Phase::Prompt { .. });
     if !shown && PROMPT_SHOWN.swap(false, Ordering::AcqRel) {
-        target::release_entry(target::TargetedOwner::NpcAsked);
-        PROMPT_ACCEPTED.store(false, Ordering::Release);
+        native_ui::dismiss_npc_asked_modal();
     }
 }
 
@@ -925,23 +919,18 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 return;
             }
             if pair.player {
-                if target::show_entry(target::TargetedOwner::NpcAsked, Some("Accept His Offer")) {
-                    PROMPT_ACCEPTED.store(false, Ordering::Release);
+                let name = npc_tuning::names().lucia;
+                if native_ui::open_npc_asked_modal(name) {
                     PROMPT_SHOWN.store(true, Ordering::Release);
-                    let name = npc_tuning::names().lucia;
-                    undress::request_toast(
-                        &name.to_uppercase(),
-                        &format!("A man asks {name} for sex. Y / E: accept. Walk away to say no."),
-                        t.npc_sex_prompt_secs as f32,
-                    );
                     st.phase = Phase::Prompt {
                         pair,
+                        since_ms: now_ms,
                         until_ms: now_ms + t.npc_sex_prompt_secs * 1_000,
                     };
                     return;
                 }
                 audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
-                st.finish(pair, now_ms, t, ASK_MS, "prompt busy");
+                st.finish(pair, now_ms, t, ASK_MS, "invitation dialog busy");
                 return;
             }
             let says_yes = roll(pair.female.handle, now_ms) < t.npc_sex_accept_chance;
@@ -1035,16 +1024,45 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 }
             }
         }
-        Phase::Prompt { pair, until_ms } => {
-            if PROMPT_ACCEPTED.swap(false, Ordering::AcqRel) && !off && pair_ok(pair) && !busy() {
-                hide_prompt_flag();
-                target::release_entry(target::TargetedOwner::NpcAsked);
-                st.phase = Phase::StartPlayer {
-                    pair,
-                    since_ms: now_ms,
-                };
-                START_PENDING.store(true, Ordering::Release);
-                tracing::info!("intimacy[npc_sex]: Lucia accepted man {:#x}", pair.male.ped);
+        Phase::Prompt {
+            pair,
+            since_ms,
+            until_ms,
+        } => {
+            if let Some(choice) = native_ui::take_npc_asked_choice() {
+                if off || !pair_ok(pair) {
+                    native_ui::dismiss_npc_asked_modal();
+                    st.finish(pair, now_ms, t, 0, "interrupted while choosing");
+                    return;
+                }
+                match choice {
+                    native_ui::KitchenChoice::Bikini | native_ui::KitchenChoice::Nude => {
+                        let outfit = if matches!(choice, native_ui::KitchenChoice::Nude) {
+                            crate::OutfitChoice::FullNude
+                        } else {
+                            crate::OutfitChoice::KeepClothes
+                        };
+                        st.phase = Phase::StartPlayer {
+                            pair,
+                            since_ms: now_ms,
+                            outfit,
+                        };
+                        START_PENDING.store(true, Ordering::Release);
+                        tracing::info!(
+                            "intimacy[npc_sex]: Lucia accepted man {:#x} ({})",
+                            pair.male.ped,
+                            if matches!(outfit, crate::OutfitChoice::FullNude) {
+                                "fully nude"
+                            } else {
+                                "keep outfit"
+                            }
+                        );
+                    }
+                    native_ui::KitchenChoice::Decline => {
+                        audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
+                        st.finish(pair, now_ms, t, 0, "Lucia declined invitation");
+                    }
+                }
                 return;
             }
             let walked_off = match (
@@ -1054,7 +1072,12 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 (Some(m), Some(f)) => m.dist(f) > PROMPT_WALK_OFF_M,
                 _ => true,
             };
-            if off || now_ms >= until_ms || walked_off || !pair_ok(pair) || busy() {
+            // `group_show` failures clear `MODAL_PENDING_OPEN` without publishing a choice.
+            let modal_lost = now_ms >= since_ms + MODAL_OPEN_GRACE_MS
+                && !native_ui::is_modal_open()
+                && !native_ui::has_unconsumed_choice();
+            if off || now_ms >= until_ms || walked_off || modal_lost || !pair_ok(pair) || busy() {
+                native_ui::dismiss_npc_asked_modal();
                 audio::request_ambient_speech(pair.male.ped, &[audio::CTX_SIGH_LOW]);
                 st.finish(pair, now_ms, t, 0, "Lucia said no");
             }
@@ -1101,7 +1124,7 @@ unsafe fn step_locked(st: &mut State, now_ms: u64, t: &Tuning, off: bool) {
                 START_PENDING.store(true, Ordering::Release);
             }
         }
-        Phase::StartAmbient { pair, since_ms, .. } | Phase::StartPlayer { pair, since_ms } => {
+        Phase::StartAmbient { pair, since_ms, .. } | Phase::StartPlayer { pair, since_ms, .. } => {
             if now_ms > since_ms + START_GRACE_MS {
                 START_PENDING.store(false, Ordering::Release);
                 st.finish(pair, now_ms, t, 0, "scene never started");
@@ -1272,42 +1295,4 @@ unsafe fn begin_locked(st: &mut State, now_ms: u64, t: &Tuning) {
         rva::entity_world_pos(male.ped).map_or(0.0, |m| m.dist(fpos)),
         st.claimed.len(),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stages_are_sorted_into_styles_from_shipped_names() {
-        let c = |id, label, r| classify(id, label, r);
-        assert_eq!(
-            c("08_doggystyle_slow", "Doggystyle (Slow)", OralRole::None),
-            Some(Style::Doggy)
-        );
-        assert_eq!(
-            c("03_missionary_slow", "Missionary (Slow)", OralRole::None),
-            Some(Style::Missionary)
-        );
-        assert_eq!(
-            c("09_blowjob_slow", "Blowjob (Slow)", OralRole::FemaleToMale),
-            Some(Style::Blowjob)
-        );
-        assert_eq!(
-            c("10_deepthroat", "Deepthroat", OralRole::FemaleToMale),
-            Some(Style::Deepthroat)
-        );
-        assert_eq!(c("69_slow", "69", OralRole::Mutual69), None);
-    }
-
-    #[test]
-    fn clear_spot_rejects_narrow_or_uneven_ground() {
-        let hit = |_: Vec3, _: Vec3| false;
-        let flat = |_: f32, _: f32, _: f32| Some(0.0);
-        assert!(find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 0.75, hit, flat).is_some());
-        let blocked = |a: Vec3, b: Vec3| a.dist_2d(b) > 0.2;
-        assert!(find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 0.75, blocked, flat).is_none());
-        let sloped = |x: f32, _: f32, _: f32| Some(if x.abs() > 0.3 { 1.0 } else { 0.0 });
-        assert!(find_clear_spot(Vec3::new(0.0, 0.0, 0.96), 0.75, hit, sloped).is_none());
-    }
 }

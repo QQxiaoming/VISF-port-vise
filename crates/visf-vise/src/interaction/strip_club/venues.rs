@@ -101,10 +101,14 @@ pub(crate) const JACK_OF_HEARTS_STAGE_ZONES: &[ClubStageZone] = &[
     },
 ];
 
+/// Calibrated from live NINE1NINE clock-ins (`floor_z=3.63 from 6-7 male samples`): the lower
+/// dance-floor ped-center surrounding the raised platform. The old `5.46` was near the platform
+/// deck itself, so every real floor patron fell outside `is_patron_on_lower_floor`'s `0.70 m`
+/// tolerance and no crowd could ever be recruited to tip the 919 stage dancer.
 pub(crate) const NINE_ONE_NINE_STAGE_ZONES: &[ClubStageZone] = &[ClubStageZone {
     min: Vec3::new(-679.38, 497.18, 5.74),
     max: Vec3::new(-670.38, 506.18, 6.54),
-    surrounding_floor_ped_z: 5.46,
+    surrounding_floor_ped_z: 3.63,
 }];
 
 /// Verified Jack of Hearts Main Stage brass pole positions (`levels.rpf@0xfbabd7000 #76`,

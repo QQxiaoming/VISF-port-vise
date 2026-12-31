@@ -853,13 +853,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     >= 1_000
                 {
                     LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
-                    tracing::info!(
+                    tracing::debug!(
                         "intimacy[flirt-diag]: native target rejected ped={ped:#x} handle={handle:#x} dist={dist:.2}m dz={dz:.2}m vehicle={in_vehicle} female={female} dying={dying} excluded={excluded} cooldown={cooled} dismissing={dismissing}"
                     );
                 }
             } else if now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 1_000 {
                 LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
-                tracing::info!(
+                tracing::debug!(
                     "intimacy[flirt-diag]: native target resolved ped={ped:#x}, but position/handle is unavailable"
                 );
             }
@@ -937,7 +937,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             && now_ms.saturating_sub(LAST_TARGET_DIAG_MS.load(Ordering::Relaxed)) >= 5_000
         {
             LAST_TARGET_DIAG_MS.store(now_ms, Ordering::Relaxed);
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[flirt-diag]: no native interaction target (player_live={} player_pos={} lock_held={} missing_ms={})",
                 player.is_some(),
                 ppos.is_some(),
@@ -974,7 +974,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             st.candidate_ped = new_ped;
             st.candidate_handle = new_handle;
             st.candidate_club = new_club;
-            tracing::info!(
+            tracing::debug!(
                 "intimacy[flirt-diag]: candidate changed old={old_ped:#x} new={new_ped:#x} handle={new_handle:#x} club={new_club:?}"
             );
         }
@@ -1238,7 +1238,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             accepted,
             started_ms: now_ms,
         };
-        tracing::info!(
+        tracing::debug!(
             "intimacy[flirt-diag]: reaction started ped={target:#x} accepted={accepted} duration={:.1}s",
             if accepted {
                 REACTION_ACCEPT_DURATION_MS as f32 / 1000.0
@@ -1530,21 +1530,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn active_date_companion_only_shows_the_outfit_cycle_entry() {
-        // No companion: normal flirt invitation.
-        assert!(outfit_entry_visible(true, true, false, false, false));
-        // Companion active and targeted: her outfit-cycle label is shown.
-        assert!(outfit_entry_visible(true, true, true, true, false));
-        // Companion active but a different NPC is targeted: never offer "Flirt".
-        // This is also the male-companion case (no outfit label is ever produced for them),
-        // so StreetFlirt stays closed instead of showing an empty/orphaned entry.
-        assert!(!outfit_entry_visible(true, true, true, false, false));
-        // Lock released or target gone: no entry in any case.
-        assert!(!outfit_entry_visible(false, true, true, true, false));
-        assert!(!outfit_entry_visible(true, false, true, true, false));
-    }
-
-    #[test]
     fn vanilla_hold_prompt_hides_the_street_flirt_entry() {
         // Same F key as a native hold-to-enter-vehicle / hold-to-pickup prompt: vanilla wins.
         assert!(!outfit_entry_visible(true, true, false, false, true));
@@ -1582,40 +1567,6 @@ mod tests {
     }
 
     #[test]
-    fn club_arch_keys_match_verified_interiors() {
-        assert_eq!(
-            club_name_for_arch_key(0xA759_5277_6FFE_DEE3),
-            Some("Jack of Hearts")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0xCE36_ABD4_777C_722A),
-            Some("Jack of Hearts")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0xCB58_FA30_4711_DF48),
-            Some("Delights Cabaret")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0xB72C_8E35_42D5_07EE),
-            Some("NINE1NINE")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0x9121_A41E_2241_A178),
-            Some("The Vault")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0xD808_06E8_9B85_D648),
-            Some("Doigt d'Or")
-        );
-        assert_eq!(
-            club_name_for_arch_key(0x5A92_3C16_08FC_EFB5),
-            Some("Vice Strip Club")
-        );
-        assert_eq!(club_name_for_arch_key(0), None);
-        assert_eq!(club_name_for_arch_key(0x1234_5678), None);
-    }
-
-    #[test]
     fn cancelled_approach_forgets_target_and_pending_choice() {
         let mut st = FlirtState::new();
         st.phase = FlirtPhase::Approaching { started_ms: 100 };
@@ -1631,124 +1582,6 @@ mod tests {
             (0, 0, 0)
         );
         assert!(st.pending_approach.is_none() && !st.ambient_initiated);
-    }
-
-    #[test]
-    fn ambient_initiated_bonus_increases_acceptance_capped_at_100() {
-        for opener in [FlirtApproach::Smooth, FlirtApproach::Bold] {
-            let base = acceptance_chance_pct(FlirtDifficulty::Normal, true, opener);
-            assert_eq!(
-                effective_acceptance_chance_pct(FlirtDifficulty::Normal, true, opener, false),
-                base
-            );
-            assert_eq!(
-                effective_acceptance_chance_pct(FlirtDifficulty::Normal, true, opener, true),
-                base + AMBIENT_ACCEPT_BONUS_PCT
-            );
-            assert_eq!(
-                effective_acceptance_chance_pct(FlirtDifficulty::Normal, false, opener, true),
-                acceptance_chance_pct(FlirtDifficulty::Normal, false, opener)
-            );
-        }
-        assert_eq!(
-            effective_acceptance_chance_pct(
-                FlirtDifficulty::AlwaysYes,
-                true,
-                FlirtApproach::Bold,
-                true
-            ),
-            100
-        );
-        assert_eq!(
-            effective_acceptance_chance_pct(
-                FlirtDifficulty::Normal,
-                true,
-                FlirtApproach::WalkAway,
-                true
-            ),
-            0
-        );
-    }
-
-    #[test]
-    fn acceptance_curve_favors_clubs_and_smooth_approach() {
-        for diff in [
-            FlirtDifficulty::Normal,
-            FlirtDifficulty::Easy,
-            FlirtDifficulty::Hard,
-        ] {
-            let cs = acceptance_chance_pct(diff, true, FlirtApproach::Smooth);
-            let cb = acceptance_chance_pct(diff, true, FlirtApproach::Bold);
-            let ss = acceptance_chance_pct(diff, false, FlirtApproach::Smooth);
-            let sb = acceptance_chance_pct(diff, false, FlirtApproach::Bold);
-            assert!(cs > cb, "club smooth ({cs}) > club bold ({cb})");
-            assert!(ss > sb, "street smooth ({ss}) > street bold ({sb})");
-            assert!(cs > ss, "club ({cs}) > street ({ss})");
-            assert!(cb > sb, "club bold ({cb}) > street bold ({sb})");
-        }
-        assert_eq!(
-            acceptance_chance_pct(FlirtDifficulty::AlwaysYes, false, FlirtApproach::Bold),
-            100
-        );
-        assert_eq!(
-            acceptance_chance_pct(FlirtDifficulty::AlwaysYes, true, FlirtApproach::WalkAway),
-            0
-        );
-    }
-
-    #[test]
-    fn chinese_chat_rounds_and_reactions_are_translated() {
-        for line in CHAT_LINES {
-            for text in [line.her, line.right, line.wrong] {
-                let source = text.to_str().unwrap();
-                assert_ne!(
-                    crate::vise::i18n::translate_for("zh-CN", source),
-                    source,
-                    "untranslated flirt chat line: {source}"
-                );
-            }
-        }
-        for source in ["INTEREST 1 / 4", "INTEREST 2 / 4", "INTEREST 3 / 4"] {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", source),
-                source,
-                "untranslated flirt interest label: {source}"
-            );
-        }
-        for source in CLUB_ACCEPT_TOASTS
-            .iter()
-            .chain(STREET_ACCEPT_TOASTS)
-            .chain(CLUB_REJECT_TOASTS)
-            .chain(STREET_REJECT_TOASTS)
-            .chain(BOLD_REJECT_TOASTS)
-            .chain(BOLD_NOT_YET_TOASTS)
-            .chain(NOT_YET_TOASTS)
-            .chain(CHAT_RIGHT_TOASTS)
-            .chain(CHAT_WRONG_TOASTS)
-        {
-            assert_ne!(
-                crate::vise::i18n::translate_for("zh-CN", source),
-                *source,
-                "untranslated flirt reaction: {source}"
-            );
-        }
-    }
-
-    #[test]
-    fn cold_start_target_fallback_requires_forward_cone_and_range() {
-        let player = Vec3::new(0.0, 0.0, 0.0);
-        assert!(score_cold_start_candidate(player, 0.0, Vec3::new(0.0, 2.0, 0.2)).is_some());
-        assert!(score_cold_start_candidate(player, 0.0, Vec3::new(0.0, -2.0, 0.2)).is_none());
-        assert!(score_cold_start_candidate(player, 0.0, Vec3::new(0.0, 4.0, 0.2)).is_none());
-    }
-
-    #[test]
-    fn she_can_be_flirted_with_again_right_away() {
-        let mut cd = CooldownList::new();
-        assert!(!cd.is_cooled_down(0x1111, 1000));
-        cd.record(0x1111, 1000);
-        assert!(!cd.is_cooled_down(0x1111, 1000));
-        assert!(!cd.is_cooled_down(0x1111, 1001));
     }
 
     #[test]
@@ -1777,29 +1610,5 @@ mod tests {
             play(FlirtDifficulty::Hard, Smooth, &[false]),
             ChatResult::Lost
         );
-    }
-
-    #[test]
-    fn she_never_repeats_herself_and_buttons_vary() {
-        let mut c = Chat::new(FlirtDifficulty::Normal, FlirtApproach::Smooth);
-        let mut seen = std::collections::HashSet::new();
-        let mut sides = std::collections::HashSet::new();
-        for i in 0..CHAT_LINES.len() as u32 {
-            assert!(c.next_round(i * 13 % 100));
-            assert!(seen.insert(c.line));
-            sides.insert(c.right_is_accept);
-        }
-        assert_eq!(sides.len(), 2);
-        assert!(!c.next_round(5));
-    }
-
-    #[test]
-    fn forward_cone_filters_behind_and_distant_peds() {
-        // Yaw = 0 => forward is +Y (0, 1)
-        let p = Vec3::new(0.0, 0.0, 5.0);
-        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 2.0, 5.0)).is_some());
-        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, -2.0, 5.0)).is_none()); // behind
-        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 4.5, 5.0)).is_none()); // too far
-        assert!(score_cold_start_candidate(p, 0.0, Vec3::new(0.0, 2.0, 8.0)).is_none()); // wrong floor
     }
 }

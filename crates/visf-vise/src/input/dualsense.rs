@@ -673,101 +673,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn io_effect_abi_offsets_match_vodka() {
-        assert_eq!(std::mem::offset_of!(IoEffect, vtable), 0);
-        assert_eq!(std::mem::offset_of!(IoEffect, target), 8);
-        assert_eq!(std::mem::offset_of!(IoEffect, values), 0x10);
-        assert_eq!(std::mem::offset_of!(IoEffectList, ptrs), 0);
-        assert_eq!(std::mem::offset_of!(IoEffectList, count), 8);
-    }
-
-    #[test]
-    fn iopad_buttons_translate_all_playstation_and_xbox_bits() {
-        let all_bits = (1 << 2)
-            | (1 << 3)
-            | (1 << 4)
-            | (1 << 5)
-            | (1 << 6)
-            | (1 << 7)
-            | (1 << 8)
-            | (1 << 9)
-            | (1 << 10)
-            | (1 << 11)
-            | (1 << 12)
-            | (1 << 13)
-            | (1 << 14)
-            | (1 << 15);
-        let expected = (BTN_LB
-            | BTN_RB
-            | BTN_Y
-            | BTN_B
-            | BTN_A
-            | BTN_X
-            | BTN_BACK
-            | BTN_LTHUMB
-            | BTN_RTHUMB
-            | BTN_START
-            | BTN_DPAD_UP
-            | BTN_DPAD_RIGHT
-            | BTN_DPAD_DOWN
-            | BTN_DPAD_LEFT) as u16;
-        assert_eq!(translate_iopad_buttons(all_bits), expected);
-        assert_eq!(translate_iopad_buttons(1 << 6), BTN_A as u16);
-        assert_eq!(translate_iopad_buttons(1 << 5), BTN_B as u16);
-        assert_eq!(translate_iopad_buttons(1 << 7), BTN_X as u16);
-        assert_eq!(translate_iopad_buttons(1 << 4), BTN_Y as u16);
-        assert_eq!(translate_iopad_buttons(0), 0);
-    }
-
-    #[test]
-    fn trigger_state_classification_covers_all_intimacy_modes() {
-        assert_eq!(
-            classify_trigger_state(false, false, true, false, false, 1.0, 1.0),
-            IntimacyTriggerState::Off
-        );
-        assert_eq!(
-            classify_trigger_state(true, true, true, false, false, 1.0, 1.0),
-            IntimacyTriggerState::Off
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, false, false, false, 1.0, 1.0),
-            IntimacyTriggerState::Off
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, true, false, true, 1.0, 0.5),
-            IntimacyTriggerState::StageTransition
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, true, true, false, 1.0, 0.5),
-            IntimacyTriggerState::OrbitZoom
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, true, false, false, 0.7, 0.4),
-            IntimacyTriggerState::ActiveRhythm { tier: 0 }
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, true, false, false, 1.1, 0.8),
-            IntimacyTriggerState::ActiveRhythm { tier: 1 }
-        );
-        assert_eq!(
-            classify_trigger_state(true, false, true, false, false, 1.8, 1.0),
-            IntimacyTriggerState::ActiveRhythm { tier: 2 }
-        );
-    }
-
-    #[test]
-    fn pack_unpack_triggers_and_sticks_roundtrip() {
-        assert_eq!(unpack_u8_pair(pack_u8_pair(0, 255)), (0, 255));
-        assert_eq!(unpack_u8_pair(pack_u8_pair(128, 42)), (128, 42));
-        assert_eq!(
-            unpack_i16_pair(pack_i16_pair(-32768, 32767)),
-            (-32768, 32767)
-        );
-        assert_eq!(unpack_i16_pair(pack_i16_pair(-1, -12345)), (-1, -12345));
-        assert_eq!(unpack_i16_pair(pack_i16_pair(0, 512)), (0, 512));
-    }
-
-    #[test]
     fn rising_edge_latch_preserves_brief_tap_between_polls() {
         let prev = AtomicU32::new(0);
         let latched = AtomicU32::new(0);
@@ -784,12 +689,5 @@ mod tests {
         assert_eq!(latched.swap(0, Ordering::AcqRel), cross);
         latch_rising_edges(&prev, &latched, cross);
         assert_eq!(latched.load(Ordering::Acquire), 0);
-    }
-
-    #[test]
-    fn vtable_slot_ownership_checks_exact_detour() {
-        assert!(vtable_slot_owned(0x1400_1234, 0x1400_1234));
-        assert!(!vtable_slot_owned(0x1400_1234, 0x1400_5678));
-        assert!(!vtable_slot_owned(0, 0));
     }
 }

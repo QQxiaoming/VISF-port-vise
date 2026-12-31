@@ -1,6 +1,19 @@
 # VISF / VISE 原生兼容性与共存审计
 
-审计日期：2026-12-25
+审计日期：2026-12-25（历史快照，基线 VISE 0.9.8 / ABI 1.10；下游更新见 §0）
+
+## 0. 2026-12-30 增补：跟进 VISE 1.2.1 / 1.2.2
+
+本地 VISE 已到 **v1.2.2**（`f7af7c8d`），Host ABI 仍为 **1.11**、Game UI v1 为 append-only 表（VISF 现用偏移到 920 / 表长门控 928）。VISF 代码基线同步跟进如下，**下列条目取代本文历史快照中对应的过时结论**：
+
+1. **Host `register_hook` 现已支持同地址多插件链入（1.2.2，core#637）**：`Core::add_hook` 允许不同 owner 在同一 RVA 各占一个 Hook 槽；`EntryHook::install` 用 `installed_detour_prefix` 识别已装的 `E9 rel32`(5B) / `FF25 abs64`(14B) 跳板并跳过前缀比对 `expected` 尾部，`uninstall` 拒绝拆掉后链仍依赖的 stub。据此 `lifecycle::install_hook` 改为**总是先走 Host `detour_rip`**，失败且为 `Coexist` 时才回退私有 `detour_chainable`。这解决了历史结论 3 与 §10.2 中「反向加载顺序下后加载 VISE pose/native hook 安装失败」和「链入由 VISF 私有实现、依赖加载顺序」的问题；Host 管理 trampoline 与卸载所有权也降低了 §10.2 的卸载覆盖风险。仍未实机验证，跳板形态与加载顺序矩阵仍须按第 6 节补测。
+2. **picture 池 64→256 + 30 帧延迟退役（1.2.2，#640）**：§4.4 与 §3 的「共享 64 项图片池」历史容量已提升至 256；`picture_rgba` 纹理延迟退役降低头像轮换压力。VISF 无硬编码 64，两 slot 交替策略可保留。
+3. **新增原生设置页条件显示（1.2.1，#587/#622）**：`vise_gameui_api_v1` 在偏移 920 追加 `settings_page_row_set_visible_when`（表长门控 928）；`vise_bridge::SettingsPagesApi` 已能力门控接入，`native_settings.rs` 对 3 组明确主从开关应用显隐规则。旧于 1.2.1 的 Host 无此能力，全部行照常显示，行为不变。注意偏移 928/936/944 的 `settings_choice_add` / `settings_row_set` / `settings_row_needs` 属于旧 vise-menu `settings_rows` 表，与 VISF 使用的 `settings_page_*` 行表不同，未接入。
+4. **`VISE_PAUSE_ENTRY_FLAG_BUNDLED = 1<<1`（1.2.2，#651）**：VISF 单条目用 `FLAG_NONE`（本就 bundled），仅补 ABI 常量。
+5. **Host 侧自动获益**：1.2.1/1.2.2 的 flat frame pacing、phone grid offset 锁 / reminder 隔离 / 读档 Home 状态重置（#581/#590/#600）、外部 D3D11 overlay VRAM（#585/#601）、`clancy_native.dll` 与 Tequila Native E9 链（#645/#650/#662）、W^X trampoline 与杀软误报缓解，均在 VISE 侧，VISF 无需改动。
+6. **语音入口共存降级（移植自 `SaigyoujiYusora/VISF-port-vise` `d2e88f1`）**：`RVA_AUD_SPEECH_PLAY`（`aud_speech_line_play_q`，`mandy_sink::hook_speech_line_play`）与 `protagonist-swap.dll` 等插件重叠。现已纳入 `CONFLICT_RVAS` 与 `Feature::SpeechLinePlay`，归入 `HookTier::Coexist`：优先 Host 原生链入，失败时仅降级语音触发并给出修复提示，不再触发整包中止；单测 `speech_line_play_degrades_instead_of_aborting` 覆盖，`protagonist-swap.dll` 共存效果待实机验证。
+
+**2026-12-30 Windows 实测状态**（详见 `docs/port-fixes.md` 末段）：VISE 官方 `VISE-Runner-Bundle-1.2.2-windows-x64.zip` 已安装到 `Larp/bin`（ABI 1.11）；`scripts\check.ps1` 最终 **534 passed / 0 failed / 2 ignored**，`scripts\deploy.ps1` 通过，当前 `visf-vise.asi` SHA256 `94C802CBEF54021B6DC5F4C2C4DF1FAF0DED0D4E42B5A55E4C37F86ABB3612DD`，25 个动画包校验一致。因此 §0.1 与 §0.3 已从「代码适配」推进到「编译/单测/部署通过」；仍待游戏内实机确认的只有 Host 原生链入的两种加载顺序（VISF→VISE / VISE→VISF）与条件显隐效果，跳板形态矩阵仍按第 6 节补测。
 
 ## 1. 范围和结论
 
@@ -13,7 +26,7 @@
 
 1. VISF 骨骼 Hook 与 VISE pose FK 使用同一入口。当前 VISF 对少数外观/骨骼入口增加了受限的前置链式 detour 和按功能降级；这缓解了已存在纯跳板时的启动冲突，但仍依赖加载顺序、跳板形态及卸载时的所有权。
 2. VISF 私有文本 Hook 与 VISE native items 的 `_TEXT_SET` / `_ITEM_SET_NAME` 使用同一入口；与 Game UI `text_override` 是两个不同的文本服务，不应混为一谈。
-3. VISE Host `register_hook` 仍不提供同地址 Hook 链。VISF 现在仅对列入共存策略的少数 RVA 使用 VISE 插件侧的自定义前置链式 detour；它不构成通用 Hook 仲裁。
+3. VISE Host `register_hook` 仍不提供同地址 Hook 链。VISF 现在仅对列入共存策略的少数 RVA 使用 VISE 插件侧的自定义前置链式 detour；它不构成通用 Hook 仲裁。**（2026-12-30 更新：VISE 1.2.2 core#637 起 Host 已支持同 RVA 多插件链入，VISF 改为优先走 Host，见 §0.1）**
 4. 交互选择已改用 VISE Group/Notice，且 Group 请求重试、Prompt hide 失败保留 ID 和 DualSense slot 回滚已修复；共享容量、名称、跨插件输入排他及链式 Hook 的卸载所有权仍未解决。
 5. 本轮复核为静态源码检查；未验证当前游戏客户端的加载顺序、实机兼容或发行部署。本文列出的修复方向和测试矩阵不是已完成的兼容保证。
 
@@ -41,7 +54,7 @@
 | Prompt | Phone Book、Targeted、Companion、Furniture、Car、Escort 使用 VISE Prompt | 自定义组合键仍使用私有 Prompt；跨插件按键排他仍未提供 |
 | Group / Page | Flirt 动作菜单及交互选择对话框使用 VISE Group/Notice；Page 用于非 Mandy 任务菜单 | 旧 Channel 7 Modal / `UIEventBus::Dispatch` 对话框 Hook 已移除；Page 打开失败仍按现有路径提示并返回列表 |
 | 手机 Home / Contact | Fappages、Pester、Strangers tile 和 Lucia story contacts 由 VISE 管理 | 应用内 News/Dating/WhatUp 的 DataModel、转场和部分事件仍是 VISF 专用实现 |
-| UI 图片 | 三个 App 图标和 Pester/Strangers 当前人物图使用 `picture_rgba` | 人物图交替使用两个 slot，而非一个；共享 64 项图片池 |
+| UI 图片 | 三个 App 图标和 Pester/Strangers 当前人物图使用 `picture_rgba` | 人物图交替使用两个 slot，而非一个；共享 64 项图片池（VISE 1.2.2 起提升至 256 + 延迟退役，见 §0.2） |
 | 文本 | Fappages 的 `BREAKING_NEWS`、`CAF_GOBACK` 使用 `text_override/clear` | 其余自定义标签仍依赖 VISF 私有文本 Hook；两个 stock hash 全局共享 |
 | 地图 / GPS | 游戏 stock `BLIP_STYLE_OBJECTIVE`、`blip_ambient_partner`；VISF 管理 blip 和 GPS | 没有自定义样式可直接替换；现有 GPS route 使用共享 slot 1 |
 | 动画 / 服装 / 场景 | 保留专用 Hook、内存布局和场景逻辑 | VISE 现有接口不覆盖全部语义；pose 入口使用受限共存 Hook 策略，语义和加载顺序仍须验证 |
@@ -93,7 +106,7 @@ VISE Game UI 的 `text_override` 使用另一层 lookup（`0x037580D0`），不�
 
 ### 4.4 共享容量与错误恢复
 
-此前核对的 VISE 0.9.7 源码容量是**整个运行时共享**而非每插件独占：Host Hook 128、Game UI picture 64、phone app 32、Prompt 32、Group 16、Page handle 8；不同类型的限制不可相加理解为同一池。本文沿用该历史容量记录，尚未从 VISE 0.9.8 源码复核；部署时需确认上限未变。VISE 自身或其他插件也可能占用。文本服务还有独立容量，不能把 Game UI 的 text key、text override 与 native items 文本池视为同一个池。见 VISE `core/include/vise/offline_core.hpp`、`core/include/vise/game_ui_runtime.hpp`、`core/src/game_ui.cpp`。
+此前核对的 VISE 0.9.7 源码容量是**整个运行时共享**而非每插件独占：Host Hook 128、Game UI picture 64（VISE 1.2.2 起 256，见 §0.2）、phone app 32、Prompt 32、Group 16、Page handle 8；不同类型的限制不可相加理解为同一池。本文沿用该历史容量记录，尚未从 VISE 0.9.8 源码复核；部署时需确认上限未变。VISE 自身或其他插件也可能占用。文本服务还有独立容量，不能把 Game UI 的 text key、text override 与 native items 文本池视为同一个池。见 VISE `core/include/vise/offline_core.hpp`、`core/include/vise/game_ui_runtime.hpp`、`core/src/game_ui.cpp`。
 
 - VISF 最多按需持有三个 App icon 和两个交替的 profile picture slot，不是“一个人物图片 slot”；空间不足时图片注册可能失败，App 或头像可能无法显示并重试。
 - Page close 现在在 `OK/NOT_FOUND` 前保留句柄并重试；已选按钮也等关闭成功后才交付。`page_show` 失败仍不会自动恢复请求，手机选择页会提示并返回列表。实机行为仍需验证。见 [vise_bridge.rs](../mods/intimacy/src/ui/vise_bridge.rs)。

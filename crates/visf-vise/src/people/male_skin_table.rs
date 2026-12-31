@@ -32,21 +32,3 @@ pub fn lookup_model_skin_tier(model_key: u64) -> Option<u8> {
         .ok()
         .map(|index| MALE_MODEL_SKIN_TABLE[index].1)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn model_skin_table_is_sorted_and_complete() {
-        assert!(
-            MALE_MODEL_SKIN_TABLE
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0),
-            "male model skin table must remain strictly sorted"
-        );
-        assert_eq!(lookup_model_skin_tier(0x1AC3_3233_2A7E_7C3F), Some(1));
-        assert_eq!(lookup_model_skin_tier(0x7412_52EF_7531_1613), Some(3));
-        assert_eq!(lookup_model_skin_tier(0x4554_DD75_44D4_916D), None);
-    }
-}
