@@ -961,3 +961,64 @@ The upstream multi-guest and compatible pair/trio changes have been rebased onto
 - 删除类别：常量 / hash / ABI 尺寸偏移对齐自证、纯数学与几何/物理求解、WAV/BC1/JSON 编解码、资源目录与清单枚举、本地化文案逐条断言、测试 mock 与重复用例。
 - 保留类别：状态机、仲裁与互斥、进入/退出生命周期、输入与提示路由、服装托管与还原、Hook 共存与降级、手机与菜单选择归属等关键决策路径。
 - 校验：`scripts\check.ps1` **108 passed / 0 failed / 0 ignored**（0.06s，精简前 0.51s）；`scripts\deploy.ps1` 通过，`visf-vise.asi` SHA256 `6D89B5182B95F9D339224002C7AA7715DCCD9C88D97EE15B179E3E4D2CEB16B7`，25 个动画包一致；release 构建警告与精简前一致（21 条）。
+
+## Delights 大舞台杆舞拆分与三杆连贯适配
+- 根因：6 步跨杆 routine 每步都以进入时的单根 `pole_pos` 重算 `compute_native_pole_origin`，`polea_to_poleb` 走到 poleb 后下一步被拉回原杆。
+- `catalog.rs`：常规 `POLE_ROUTINES` 中拆为 3 个单步原地循环段（`Delights Big Stage Pole A/B/D`，无 `_to_` 跨杆 clip）；原 6 步闭环移入独立常量 `DELIGHTS_BIG_STAGE_ROUTINE`。
+- `escort/mod.rs`：新增 2026-12-31 实测大舞台三根物理黄铜杆坐标检测（`delights_big_stage_start_step`，2D ≤0.90m、Z ≤1.0m），命中时启用专属连贯舞并按杆位从步 `0/2/4` 起播；`DanceMode::Pole::big_stage` 在首个 clip 派发时锁定 `(origin_pos, scene_yaw)`，后续 5 步复用同一场景原点，跨杆过程无瞬移；该模式停用 Y 切段与 Next Pole Move 提示。
+- 本地化补齐 3 个拆分段中文名；新增 2 个核心回归测试；同步 `docs/club-dancer-animations.md` §17。
+- 校验：`scripts\check.ps1` **110 passed / 0 failed / 0 ignored**；部署至新版本 `Larp\bin`，`visf-vise.asi` SHA256 `81D958D2617FBB631EB73CECA73F2873CF3CEC5DA48550D123BBA4078E5335EF`，25 个动画包一致。
+
+## Delights 大舞台杆舞拆分与三杆连贯适配
+- 根因：6 步跨杆 routine 每步都以进入时的单根 `pole_pos` 重算 `compute_native_pole_origin`，`polea_to_poleb` 走到 poleb 后下一步被拉回原杆。
+- `catalog.rs`：常规 `POLE_ROUTINES` 中拆为 3 个单步原地循环段（`Delights Big Stage Pole A/B/D`，无 `_to_` 跨杆 clip）；原 6 步闭环移入独立常量 `DELIGHTS_BIG_STAGE_ROUTINE`。
+- `escort/mod.rs`：新增 2026-12-31 实测大舞台三根物理黄铜杆坐标检测（`delights_big_stage_start_step`，2D ≤0.90m、Z ≤1.0m），命中时启用专属连贯舞并按杆位从步 `0/2/4` 起播；`DanceMode::Pole::big_stage` 在首个 clip 派发时锁定 `(origin_pos, scene_yaw)`，后续 5 步复用同一场景原点，跨杆过程无瞬移；该模式停用 Y 切段与 Next Pole Move 提示。
+- 本地化补齐 3 个拆分段中文名；新增 2 个核心回归测试；同步 `docs/club-dancer-animations.md` §17。
+- 校验：`scripts\check.ps1` **110 passed / 0 failed / 0 ignored**；部署至新版本 `Larp\bin`，`visf-vise.asi` SHA256 `81D958D2617FBB631EB73CECA73F2873CF3CEC5DA48550D123BBA4078E5335EF`，25 个动画包一致。
+
+## Delights 大舞台三杆贴手、转场平滑与 Y 切舞
+- `escort/mod.rs`：`DELIGHTS_BIG_STAGE_STEP_GEOM` + `delights_big_stage_scene` 为 6 步分别计算共享 yaw 下的 `(from, to)` 场景原点，三个 flourish 精确贴住 polea/poleb/poled1，相邻步 `to == from` 连续；转场 clip 播放期间 `smooth_big_stage_origin_locked` 在 `tid == 0` 以 smoothstep 平滑推进活动动画任务的场景原点，`rva` 新增自校准字段定位/更新（不硬编码内存偏移，定位失败则安全退化）。
+- 专属模式恢复 `Next Pole Move` 与 Y 切段：退出 6 步组合时按当前位置就近选择三杆之一重锚，再进入常规 `POLE_ROUTINES` 中的其他杆舞。
+- 新增 1 个核心回归测试（三杆握持与相邻步连续性）；`docs/club-dancer-animations.md` §17.1 同步。
+- 校验：`scripts\check.ps1` **111 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `05C2EF1B4644CADA610247F8441EE9E40307EAB41F50DCFB239DFD1E9C7A50DD`，25 个动画包一致。
+
+## Delights 大舞台 D 段垂直补偿与对齐诊断
+- 问题：`poled1_flourish_1_ped_00` 为原生低位地面杆动作（`R0.z=-1.015`、`toe0=-1.016`，脚线比 polea/poleb 低 ~0.13m），专属循环与单杆拆分三段原先共用 `POLE_MOVES[18]`，实机人物压进舞台地板以下；三段握杆仍有小幅偏移待实机标定。
+- `catalog.rs`：抽出共享 `DELIGHTS_BIG_STAGE_GRIPS`；新增 `BIG_STAGE_D_Z_LIFT = 0.14` 与 `POLE_MOVES[20]`（`Delights Big Stage Pole D (Grounded)`），拆分的 `Delights Big Stage Pole D` 指向该锚点。
+- `escort/mod.rs`：`delights_big_stage_scene` 对 `from_pole == 2` / `to_pole == 2` 两端同加 0.14m Z 抬升，B→D 与 D→A 转场连同 Z 一起 smoothstep，相邻步 `to == from` 保持连续；`pole-align` 在专属模式按当前步实际杆心测量，Normal 等级每步输出 1 行 `big stage step=...` 遥测，用于按实测微调三段 `clip_pole_grips`。
+- 单测扩充 D 段.end Z 断言；同步 `docs/club-dancer-animations.md` §17.2。
+- 校验：`scripts\check.ps1` **111 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `3C326600182ECE71A31AEC678DC9E6F58C4F9197431DF555310F5A66452F17C9`，25 个动画包一致。
+
+## Delights 大舞台顺序修复、D 段二次抬升与镜头跟随
+- 根因：① club Y/E 入口 `request_start_nearby_pole_dance` 硬编码 `seq_step = 0`，从 D 杆进入却被拉到 A 杆；② 原生 3 个 `_to_` clip 的根运动三角形与物理三杆不同形，且 `smooth_big_stage_origin_locked` 的字段扫描范围 `0x800..0xA00` 漏掉了原生 `initial_pos`（`task+0x520`），校准从未成功；③ D 段 0.14m 抬升后双手仍在地板下约 0.12m；④ 镜头焦点锚定在进入杆而非当前杆。
+- `catalog.rs`：`DELIGHTS_BIG_STAGE_ROUTINE` 改为 3 个原地 flourish（A→B→D→A，去掉 3 个 `_to_` clip）；`BIG_STAGE_D_Z_LIFT` 0.14 → 0.36 m。
+- `escort/mod.rs`：`BigStageScene` 存 3 段固定贴手 `origins`；每段末尾 1400 ms smoothstep 漂移场景原点到下一杆后再切 flourish；club 入口 `seq_step` 改为 `big_stage_start.unwrap_or(0)`；每段派发后重置校准字段；`pole-align` 按 `POLES[step]` 测量并加入 `pelvis_d`；`pump_pole_orbit_camera` 用当前杆作 `active_pole` 且跟随权重 0.75。
+- `rva/mod.rs`：场景原点字段扫描范围扩为 `[0x400..0xA00]`。
+- 校验：`scripts\check.ps1` **111 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `59CC325EDFFB985A69067F0AA7FB5E1994F0AE6B08B2D6A0E397A82E823E60D0`，25 个动画包一致；同步 `docs/club-dancer-animations.md` §17.1–17.3。
+
+## Delights 大舞台原生 `.zas` 反编译修正（三杆闭环、陷地与镜头）
+- 反编译依据：`vicerpf refs 0xDD9C7F84` → `anim.rpf/anim/animscenes/scripted@businesses.rpf/16830c8aa8e08d0b.zas`，根变换 `origin=(-6374.585,3558.525,7.09)`、`yaw=-90°`；`big_stage.zcd` 逐帧复核 6 步 clip 与 mover 轨迹。
+- 关键纠正：三根实体杆为 `polea/poleb/polec`（实机 `pole[1]/[2]/[0]`），`poled1` 是贴甲板的低位地面舞点；所有 clip 共享单场景原点与 `mover.z=1.0256`，因此 `BIG_STAGE_D_Z_LIFT` 回落至 `0.0`，无需任何运行时原点字段写入或手工抬升。
+- `catalog.rs`：`DELIGHTS_BIG_STAGE_ROUTINE` 改为原生 6 步三杆闭环（`polea_flourish_1` → `polea_to_poleb` → `poleb_flourish_1` → `poleb_to_polec` → `polec_flourish_2` → `polec_to_polea`，78.633 s）。
+- `escort/mod.rs`：固定原生场景原点派发；新增 6 步 `DELIGHTS_BIG_STAGE_STEP_POLES` 与原生 mover 端点表，`pole-align` 遥测与 `pump_pole_orbit_camera` 跟随当前步实际杆/原生轨迹，人物焦点权重 0.85；清理 `big_stage_origin_fields` 残留与 `rva` 中废弃的自校准函数。
+- 校验：`scripts\check.ps1` **111 passed / 0 failed / 0 ignored**；同步 `docs/club-dancer-animations.md` §18。
+- 校验：`scripts\check.ps1` **111 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `484D42543AB8EB570057D806443E90DEE2ED73F9360A7DA0F5AE67791827CD5B`，25 个动画包一致。
+
+## 大舞台 F 切换后下一轮切回（严格限定大舞台专属）
+- 修复 `F` 切出大舞台后 `big_stage` 清空、专属 6 步闭环不在 `F` 轮转里导致无法切回的问题：把闭环设为 `F` 循环末档（`DELIGHTS_BIG_STAGE_MOVE_IDX`），入口三杆设置 `resume_move_idx`，轮转回到该档时按人物最近杆重锚并恢复原生场景。
+- 新增 `resolve_pole_f_cycle` 统一处理 `F`、`request_next_dance_move` 和非循环 clip 自动前进；专属档仅在当前杆命中 `DELIGHTS_BIG_STAGE_POLES`（0.90 m / Z±1.0 m）时可达，其他所有舞台/杆直接跳过，不扩大专属范围。
+- 校验：`scripts\check.ps1` **113 passed / 0 failed / 0 ignored**；新增 2 项单测覆盖 F 轮转切回与三杆专属边界。
+- F 切回修复补充部署：`visf-vise.asi` SHA256 `EF381B5148DE438CB405CD098C5D60D6F6C32F011728A0F54D53AB5FC249E27F`，25 个动画包一致。
+
+## 全杆舞原生 `.zas` 核验与 D 段陷地根因修复
+- 反编译全部 12 个原生杆舞 `.zas`，与 `catalog.rs` 83 个杆舞 clip 交叉核对：场景根 z 即甲板高度，`mover.z` 是 ped 中心离甲板高度（`1.0256` 大舞台、`0.88..1.02` JOH/小舞台），不是杆底局部 z。
+- 根因：`pole_grip_scene_local` 用 `m.z - PED_STANDING_HALF_HEIGHT = 0.0606` 当杆底 z，令 D 段单杆编组 `origin_z` 比原生 `.zas` 根 `7.09` 低约 6 cm，实机 `foot_above=-0.0215..-0.0012`。
+- 修复：`P_local.z = 0.0`，单杆 A/B/D 与 6 步闭环统一锚定 `origin_z = floor_z`；`BIG_STAGE_D_Z_LIFT = 0.0`；公寓 `scene_pole_local` 的 `-1.753` 保持不变；D 段单杆遥测在默认日志等级下也打印一行 `intimacy[pole-align]` 供核验。
+- 校验：`scripts\check.ps1` **114 passed / 0 failed / 0 ignored**；同步 `docs/club-dancer-animations.md` §19。
+- D 段陷地修复部署：`visf-vise.asi` SHA256 `20C67DD7B82A26BF431B1915FE642096364D34EF199134E0A888B65D459E08E4`，25 个动画包一致。
+
+## 杰森视角要求上班 / 三杆区域换班接入大舞台原生闭环
+- `escort` 导出 Delights 大舞台权威三杆坐标、固定 `.zas` origin/yaw、mover 端点表与 6 步 clip 查询，供 `ambient/npc/lucia_stage.rs` 共享，不复制参数。
+- 杰森侧 `begin_stage_show` 与 `begin_shift_swap_show` 命中三杆时设置 `Show.big_stage`，由 `step_big_stage_move` 派发同一 6 步闭环；入场走到入口步 mover 点，`keep_on_stage` 改用三杆区域判定避免跨杆被打断；`Next Pole Move` 末档与 `escort` 的 F 轮转一样严格限定三杆专属。
+- `escort::rescan_nearby_pole` 补 polea/poleb 兜底，解决换班目标在三杆但只捕捉到 polec 槽位时扫不到杆。
+- 新增 2 个杰森视角大舞台回归测试；校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `65A6F12F916AE2BC48757F8A45A008D446806CE9DDFA985838234F974CC53420`，25 个动画包一致。

@@ -91,7 +91,7 @@ use crate::world::furniture_catalog::FurnitureKind;
 
 mod catalog;
 use catalog::*;
-pub(crate) use catalog::{NativeDanceMove, POLE_MOVES, TWERK_MOVES};
+pub(crate) use catalog::{DELIGHTS_BIG_STAGE_ROUTINE, NativeDanceMove, POLE_MOVES, TWERK_MOVES};
 
 // ============================================================================
 // Constants & Verified Native Catalogs
@@ -282,16 +282,25 @@ const STRIPPER_POLE_KEYS: &[u64] = &[
     0xDADD_9F56_1770_556B, // prop_strip_pole_01
 ];
 
+/// Final `~INPUT_CONTEXT_Y~` (F) bank slot: the dedicated 6-step Delights big-stage
+/// three-pole loop. It is only selectable while anchored on one of the stage's three
+/// physical brass poles, so pressing F off-stage skips straight back to routine 0.
+pub(crate) const DELIGHTS_BIG_STAGE_MOVE_IDX: usize = POLE_ROUTINES.len();
+
 /// Number of *routines* in `DanceMode::Pole`'s rotation. The 18 native `POLE_MOVES` are
 /// still the calibrated grip / clip-name pool, but they are now grouped into continuous
 /// routines; `~INPUT_CONTEXT_Y~` cycles routines, and steps advance automatically.
 fn pole_bank_len() -> usize {
-    POLE_ROUTINES.len()
+    DELIGHTS_BIG_STAGE_MOVE_IDX + 1
 }
 
 /// Total authored steps across all pole routines (retry budget for bad clips).
 fn pole_routine_step_total() -> usize {
-    POLE_ROUTINES.iter().map(|seq| seq.steps.len()).sum()
+    POLE_ROUTINES
+        .iter()
+        .map(|seq| seq.steps.len())
+        .sum::<usize>()
+        + DELIGHTS_BIG_STAGE_ROUTINE.steps.len()
 }
 
 /// Calibrated grip / authored pole origin for the first step of a routine (used for the
@@ -302,6 +311,47 @@ fn pole_anchor_for_move(move_idx: usize) -> NativeDanceMove {
         .and_then(|seq| seq.steps.first())
         .and_then(|step| step.pole_move)
         .unwrap_or(POLE_MOVES[0])
+}
+
+/// Resolves the `~INPUT_CONTEXT_Y~` (F) pole-routine bank index.
+///
+/// The dedicated 6-step Delights big-stage loop is *exclusive* to Delights' big stage: it is
+/// only reachable when the current dance is anchored on one of its three physical brass poles
+/// (`delights_big_stage_start_step`). On every other stage/pole the slot is skipped so those
+/// poles stay on the ordinary single-pole routine rotation.
+///
+/// Returns `(final_idx, Some((nearest_pole, start_step)))` when the rotation lands back on the
+/// big-stage loop, so the caller can re-anchor to the nearest of the three poles.
+fn resolve_pole_f_cycle(
+    dance_mode: DanceMode,
+    next_idx: usize,
+    ppos: Vec3,
+    bank_len: usize,
+) -> (usize, Option<(usize, usize)>) {
+    let bank_len = bank_len.max(1);
+    let DanceMode::Pole {
+        pole_pos,
+        big_stage,
+        ..
+    } = dance_mode
+    else {
+        return (next_idx % bank_len, None);
+    };
+    if big_stage.is_some() {
+        return ((DELIGHTS_BIG_STAGE_MOVE_IDX + 1) % bank_len, None);
+    }
+    let mut idx = next_idx % bank_len;
+    if idx == DELIGHTS_BIG_STAGE_MOVE_IDX {
+        if delights_big_stage_start_step(pole_pos).is_some() {
+            let nearest = delights_big_stage_nearest_pole(ppos);
+            return (
+                idx,
+                Some((nearest, DELIGHTS_BIG_STAGE_START_STEPS[nearest])),
+            );
+        }
+        idx = (idx + 1) % bank_len;
+    }
+    (idx, None)
 }
 
 /// Calibrated grip for the currently playing step of a routine.
@@ -315,6 +365,16 @@ fn pole_anchor_for_step(move_idx: usize, step_idx: usize) -> NativeDanceMove {
 
 fn pole_move_label(move_idx: usize) -> &'static str {
     POLE_ROUTINES.get(move_idx).map_or("?", |seq| seq.label)
+}
+
+fn pole_move_label_for_mode(dance_mode: DanceMode, move_idx: usize) -> &'static str {
+    if let DanceMode::Pole {
+        big_stage: Some(_), ..
+    } = dance_mode
+    {
+        return DELIGHTS_BIG_STAGE_ROUTINE.label;
+    }
+    pole_move_label(move_idx)
 }
 
 pub(crate) fn capture_dance_candidates()
@@ -402,6 +462,152 @@ struct StripperPoleTarget {
     dist_2d: f32,
 }
 
+/// Delights Cabaret big stage's three live-probed physical brass poles (ped-centre Z `8.490`,
+/// stage deck `floor_z = 7.09`), captured 2026-12-31. Transcribed from the `.zas`
+/// `<_0x59CA5626>` pole-marker stacks and cross-checked against the authored `polea / poleb /
+/// polec` mover anchors, so the full 6-step native loop plays continuously across all three.
+/// Order corresponds to the three flourishes (`0` polec / `1` polea / `2` poleb) of
+/// `DELIGHTS_BIG_STAGE_ROUTINE`.
+pub(crate) const DELIGHTS_BIG_STAGE_POLES: [Vec3; 3] = [
+    Vec3::new(-6376.690, 3560.371, 8.490), // polec (native `polec_flourish_2`)
+    Vec3::new(-6372.631, 3560.550, 8.490), // polea (native `polea_flourish_1`)
+    Vec3::new(-6374.579, 3558.523, 8.490), // poleb (native `poleb_flourish_1`)
+];
+pub(crate) const DELIGHTS_BIG_STAGE_POLE_MATCH_M: f32 = 0.90;
+
+/// Native `anim.rpf/.../16830c8aa8e08d0b.zas` root transform (matrix `_0x31E3AD46`):
+/// `origin = (-6374.585, 3558.525, 7.09)` on the stage deck, `scene_yaw = -90 deg`
+/// (`world = origin + R(-90 deg) * local`, i.e. `wx = ox + local.y`, `wy = oy - local.x`).
+/// All six authored `delights@big_stage` clips share this one scene transform and
+/// `mover.z = 1.0256`, so their root-motion endpoints chain continuously across the three poles.
+pub(crate) const DELIGHTS_BIG_STAGE_NATIVE_ORIGIN: Vec3 = Vec3::new(-6374.585, 3558.525, 7.09);
+pub(crate) const DELIGHTS_BIG_STAGE_NATIVE_YAW: f32 = -std::f32::consts::FRAC_PI_2;
+
+/// Scene-local XY of the three physical brass poles, transcribed from the `.zas`
+/// `<_0x59CA5626>` marker matrices (four Z layers each: `-0.022 / 0.4056 / 1.253 / 2.103`).
+/// Under the native root transform these map to the live-probed pole XY within 0.01 m.
+#[cfg(test)]
+const DELIGHTS_BIG_STAGE_LOCAL_POLES: [(f32, f32); 3] = [
+    (-1.847256, -2.110001), // live pole[0] (-6376.690, 3560.371) = polec
+    (-2.025432, 1.955244),  // live pole[1] (-6372.631, 3560.550) = polea
+    (0.000244, -0.001000),  // live pole[2] (-6374.579, 3558.523) = poleb
+];
+
+/// Entry pole -> starting step of the native 6-step loop (`4` polec_flourish_2,
+/// `0` polea_flourish_1, `2` poleb_flourish_1).
+pub(crate) const DELIGHTS_BIG_STAGE_START_STEPS: [usize; 3] = [4, 0, 2];
+
+/// Physical pole index for each of the 6 native `DELIGHTS_BIG_STAGE_ROUTINE` steps
+/// (see `DELIGHTS_BIG_STAGE_POLES` for the index -> native pole name mapping).
+const DELIGHTS_BIG_STAGE_STEP_POLES: [usize; 6] = [1, 1, 2, 2, 0, 0];
+
+/// Native `.zas` per-step mover start/end in scene-local XY (`_0x904F2ADF` / `_0xEA5FAD61`).
+/// Consecutive endpoints chain within 0.3 mm, all at `mover.z = 1.0256`; used for camera and
+/// `pole-align` telemetry so they follow the exact authored root-motion path.
+const DELIGHTS_BIG_STAGE_STEP_MOVERS: [((f32, f32), (f32, f32)); 6] = [
+    ((-2.341921, 1.818381), (-2.341949, 1.818366)), // polea_flourish_1
+    ((-2.341909, 1.818087), (0.232108, -0.134333)), // polea_to_poleb
+    ((0.232158, -0.134344), (0.232158, -0.134344)), // poleb_flourish_1
+    ((0.232136, -0.134348), (-1.812442, -2.367698)), // poleb_to_polec
+    ((-1.812534, -2.367808), (-1.812467, -2.367795)), // polec_flourish_2
+    ((-1.812531, -2.367813), (-2.341905, 1.818335)), // polec_to_polea
+];
+
+/// Returns the starting step of the continuous native 6-step big-stage loop when `pole_pos` is
+/// one of Delights' three physical brass poles. Every other pole returns `None` and uses the
+/// ordinary single-pole routine rotation instead.
+pub(crate) fn delights_big_stage_start_step(pole_pos: Vec3) -> Option<usize> {
+    let mut best: Option<(f32, usize)> = None;
+    for (i, &p) in DELIGHTS_BIG_STAGE_POLES.iter().enumerate() {
+        let d2 = pole_pos.dist_2d(p);
+        if d2 <= DELIGHTS_BIG_STAGE_POLE_MATCH_M
+            && (p.z - pole_pos.z).abs() <= 1.0
+            && best.is_none_or(|(bd, _)| d2 < bd)
+        {
+            best = Some((d2, i));
+        }
+    }
+    best.map(|(_, i)| DELIGHTS_BIG_STAGE_START_STEPS[i])
+}
+
+/// Nearest of Delights' three big-stage poles to `pos` (used when Y leaves the dedicated loop
+/// for another pole routine).
+pub(crate) fn delights_big_stage_nearest_pole(pos: Vec3) -> usize {
+    let mut best = (f32::MAX, 0usize);
+    for (i, &p) in DELIGHTS_BIG_STAGE_POLES.iter().enumerate() {
+        let d2 = pos.dist_2d(p);
+        if d2 < best.0 {
+            best = (d2, i);
+        }
+    }
+    best.1
+}
+
+/// True when a ped-centre position lies anywhere over the Delights big-stage triangle between
+/// its three brass poles (the 6-step native loop spans ~4.06 m, further than one pole's 1.9 m
+/// stage leash).
+pub(crate) fn delights_big_stage_contains(pos: Vec3) -> bool {
+    (pos.z - PED_STANDING_HALF_HEIGHT - DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z).abs() <= 1.5
+        && DELIGHTS_BIG_STAGE_POLES
+            .iter()
+            .any(|p| pos.dist_2d(*p) <= 2.2)
+}
+
+/// `(dict_hash, clip_hash, label, clip_name, looping, hold_ms)` for one step of the native
+/// three-pole closed loop. Shared by `escort` and Jason's `lucia_stage` show so both play the
+/// exact same authored `.zas` clips and step durations.
+pub(crate) fn delights_big_stage_step_clip(
+    step: usize,
+) -> (u32, u32, &'static str, &'static str, bool, u64) {
+    let steps = DELIGHTS_BIG_STAGE_ROUTINE.steps;
+    let s = &steps[step % steps.len()];
+    (
+        s.dict_hash,
+        s.clip_hash,
+        DELIGHTS_BIG_STAGE_ROUTINE.label,
+        s.clip_name,
+        s.looping,
+        s.hold_ms,
+    )
+}
+
+/// Maps a native `.zas` scene-local point onto world space using the fixed native root transform.
+#[inline]
+fn big_stage_local_to_world(local: (f32, f32)) -> Vec3 {
+    let (sy, cy) = DELIGHTS_BIG_STAGE_NATIVE_YAW.sin_cos();
+    Vec3::new(
+        DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.x + cy * local.0 - sy * local.1,
+        DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.y + sy * local.0 + cy * local.1,
+        DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z,
+    )
+}
+
+/// World-space native mover position at `frac` progress through big-stage step `step`.
+#[inline]
+pub(crate) fn big_stage_step_mover_world(step: usize, frac: f32) -> Vec3 {
+    let (a, b) = DELIGHTS_BIG_STAGE_STEP_MOVERS[step % DELIGHTS_BIG_STAGE_STEP_MOVERS.len()];
+    let t = frac.clamp(0.0, 1.0);
+    big_stage_local_to_world((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+}
+
+/// Native `.zas` big-stage scene transform shared by all six authored clips, plus the ordinary
+/// pole-routine index to resume at when Y leaves the dedicated loop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BigStageScene {
+    pub(crate) origin: Vec3,
+    pub(crate) scene_yaw: f32,
+    pub(crate) resume_move_idx: usize,
+}
+
+#[inline]
+pub(crate) fn delights_big_stage_scene(resume_move_idx: usize) -> BigStageScene {
+    BigStageScene {
+        origin: DELIGHTS_BIG_STAGE_NATIVE_ORIGIN,
+        scene_yaw: DELIGHTS_BIG_STAGE_NATIVE_YAW,
+        resume_move_idx,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DanceMode {
     None,
@@ -416,6 +622,8 @@ enum DanceMode {
         exit_yaw: f32,
         locked_ped: usize,
         started_ms: u64,
+        /// `Some` only on Delights' three-pole big stage, activating the dedicated 6-step loop.
+        big_stage: Option<BigStageScene>,
     },
     StreetTwerk,
     Nine1NineStage,
@@ -504,6 +712,9 @@ fn dance_sequence_for_mode(
     }
     let idx = move_idx % count;
     match dance_mode {
+        DanceMode::Pole {
+            big_stage: Some(_), ..
+        } => Some(&DELIGHTS_BIG_STAGE_ROUTINE),
         DanceMode::Pole { .. } => POLE_ROUTINES.get(idx),
         DanceMode::StreetTwerk | DanceMode::Nine1NineStage => {
             let standalone = TWERK_MOVES.len() + NINE1NINE_STAGE_MOVES.len();
@@ -556,7 +767,7 @@ fn dance_move_label(dance_mode: DanceMode, move_idx: usize) -> &'static str {
         return seq.label;
     }
     match dance_mode {
-        DanceMode::Pole { .. } => pole_move_label(idx),
+        DanceMode::Pole { .. } => pole_move_label_for_mode(dance_mode, idx),
         DanceMode::StreetTwerk | DanceMode::Nine1NineStage => TWERK_MOVES
             .get(idx)
             .map(|mv| mv.label)
@@ -1333,9 +1544,18 @@ pub(crate) fn select_open_pole_yaw(
 
 /// Derives a per-clip authored scene pole centre for multi-pole vignette anchors
 /// (`scene_pole_from_clip_init`). `clip_init_mover` is the clip's own frame-0 origin `m`; the
-/// table entry is the measured gripping-hand offset `g = hand_local - m`, so `P_local = m + g`
-/// is exactly where the authored pole stands in that clip's scene space. Feeding `P_local` into
-/// the verified `scene_pole_local` branch lands that hand dead-center on the world pole.
+/// table entry is the measured gripping-hand offset `g = hand_local - m`, so `P_local.xy = m.xy + g`
+/// is where the authored pole stands in that clip's scene space. Feeding `P_local` into the
+/// verified `scene_pole_local` branch lands that hand dead-center on the world pole.
+///
+/// `P_local.z` is `0.0`, NOT `m.z - PED_STANDING_HALF_HEIGHT`: decompiling all 12 native pole-dance
+/// `.zas` scenes showed their root transform sits exactly on the stage deck (`z = floor_z`, e.g.
+/// `16830c8aa8e08d0b.zas` root `(-6374.585, 3558.525, 7.09)`) while every clip's `mover.z` is the
+/// ped centre height above that deck (`1.0256` on Delights big stage, `0.88..1.02` elsewhere), with
+/// the feet at `mover.z - ~1.016 ≈ 0.01`. Treating `m.z - 0.965` as the pole's deck height offset
+/// shifted `origin_z` down by ~6 cm on `poled1_flourish_1_ped_00`, sinking Lucia into the floor.
+/// With `P_local.z = 0`, `compute_native_pole_origin` yields `origin_z = floor_z`, matching the
+/// native scene root and the dedicated 6-step closed loop exactly.
 #[inline]
 fn pole_grip_scene_local(
     mv: NativeDanceMove,
@@ -1347,7 +1567,7 @@ fn pole_grip_scene_local(
     }
     let m = clip_init_mover?;
     let grip = mv.clip_pole_grips.iter().find(|e| e.0 == clip_name)?;
-    Some([m.x + grip.1, m.y + grip.2, m.z - PED_STANDING_HALF_HEIGHT])
+    Some([m.x + grip.1, m.y + grip.2, 0.0])
 }
 
 pub(crate) fn compute_native_pole_origin(
@@ -3312,6 +3532,36 @@ pub fn rescan_nearby_pole(player_pos: Vec3) -> bool {
             }
         }
     }
+    // Only one of Delights' three big-stage poles has a captured-dancer spot (#4 / polec). A
+    // shift-swap target on polea or poleb (rotation-shift colleague) must still resolve to the
+    // authoritative native pole so the 6-step closed loop starts on the right flourish step.
+    if pole.is_none() && crate::interaction::strip_club::is_on_shift() {
+        let nearest = delights_big_stage_nearest_pole(player_pos);
+        let center = DELIGHTS_BIG_STAGE_POLES[nearest];
+        let dist_2d = player_pos.dist_2d(center);
+        if dist_2d <= DELIGHTS_BIG_STAGE_POLE_MATCH_M && (center.z - player_pos.z).abs() <= 1.0 {
+            pole = Some(StripperPoleTarget {
+                entity: 0,
+                key64: 0x57A6_E000_0000_0003,
+                is_building: true,
+                world_pos: center,
+                raw_pos: center,
+                bb_min: Vec3::new(-0.022, -0.022, -1.40),
+                bb_max: Vec3::new(0.022, 0.022, 1.80),
+                floor_z: DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z,
+                dist_2d,
+            });
+            tracing::info!(
+                "intimacy[pole]: shift-swap recovered big stage pole[{nearest}] center=({:.3},{:.3},{:.3}) from spot=({:.3},{:.3},{:.3})",
+                center.x,
+                center.y,
+                center.z,
+                player_pos.x,
+                player_pos.y,
+                player_pos.z
+            );
+        }
+    }
     st.nearby_pole = pole;
     pole.is_some()
 }
@@ -3334,7 +3584,15 @@ pub fn request_next_dance_move() -> bool {
     if let Some(prev_anim) = st.active_anim.take() {
         st.pending_stop_anim = Some(prev_anim);
     }
-    let next_idx = (st.move_idx + 1) % bank_len.max(1);
+    let ppos = local_player_ped()
+        .and_then(entity_world_pos)
+        .unwrap_or(Vec3::ZERO);
+    let (next_idx, _) = resolve_pole_f_cycle(
+        st.dance_mode,
+        (st.move_idx + 1) % bank_len.max(1),
+        ppos,
+        bank_len,
+    );
     st.move_idx = next_idx;
     st.seq_step = 0;
     if let DanceMode::Pole {
@@ -3391,6 +3649,8 @@ pub fn request_start_nearby_pole_dance() -> bool {
     let mv0 = POLE_MOVES[0];
     let (stand_pos, stand_yaw, exit_pos, exit_yaw) =
         compute_pole_transforms_live(pole.world_pos, pole.floor_z, ppos, mv0);
+    let big_stage_start = delights_big_stage_start_step(pole.world_pos);
+    let big_stage = big_stage_start.map(|_| delights_big_stage_scene(DELIGHTS_BIG_STAGE_MOVE_IDX));
     st.dance_mode = DanceMode::Pole {
         pole_pos: pole.world_pos,
         floor_z: pole.floor_z,
@@ -3402,9 +3662,10 @@ pub fn request_start_nearby_pole_dance() -> bool {
         exit_yaw,
         locked_ped: player,
         started_ms: now,
+        big_stage,
     };
-    st.move_idx = 0;
-    st.seq_step = 0;
+    st.move_idx = big_stage_start.map_or(0, |_| DELIGHTS_BIG_STAGE_MOVE_IDX);
+    st.seq_step = big_stage_start.unwrap_or(0);
     st.pending_pole_exit = None;
     st.pending_pole_renudge_at_ms = 0;
     st.pending_clear_player_tasks = true;
@@ -3914,11 +4175,7 @@ fn compute_desired_prompts(
         return match st.dance_mode {
             DanceMode::Pole { .. } => (
                 Some("Next Pole Move"),
-                Some(match st.solo_outfit {
-                    SoloOutfitStage::Clothed => "Strip Top",
-                    SoloOutfitStage::TopOff => "Strip Naked",
-                    SoloOutfitStage::FullNude => "Put Outfit Back On",
-                }),
+                Some(solo_outfit_action_label(st.solo_outfit)),
                 Some("Stop Dancing"),
             ),
             DanceMode::StreetTwerk => (
@@ -5271,6 +5528,9 @@ fn handle_dance_entry_and_scan(
                 let mv0 = POLE_MOVES[0];
                 let (stand_pos, stand_yaw, exit_pos, exit_yaw) =
                     compute_pole_transforms_live(pole.world_pos, pole.floor_z, ppos, mv0);
+                let big_stage_start = delights_big_stage_start_step(pole.world_pos);
+                let big_stage =
+                    big_stage_start.map(|_| delights_big_stage_scene(DELIGHTS_BIG_STAGE_MOVE_IDX));
                 st.dance_mode = DanceMode::Pole {
                     pole_pos: pole.world_pos,
                     floor_z: pole.floor_z,
@@ -5282,9 +5542,10 @@ fn handle_dance_entry_and_scan(
                     exit_yaw,
                     locked_ped: player,
                     started_ms: now,
+                    big_stage,
                 };
-                st.move_idx = 0;
-                st.seq_step = 0;
+                st.move_idx = big_stage_start.map_or(0, |_| DELIGHTS_BIG_STAGE_MOVE_IDX);
+                st.seq_step = big_stage_start.unwrap_or(0);
                 st.pending_pole_exit = None;
                 st.pending_pole_renudge_at_ms = 0;
                 st.pending_clear_player_tasks = true;
@@ -5345,12 +5606,21 @@ fn handle_in_dance_controls(
             st.pole_ground_samples_left = 0;
             st.pole_ground_next_ms = 0;
             if let DanceMode::Pole {
-                pole_pos, floor_z, ..
+                pole_pos,
+                floor_z,
+                big_stage,
+                ..
             } = st.dance_mode
             {
-                let ent_d = ppos.sub(pole_pos);
-                let pelv =
-                    entity_bone_world_pos(player, joaat32("SKEL_Pelvis")).map(|v| v.sub(pole_pos));
+                let step = st.seq_step % DELIGHTS_BIG_STAGE_ROUTINE.steps.len();
+                // In the dedicated 3-pole loop the active pole changes per step, so measure
+                // hand/toe alignment against the step's actual physical brass pole.
+                let align_pole = big_stage.map_or(pole_pos, |_| {
+                    DELIGHTS_BIG_STAGE_POLES[DELIGHTS_BIG_STAGE_STEP_POLES[step]]
+                });
+                let ent_d = ppos.sub(align_pole);
+                let pelv = entity_bone_world_pos(player, joaat32("SKEL_Pelvis"))
+                    .map(|v| v.sub(align_pole));
                 let lhand_w = entity_bone_world_pos(player, joaat32("SKEL_L_Hand"));
                 let rhand_w = entity_bone_world_pos(player, joaat32("SKEL_R_Hand"));
                 let ltoe_w = entity_bone_world_pos(player, joaat32("SKEL_L_Toe0"));
@@ -5367,22 +5637,43 @@ fn handle_in_dance_controls(
                     (Some(a), None) | (None, Some(a)) => Some(a.z),
                     (None, None) => None,
                 };
-                let lhand = lhand_w.map(|v| v.sub(pole_pos));
-                let rhand = rhand_w.map(|v| v.sub(pole_pos));
+                let lhand = lhand_w.map(|v| v.sub(align_pole));
+                let rhand = rhand_w.map(|v| v.sub(align_pole));
                 let mv_label = pole_move_label(st.move_idx);
-                tracing::debug!(
-                    "intimacy[pole-align]: move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?} toe_above={:?} foot_above={:?}",
-                    mv_label,
-                    ent_d.x,
-                    ent_d.y,
-                    ent_d.z,
-                    ppos.z - floor_z,
-                    pelv.map(|v| (v.x, v.y, v.z)),
-                    lhand.map(|v| (v.x, v.y, v.z)),
-                    rhand.map(|v| (v.x, v.y, v.z)),
-                    toe_min_z.map(|z| z - floor_z),
-                    foot_min_z.map(|z| z - floor_z),
-                );
+                let clip_name = st.anim_req.map_or("", |r| r.clip_name);
+                if big_stage.is_some() || clip_name == "poled1_flourish_1_ped_00" {
+                    // One line per 13..26s step in the dedicated loop (~6 lines per 95s cycle),
+                    // plus the grounded D flourish on its own so its deck clearance can be
+                    // verified in the default log level.
+                    tracing::info!(
+                        "intimacy[pole-align]: big stage step={step} clip='{}' move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?} toe_above={:?} foot_above={:?}",
+                        clip_name,
+                        mv_label,
+                        ent_d.x,
+                        ent_d.y,
+                        ent_d.z,
+                        ppos.z - floor_z,
+                        pelv.map(|v| (v.x, v.y, v.z)),
+                        lhand.map(|v| (v.x, v.y, v.z)),
+                        rhand.map(|v| (v.x, v.y, v.z)),
+                        toe_min_z.map(|z| z - floor_z),
+                        foot_min_z.map(|z| z - floor_z),
+                    );
+                } else {
+                    tracing::debug!(
+                        "intimacy[pole-align]: move='{}' ent_d=({:.3},{:.3},z={:.3} above_floor={:.3}) pelvis_d={:?} lhand_d={:?} rhand_d={:?} toe_above={:?} foot_above={:?}",
+                        mv_label,
+                        ent_d.x,
+                        ent_d.y,
+                        ent_d.z,
+                        ppos.z - floor_z,
+                        pelv.map(|v| (v.x, v.y, v.z)),
+                        lhand.map(|v| (v.x, v.y, v.z)),
+                        rhand.map(|v| (v.x, v.y, v.z)),
+                        toe_min_z.map(|z| z - floor_z),
+                        foot_min_z.map(|z| z - floor_z),
+                    );
+                }
             }
         }
 
@@ -5396,6 +5687,13 @@ fn handle_in_dance_controls(
 
             if !near_waiting_client {
                 if p_primary {
+                    let leaving_big_stage = match st.dance_mode {
+                        DanceMode::Pole {
+                            big_stage: Some(scene),
+                            ..
+                        } => Some(scene),
+                        _ => None,
+                    };
                     let bank_len = match st.dance_mode {
                         DanceMode::Pole { .. } => pole_bank_len(),
                         DanceMode::StreetTwerk | DanceMode::Nine1NineStage => {
@@ -5406,31 +5704,77 @@ fn handle_in_dance_controls(
                     if let Some(prev_anim) = st.active_anim.take() {
                         st.pending_stop_anim = Some(prev_anim);
                     }
-                    let next_idx = (st.move_idx + 1) % bank_len.max(1);
+                    let raw_next_idx = match leaving_big_stage {
+                        Some(scene) => (scene.resume_move_idx + 1) % bank_len.max(1),
+                        None => (st.move_idx + 1) % bank_len.max(1),
+                    };
+                    let (next_idx, reenter_big_stage) =
+                        resolve_pole_f_cycle(st.dance_mode, raw_next_idx, ppos, bank_len);
                     st.move_idx = next_idx;
-                    st.seq_step = 0;
+                    st.seq_step = reenter_big_stage.map_or(0, |(_, step)| step);
                     if let DanceMode::Pole {
-                        pole_pos,
+                        ref mut pole_pos,
                         floor_z,
                         ref mut stand_pos,
-                        stand_yaw,
+                        ref mut stand_yaw,
                         nudge_pos,
                         nudge_yaw,
+                        ref mut exit_pos,
+                        ref mut exit_yaw,
+                        ref mut big_stage,
                         ..
                     } = st.dance_mode
                     {
-                        let mv = pole_anchor_for_move(next_idx);
-                        let ey = stand_yaw + nudge_yaw;
-                        let eff_yaw = ey.sin().atan2(ey.cos());
-                        *stand_pos = compute_pole_move_anchor(
-                            pole_pos,
-                            floor_z,
-                            eff_yaw,
-                            mv.grip_right,
-                            mv.grip_fwd,
-                            mv.base_z_offset,
-                        )
-                        .add(nudge_pos);
+                        if let Some((nearest, start_step)) = reenter_big_stage {
+                            *pole_pos = DELIGHTS_BIG_STAGE_POLES[nearest];
+                            let mv0 = POLE_MOVES[18];
+                            let (sp, sy, ep, ey) =
+                                compute_pole_transforms_live(*pole_pos, floor_z, ppos, mv0);
+                            *stand_pos = sp;
+                            *stand_yaw = sy;
+                            *exit_pos = ep;
+                            *exit_yaw = ey;
+                            *big_stage =
+                                Some(delights_big_stage_scene(DELIGHTS_BIG_STAGE_MOVE_IDX));
+                            tracing::info!(
+                                "intimacy[pole]: F -> big stage native loop pole[{nearest}]=({:.3},{:.3},{:.3}) start_step={start_step}",
+                                pole_pos.x,
+                                pole_pos.y,
+                                pole_pos.z
+                            );
+                        } else if big_stage.take().is_some() {
+                            // Y leaves the 6-step big-stage combo for another pole routine:
+                            // re-anchor onto the nearest of the three big-stage poles first.
+                            let nearest = delights_big_stage_nearest_pole(ppos);
+                            *pole_pos = DELIGHTS_BIG_STAGE_POLES[nearest];
+                            let mv0 = POLE_MOVES[0];
+                            let (sp, sy, ep, ey) =
+                                compute_pole_transforms_live(*pole_pos, floor_z, ppos, mv0);
+                            *stand_pos = sp;
+                            *stand_yaw = sy;
+                            *exit_pos = ep;
+                            *exit_yaw = ey;
+                            tracing::info!(
+                                "intimacy[pole]: big stage F -> nearest pole[{nearest}]=({:.3},{:.3},{:.3}) then routine '{}'",
+                                pole_pos.x,
+                                pole_pos.y,
+                                pole_pos.z,
+                                pole_move_label(next_idx)
+                            );
+                        } else {
+                            let mv = pole_anchor_for_move(next_idx);
+                            let ey = *stand_yaw + nudge_yaw;
+                            let eff_yaw = ey.sin().atan2(ey.cos());
+                            *stand_pos = compute_pole_move_anchor(
+                                *pole_pos,
+                                floor_z,
+                                eff_yaw,
+                                mv.grip_right,
+                                mv.grip_fwd,
+                                mv.base_z_offset,
+                            )
+                            .add(nudge_pos);
+                        }
                     }
                     st.pending_pole_renudge_at_ms = 0;
                     st.pole_ground_next_ms = 0;
@@ -5901,27 +6245,41 @@ fn pump_pole_orbit_camera(
     orbit_ddist: f32,
 ) {
     let want_pole_cam = if let DanceMode::Pole {
-        pole_pos, floor_z, ..
+        pole_pos,
+        floor_z,
+        big_stage,
+        ..
     } = st.dance_mode
     {
         if is_first_person_view_active() {
             None
         } else {
+            // On Delights' big stage the dancer travels between three poles; anchor the camera
+            // clearance probe and focus blend on the step's active pole rather than the entry pole.
+            let active_pole = big_stage.map_or(pole_pos, |_| {
+                let step = st.seq_step % DELIGHTS_BIG_STAGE_ROUTINE.steps.len();
+                let pole = DELIGHTS_BIG_STAGE_POLES[DELIGHTS_BIG_STAGE_STEP_POLES[step]];
+                let mover = big_stage_step_mover_world(step, 0.5);
+                Vec3::new((pole.x + mover.x) * 0.5, (pole.y + mover.y) * 0.5, floor_z)
+            });
             local_player_ped()
                 .filter(|&p| ped_current_vehicle(p).is_none())
-                .map(|player| (player, pole_pos, floor_z))
+                .map(|player| (player, active_pole, floor_z, big_stage.is_some()))
         }
     } else {
         None
     };
-    if let Some((player, pole_pos, floor_z)) = want_pole_cam {
+    if let Some((player, pole_pos, floor_z, big_stage)) = want_pole_cam {
         let ppos = entity_world_pos(player).unwrap_or(pole_pos);
         let body = entity_bone_world_pos(player, joaat32("SKEL_Spine2"))
             .or_else(|| entity_bone_world_pos(player, joaat32("SKEL_Pelvis")))
             .unwrap_or(Vec3::new(ppos.x, ppos.y, floor_z + 1.0));
+        // Follow the dancer horizontally (0.85 weight on the big stage vs 0.40 on a single pole)
+        // while keeping enough pole framing for a steady composition.
+        let follow = if big_stage { 0.85 } else { 0.40 };
         let target_focus = Vec3::new(
-            pole_pos.x + (body.x - pole_pos.x) * 0.40,
-            pole_pos.y + (body.y - pole_pos.y) * 0.40,
+            pole_pos.x + (body.x - pole_pos.x) * follow,
+            pole_pos.y + (body.y - pole_pos.y) * follow,
             body.z.clamp(floor_z + 0.50, floor_z + 2.35),
         );
         let is_club = crate::interaction::strip_club::is_on_shift()
@@ -6139,18 +6497,21 @@ fn pump_anim_stream(mut st: &mut EscortState, now_ms: u64) {
                     // Advance transitions when their scripted task finishes (60s safety cap),
                     // otherwise looping steps advance on `hold_ms`.
                     let limit_ms = if step.looping { req.hold_ms } else { 60_000 };
-                    if elapsed >= limit_ms || task_finished {
+                    if seq.steps.len() > 1 && (elapsed >= limit_ms || task_finished) {
                         advance_sequence_step(&mut st, now_ms, task_finished, limit_ms);
                     }
                 }
             } else if !req.looping && matches!(st.dance_mode, DanceMode::Pole { .. }) {
                 if let Some(player) = local_player_ped() {
                     if !unsafe { is_script_task_active_locked(player, TASK_ID_SCRIPTED_ANIM) } {
-                        let next_idx = (st.move_idx + 1) % pole_bank_len();
+                        let mut next_idx = (st.move_idx + 1) % pole_bank_len();
+                        if next_idx == DELIGHTS_BIG_STAGE_MOVE_IDX {
+                            next_idx = (next_idx + 1) % pole_bank_len();
+                        }
                         tracing::info!(
                             "intimacy[pole]: non-looping move '{}' finished -> auto-advancing to '{}'",
                             req.label,
-                            pole_move_label(next_idx)
+                            pole_move_label_for_mode(st.dance_mode, next_idx)
                         );
                         st.move_idx = next_idx;
                         queue_move_anim(&mut st, now_ms);
@@ -7077,7 +7438,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
         let dispatch_job = st
             .anim_req
             .filter(|r| !r.dispatched && r.dict_loaded)
-            .map(|r| (r, st.dance_mode, st.move_idx));
+            .map(|r| (r, st.dance_mode, st.move_idx, st.seq_step));
         (stop_anim, clear_tasks, force_idle, pole_exit, dispatch_job)
     };
 
@@ -7130,8 +7491,8 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
     }
 
     // 4) Dispatch streamed dance clip via `TASK_SCRIPTED_ANIMATION` safely at `tid == 0`.
-    let mut dispatch_outcome: Option<(u32, u32, bool, bool)> = None; // (dict, clip, ok, clip_missing)
-    if let Some((req, dance_mode, move_idx)) = dispatch_job {
+    let mut dispatch_outcome: Option<(u32, u32, bool, bool)> = None;
+    if let Some((req, dance_mode, move_idx, seq_step)) = dispatch_job {
         if dance_mode != DanceMode::None {
             if let Some(player) = local_player_ped() {
                 let clip_ptr = unsafe { get_anim_clip_locked(req.dict_hash, req.clip_hash) };
@@ -7150,6 +7511,7 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         stand_yaw,
                         nudge_pos,
                         nudge_yaw,
+                        big_stage,
                         ..
                     } = dance_mode
                     {
@@ -7164,14 +7526,30 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                         {
                             mv.scene_pole_local = Some(p_local);
                         }
-                        let (origin_pos, scene_yaw, use_extract) = compute_native_pole_origin(
-                            pole_pos,
-                            floor_z,
-                            eff_yaw,
-                            nudge_pos,
-                            clip_init_mover,
-                            mv,
-                        );
+                        // Delights' big stage uses the single fixed native `.zas` scene transform
+                        // for all six authored clips; their root-motion chain is continuous by
+                        // construction, so no per-step origin recomputation or drift is needed.
+                        let (origin_pos, scene_yaw, use_extract) = if let Some(scene) = big_stage {
+                            let step = seq_step % DELIGHTS_BIG_STAGE_ROUTINE.steps.len();
+                            tracing::info!(
+                                "intimacy[pole]: big stage native step {step} '{}' origin=({:.3},{:.3},{:.3}) yaw={:.1}deg",
+                                req.clip_name,
+                                scene.origin.x,
+                                scene.origin.y,
+                                scene.origin.z,
+                                scene.scene_yaw.to_degrees()
+                            );
+                            (scene.origin, scene.scene_yaw, true)
+                        } else {
+                            compute_native_pole_origin(
+                                pole_pos,
+                                floor_z,
+                                eff_yaw,
+                                nudge_pos,
+                                clip_init_mover,
+                                mv,
+                            )
+                        };
                         let flags1 = ANIM_FLAG_OVERRIDE_PHYSICS
                             | ANIM_FLAG_USE_KINEMATIC_PHYSICS
                             | ANIM_FLAG_NOT_INTERRUPTABLE
@@ -7503,6 +7881,244 @@ mod tests {
             true,
             1.2
         ));
+    }
+
+    #[test]
+    fn single_pole_routines_exclude_cross_pole_transitions() {
+        let solo: Vec<_> = POLE_ROUTINES
+            .iter()
+            .filter(|s| s.label.starts_with("Delights Big Stage Pole "))
+            .collect();
+        assert_eq!(solo.len(), 3);
+        for seq in solo {
+            assert_eq!(seq.steps.len(), 1, "{}", seq.label);
+            assert!(
+                !seq.steps[0].clip_name.contains("_to_"),
+                "{}",
+                seq.steps[0].clip_name
+            );
+        }
+        assert_eq!(DELIGHTS_BIG_STAGE_ROUTINE.steps.len(), 6);
+        assert_eq!(DELIGHTS_BIG_STAGE_ROUTINE.steps[3].clip_hash, 0xE63F5CEC);
+        assert_eq!(DELIGHTS_BIG_STAGE_ROUTINE.steps[4].clip_hash, 0x0EA37BED);
+        assert_eq!(DELIGHTS_BIG_STAGE_ROUTINE.steps[5].clip_hash, 0x013EDE59);
+        assert!(
+            DELIGHTS_BIG_STAGE_ROUTINE
+                .steps
+                .iter()
+                .all(|s| s.pole_move == Some(POLE_MOVES[18]))
+        );
+    }
+
+    #[test]
+    fn delights_big_stage_three_poles_select_start_step() {
+        for (i, pole) in DELIGHTS_BIG_STAGE_POLES.iter().enumerate() {
+            assert_eq!(
+                delights_big_stage_start_step(*pole),
+                Some(DELIGHTS_BIG_STAGE_START_STEPS[i])
+            );
+            assert_eq!(
+                DELIGHTS_BIG_STAGE_STEP_POLES[DELIGHTS_BIG_STAGE_START_STEPS[i]],
+                i
+            );
+            assert!(
+                big_stage_local_to_world(DELIGHTS_BIG_STAGE_LOCAL_POLES[i]).dist_2d(*pole) < 0.02
+            );
+        }
+        assert_eq!(DELIGHTS_BIG_STAGE_START_STEPS, [4, 0, 2]);
+        assert_eq!(
+            delights_big_stage_start_step(Vec3::new(-684.5675, 1218.8293, 4.052)),
+            None
+        );
+        assert_eq!(
+            delights_big_stage_start_step(Vec3::new(-6365.285, 3573.392, 8.490)),
+            None
+        );
+        assert_eq!(
+            delights_big_stage_nearest_pole(DELIGHTS_BIG_STAGE_POLES[1]),
+            1
+        );
+    }
+
+    #[test]
+    fn delights_big_stage_returns_on_next_f_cycle() {
+        let bank = pole_bank_len();
+        assert_eq!(DELIGHTS_BIG_STAGE_MOVE_IDX, POLE_ROUTINES.len());
+        assert_eq!(bank, POLE_ROUTINES.len() + 1);
+        // Leaving the big stage via F starts at routine 0, and a full rotation lands back
+        // on the dedicated 6-step big-stage slot.
+        let scene = delights_big_stage_scene(DELIGHTS_BIG_STAGE_MOVE_IDX);
+        let mut idx = (scene.resume_move_idx + 1) % bank;
+        assert_eq!(idx, 0);
+        for _ in 1..bank {
+            idx = (idx + 1) % bank;
+        }
+        assert_eq!(idx, DELIGHTS_BIG_STAGE_MOVE_IDX);
+        let mode = DanceMode::Pole {
+            pole_pos: DELIGHTS_BIG_STAGE_POLES[1],
+            floor_z: 7.09,
+            stand_pos: Vec3::ZERO,
+            stand_yaw: 0.0,
+            nudge_pos: Vec3::ZERO,
+            nudge_yaw: 0.0,
+            exit_pos: Vec3::ZERO,
+            exit_yaw: 0.0,
+            locked_ped: 0,
+            started_ms: 0,
+            big_stage: Some(scene),
+        };
+        assert_eq!(
+            dance_sequence_for_mode(mode, idx).map(|s| s.label),
+            Some(DELIGHTS_BIG_STAGE_ROUTINE.label)
+        );
+        assert_eq!(
+            dance_move_label(mode, idx),
+            DELIGHTS_BIG_STAGE_ROUTINE.label
+        );
+        // Off-stage, that slot has no authored single-pole routine and must be skipped.
+        let mut off_stage = mode;
+        if let DanceMode::Pole { big_stage, .. } = &mut off_stage {
+            *big_stage = None;
+        }
+        assert!(dance_sequence_for_mode(off_stage, idx).is_none());
+    }
+
+    #[test]
+    fn big_stage_f_slot_is_exclusive_to_delights_three_poles() {
+        let bank = pole_bank_len();
+        let make_mode = |pole_pos: Vec3, big_stage: Option<BigStageScene>| DanceMode::Pole {
+            pole_pos,
+            floor_z: 7.09,
+            stand_pos: Vec3::ZERO,
+            stand_yaw: 0.0,
+            nudge_pos: Vec3::ZERO,
+            nudge_yaw: 0.0,
+            exit_pos: Vec3::ZERO,
+            exit_yaw: 0.0,
+            locked_ped: 0,
+            started_ms: 0,
+            big_stage,
+        };
+        // On any of the three Delights big-stage poles, F completes a rotation and
+        // re-enters the native 6-step loop at that pole's flourish step.
+        for (i, pole) in DELIGHTS_BIG_STAGE_POLES.iter().enumerate() {
+            let mode = make_mode(*pole, None);
+            let (idx, reenter) =
+                resolve_pole_f_cycle(mode, DELIGHTS_BIG_STAGE_MOVE_IDX, *pole, bank);
+            assert_eq!(idx, DELIGHTS_BIG_STAGE_MOVE_IDX);
+            assert_eq!(reenter, Some((i, DELIGHTS_BIG_STAGE_START_STEPS[i])));
+        }
+        // Leaving the dedicated loop via F always resumes at routine 0.
+        let scene = delights_big_stage_scene(DELIGHTS_BIG_STAGE_MOVE_IDX);
+        let (idx, reenter) = resolve_pole_f_cycle(
+            make_mode(DELIGHTS_BIG_STAGE_POLES[1], Some(scene)),
+            0,
+            DELIGHTS_BIG_STAGE_POLES[1],
+            bank,
+        );
+        assert_eq!((idx, reenter), (0, None));
+        // Every other stage/pole skips the big-stage slot entirely.
+        for other in [
+            Vec3::new(-684.5675, 1218.8293, 4.052), // apartment pole
+            Vec3::new(-6365.285, 3573.392, 8.490),  // Delights small stage / other pole
+        ] {
+            let (idx, reenter) = resolve_pole_f_cycle(
+                make_mode(other, None),
+                DELIGHTS_BIG_STAGE_MOVE_IDX,
+                other,
+                bank,
+            );
+            assert_eq!(
+                (idx, reenter),
+                (0, None),
+                "off-stage pole {other:?} must not enter big stage"
+            );
+        }
+    }
+
+    #[test]
+    fn delights_big_stage_native_mover_chain_is_continuous_and_grounded() {
+        assert_eq!(
+            DELIGHTS_BIG_STAGE_NATIVE_ORIGIN,
+            Vec3::new(-6374.585, 3558.525, 7.09)
+        );
+        assert_eq!(BIG_STAGE_D_Z_LIFT, 0.0);
+        assert_eq!(DELIGHTS_BIG_STAGE_STEP_MOVERS.len(), 6);
+        for i in 0..6 {
+            let (_, end) = DELIGHTS_BIG_STAGE_STEP_MOVERS[i];
+            let (next_start, _) = DELIGHTS_BIG_STAGE_STEP_MOVERS[(i + 1) % 6];
+            assert!(
+                (end.0 - next_start.0).hypot(end.1 - next_start.1) < 0.001,
+                "step {i} -> {} mover discontinuity",
+                (i + 1) % 6
+            );
+            let w = big_stage_step_mover_world(i, 0.0);
+            assert!((w.z - 7.09).abs() < 0.001);
+        }
+        for step in [0, 2, 4] {
+            let w = big_stage_step_mover_world(step, 0.0);
+            assert!(
+                w.dist_2d(DELIGHTS_BIG_STAGE_POLES[DELIGHTS_BIG_STAGE_STEP_POLES[step]]) < 0.55,
+                "flourish step {step} mover must sit beside its pole"
+            );
+        }
+    }
+
+    #[test]
+    fn big_stage_grip_origins_match_native_scene_deck() {
+        // Frame-0 movers read from `16830c8aa8e08d0b.zas` / `big_stage.zcd`:
+        // every clip has `mover.z = 1.0256` (ped centre above the deck), while the
+        // native scene root already sits on the deck at `z = 7.09`.
+        let clips = [
+            (
+                "polea_flourish_1_ped_00",
+                Vec3::new(-2.341921, 1.818381, 1.0256),
+                POLE_MOVES[18],
+            ),
+            (
+                "poleb_flourish_1_ped_00",
+                Vec3::new(0.232108, -0.134333, 1.0256),
+                POLE_MOVES[18],
+            ),
+            (
+                "poled1_flourish_1_ped_00",
+                Vec3::new(-1.858856, 0.048776, 1.0256),
+                POLE_MOVES[20],
+            ),
+        ];
+        for (clip, mover, mv) in clips {
+            let p = pole_grip_scene_local(mv, clip, Some(mover)).expect("calibrated grip");
+            assert_eq!(p[2], 0.0, "{clip}: deck height in scene space must be 0");
+            let mv = NativeDanceMove {
+                scene_pole_local: Some(p),
+                ..mv
+            };
+            let (origin, _, extract) = compute_native_pole_origin(
+                DELIGHTS_BIG_STAGE_POLES[1],
+                7.09,
+                0.0,
+                Vec3::ZERO,
+                Some(mover),
+                mv,
+            );
+            assert!(extract, "{clip}: extract initial offset must stay enabled");
+            assert!(
+                (origin.z - DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z).abs() < 0.001,
+                "{clip}: origin.z {:.4} must match native scene root 7.09",
+                origin.z
+            );
+        }
+        // Apartment vignette keeps its 1mm-verified pole-base local z (-1.753).
+        let apt = POLE_MOVES[1];
+        let (origin, _, _) = compute_native_pole_origin(
+            Vec3::new(-684.5675, 1218.8293, 4.052),
+            2.859,
+            0.0,
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, 0.0, -0.8088)),
+            apt,
+        );
+        assert!((origin.z - 4.612).abs() < 0.001);
     }
 
     #[test]

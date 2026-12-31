@@ -438,6 +438,10 @@ struct Show {
     last_suppress_ms: u64,
     /// Current authored step inside a continuous club-stage routine (`0` for standalone clips).
     step_idx: usize,
+    /// Entry step of Delights' native 6-step three-pole big-stage loop when Lucia is performing
+    /// it in Jason's clock-in show (`None` = ordinary single-pole `POLE_MOVES` rotation).
+    /// While `Some`, `Phase::Dancing.move_idx` indexes `DELIGHTS_BIG_STAGE_ROUTINE.steps`.
+    big_stage: Option<usize>,
     /// Dict / clip hash actually dispatched for the current step (used by `stop_move`).
     active_anim: Option<(u32, u32)>,
 }
@@ -478,6 +482,7 @@ impl Show {
             shown: (None, None, None),
             last_suppress_ms: 0,
             step_idx: 0,
+            big_stage: None,
             active_anim: None,
         }
     }
@@ -1402,6 +1407,7 @@ unsafe fn begin_duet_show(st: &mut Show, ppos: Vec3, swap: SwapTarget, now: u64)
     st.left_club_ms = 0;
     st.reapply_lingerie_ms = 0;
     st.step_idx = 0;
+    st.big_stage = None;
     st.active_anim = None;
     st.phase = Phase::Dancing {
         move_idx: 0,
@@ -1426,6 +1432,10 @@ unsafe fn begin_duet_show(st: &mut Show, ppos: Vec3, swap: SwapTarget, now: u64)
 /// Starts Lucia's show at the spot Jason chose (walking there first).
 unsafe fn begin_stage_show(st: &mut Show, pole: Pole, label: &'static str, now: u64) {
     let venue = pole.venue;
+    // Delights' big stage has three physical brass poles sharing one native 6-step `.zas` loop;
+    // entering from any of them starts the corresponding flourish instead of a single-pole clip.
+    let big_stage = escort::delights_big_stage_start_step(pole.pos);
+    st.big_stage = big_stage;
     st.pole = Some(pole);
     st.ground_return = None;
     st.next_tip_ms = 0;
@@ -1453,13 +1463,13 @@ unsafe fn begin_stage_show(st: &mut Show, pole: Pole, label: &'static str, now: 
     if let Spot::Cage { partner, .. } = pole.kind {
         unsafe { rva::set_ped_blocking_non_temp_events_locked(partner, true) };
     }
-    unsafe { walk_to_spot(st, pole) };
+    unsafe { walk_to_spot(st.big_stage, st, pole) };
     st.phase = Phase::Walking {
         since_ms: now,
         tasked_ms: now,
     };
     tracing::info!(
-        "intimacy[lucia_stage]: '{label}' at {} {} ({:.2},{:.2},{:.2})",
+        "intimacy[lucia_stage]: '{label}' at {} {} ({:.2},{:.2},{:.2}) big_stage={big_stage:?}",
         strip_club::CLUB_VENUES[venue].name,
         pole.kind.word(),
         pole.pos.x,
@@ -1570,14 +1580,22 @@ unsafe fn begin_shift_swap_show(st: &mut Show, ppos: Vec3, swap: SwapTarget, now
     st.left_club_ms = 0;
     st.reapply_lingerie_ms = 0;
     st.step_idx = 0;
+    // A shift-swap target on any of Delights' three big-stage poles starts the native 6-step
+    // three-pole loop from that pole's flourish step, matching Lucia's own shift-swap path.
+    let big_stage = if swap.dance == strip_club::ShiftSwapDance::Pole {
+        escort::delights_big_stage_start_step(pole_pos)
+    } else {
+        None
+    };
+    st.big_stage = big_stage;
     st.active_anim = None;
     st.phase = Phase::Dancing {
-        move_idx: 0,
+        move_idx: big_stage.unwrap_or(0),
         state: MoveState::Loading { since_ms: now },
     };
     ARMED.store(true, Ordering::Release);
     tracing::info!(
-        "intimacy[lucia_stage]: shift swap at {} {} ({:.2},{:.2},{:.2}) pole=({:.2},{:.2},{:.2}) floor_z={:.2} dancer={:#x} dance={:?} Jason=({:.1},{:.1},{:.1})",
+        "intimacy[lucia_stage]: shift swap at {} {} ({:.2},{:.2},{:.2}) pole=({:.2},{:.2},{:.2}) floor_z={:.2} big_stage={big_stage:?} dancer={:#x} dance={:?} Jason=({:.1},{:.1},{:.1})",
         v.name,
         pole.kind.word(),
         swap.spot.x,
@@ -1717,6 +1735,7 @@ fn reset_shift(st: &mut Show) {
     unsafe { release_block_areas(st) };
     st.phase = Phase::Idle;
     st.step_idx = 0;
+    st.big_stage = None;
     st.active_anim = None;
     st.pole = None;
     st.scanned = None;
@@ -1742,11 +1761,22 @@ fn stand_for(pole: Pole, lucia_pos: Vec3, mv: escort::NativeDanceMove) -> (Vec3,
 }
 
 /// Where she walks to, its heading, and how close counts as there.
-fn walk_target(pole: Pole, lucia_pos: Vec3) -> (Vec3, f32, f32) {
+fn walk_target(big_stage: Option<usize>, pole: Pole, lucia_pos: Vec3) -> (Vec3, f32, f32) {
     match pole.kind {
         Spot::Pole => {
-            let (stand, yaw) = stand_for(pole, lucia_pos, escort::POLE_MOVES[0]);
-            (stand, yaw, 0.6)
+            if let Some(step) = big_stage {
+                // Big-stage clips use `EXTRACT_INITIAL_OFFSET` under the fixed native `.zas`
+                // transform, so walk to the entry flourish's authored mover position.
+                let mover = escort::big_stage_step_mover_world(step, 0.0);
+                (
+                    Vec3::new(mover.x, mover.y, pole.floor_z + PED_HALF_HEIGHT),
+                    escort::DELIGHTS_BIG_STAGE_NATIVE_YAW,
+                    0.6,
+                )
+            } else {
+                let (stand, yaw) = stand_for(pole, lucia_pos, escort::POLE_MOVES[0]);
+                (stand, yaw, 0.6)
+            }
         }
         Spot::Cage { stand, yaw, .. } | Spot::CageSolo { stand, yaw } => (stand, yaw, 0.6),
         Spot::Duet { stand, yaw, .. } => (stand, yaw, 0.6),
@@ -1755,11 +1785,11 @@ fn walk_target(pole: Pole, lucia_pos: Vec3) -> (Vec3, f32, f32) {
     }
 }
 
-unsafe fn walk_to_spot(st: &mut Show, pole: Pole) {
+unsafe fn walk_to_spot(big_stage: Option<usize>, st: &mut Show, pole: Pole) {
     let Some(lpos) = rva::entity_world_pos(st.lucia) else {
         return;
     };
-    let (to, yaw, near) = walk_target(pole, lpos);
+    let (to, yaw, near) = walk_target(big_stage, pole, lpos);
     let ok = unsafe {
         rva::task_follow_nav_mesh_to_coord_locked(st.lucia, to, 1.4, -1, near * 0.5, yaw)
     };
@@ -1811,8 +1841,41 @@ unsafe fn stop_move(st: &mut Show, pole: Pole, idx: usize) {
     }
 }
 
+/// Jason's "Next Pole Move" bank: the ordinary `POLE_MOVES` plus Delights' exclusive
+/// 6-step three-pole loop as the final slot (mirrors `escort`'s F-cycle exclusivity).
+fn pole_next_bank_len() -> usize {
+    escort::POLE_MOVES.len() + 1
+}
+
+fn advance_pole_next(st: &mut Show, pole: Pole, move_idx: usize, lpos: Vec3) -> usize {
+    if st.big_stage.is_some() {
+        // Leave the dedicated loop, re-anchoring onto the nearest of its three real poles.
+        let nearest = escort::delights_big_stage_nearest_pole(lpos);
+        let anchor = escort::DELIGHTS_BIG_STAGE_POLES[nearest];
+        if let Some(p) = &mut st.pole {
+            p.pos = anchor;
+            p.floor_z = escort::DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z;
+        }
+        st.big_stage = None;
+        tracing::info!("intimacy[lucia_stage]: big stage next -> pole[{nearest}] ordinary move 0");
+        return 0;
+    }
+    let next = (move_idx + 1) % pole_next_bank_len();
+    if next == escort::POLE_MOVES.len() {
+        if let Some(start) = escort::delights_big_stage_start_step(pole.pos) {
+            st.big_stage = Some(start);
+            tracing::info!(
+                "intimacy[lucia_stage]: next -> big stage native loop start_step={start}"
+            );
+            return start;
+        }
+        return 0;
+    }
+    next
+}
+
 unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, now: u64) {
-    let Some(pole) = st.pole else {
+    let Some(mut pole) = st.pole else {
         st.phase = Phase::Idle;
         return;
     };
@@ -1880,19 +1943,19 @@ unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, no
             tasked_ms,
         } => {
             let lpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
-            let (to, _, near_m) = walk_target(pole, lpos);
+            let (to, _, near_m) = walk_target(st.big_stage, pole, lpos);
             if lpos.dist_2d(to) <= near_m || now.saturating_sub(since_ms) >= WALK_TIMEOUT_MS {
                 unsafe { arrive(st, pole) };
                 st.step_idx = 0;
                 st.active_anim = None;
                 st.phase = Phase::Dancing {
-                    move_idx: 0,
+                    move_idx: st.big_stage.unwrap_or(0),
                     state: MoveState::Loading { since_ms: now },
                 };
             } else if now.saturating_sub(tasked_ms) >= WALK_RETASK_MS
                 && !rva::is_ped_task_active(lucia, TASK_ID_CONTROL_MOVEMENT)
             {
-                unsafe { walk_to_spot(st, pole) };
+                unsafe { walk_to_spot(st.big_stage, st, pole) };
                 st.phase = Phase::Walking {
                     since_ms,
                     tasked_ms: now,
@@ -1902,8 +1965,11 @@ unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, no
         Phase::Dancing { move_idx, state } => {
             let state = if p_next {
                 unsafe { stop_move(st, pole, move_idx) };
+                let dpos = rva::entity_world_pos(lucia).unwrap_or(pole.pos);
+                let next = advance_pole_next(st, pole, move_idx, dpos);
+                pole = st.pole.unwrap_or(pole);
                 st.phase = Phase::Dancing {
-                    move_idx: next_move(move_idx, pole.kind.moves()),
+                    move_idx: next,
                     state: MoveState::Loading { since_ms: now },
                 };
                 None
@@ -1911,7 +1977,7 @@ unsafe fn on_stage(st: &mut Show, t: &StageTuning, player: usize, ppos: Vec3, no
                 Some(state)
             };
             let state = if let Some(state) = state {
-                if unsafe { keep_on_stage(st, pole, now) } {
+                if unsafe { keep_on_stage(st, pole, move_idx, now) } {
                     // Native follow/scenario AI tried to pull her off stage: re-dispatch the SAME
                     // move so the routine does not visibly restart from move 0.
                     Some(MoveState::Loading { since_ms: now })
@@ -1952,15 +2018,20 @@ unsafe fn detach_companion_follow_locked(st: &Show, player: usize) {
 /// Suppresses native companion / club-scenario AI that walks Lucia off the stage as soon as Jason
 /// moves away. Re-asserts her stage spot and clears the intruding primary locomotion task so her
 /// dance keeps running until Jason explicitly stops it.
-unsafe fn keep_on_stage(st: &mut Show, pole: Pole, now: u64) -> bool {
+unsafe fn keep_on_stage(st: &mut Show, pole: Pole, move_idx: usize, now: u64) -> bool {
     let lucia = st.lucia;
     let Some(lpos) = rva::entity_world_pos(lucia) else {
         return false;
     };
-    // Low pole poses dip ~0.85 m below the standing ped Z (observed 3.20 m on a 3.09 m deck), so
-    // -0.75 m treated a perfectly on-pole crouch as "off stage" and killed her dance every ~7 s.
-    let off_stage =
-        lpos.dist_2d(pole.pos) > 1.9 || (lpos.z - PED_HALF_HEIGHT) < pole.floor_z - 1.15;
+    // The native 6-step big-stage loop reaches across all three brass poles (~4.06 m span), so
+    // the ordinary single-pole 1.9 m leash would falsely pull her off stage mid-transition.
+    let off_stage = if st.big_stage.is_some() {
+        !escort::delights_big_stage_contains(lpos)
+    } else {
+        // Low pole poses dip ~0.85 m below the standing ped Z (observed 3.20 m on a 3.09 m
+        // deck), so -0.75 m treated a perfectly on-pole crouch as "off stage".
+        lpos.dist_2d(pole.pos) > 1.9 || (lpos.z - PED_HALF_HEIGHT) < pole.floor_z - 1.15
+    };
     let since_suppress = now.saturating_sub(st.last_suppress_ms);
     // The companion "follow Jason" task lives in the primary task tree (slots 0..6); checking only
     // slot 3 and only the secondary task tree left it running right through the dance animation.
@@ -1973,6 +2044,10 @@ unsafe fn keep_on_stage(st: &mut Show, pole: Pole, now: u64) -> bool {
         return false;
     }
     let stand = match pole.kind {
+        Spot::Pole if st.big_stage.is_some() => {
+            let mover = escort::big_stage_step_mover_world(move_idx, 0.5);
+            Vec3::new(mover.x, mover.y, pole.floor_z + PED_HALF_HEIGHT)
+        }
         Spot::Pole => stand_for(pole, lpos, escort::POLE_MOVES[0]).0,
         Spot::Cage { stand, .. }
         | Spot::CageSolo { stand, .. }
@@ -2007,6 +2082,7 @@ unsafe fn stop_dancing(st: &mut Show, now: u64) {
     if let (Phase::Dancing { move_idx, .. }, Some(pole)) = (st.phase, st.pole) {
         unsafe { stop_move(st, pole, move_idx) };
     }
+    st.big_stage = None;
     if let Some(duet) = st.duet_partner.take() {
         strip_club::duet::release_partner(duet.ped, duet.handle, duet.kind);
     }
@@ -2190,6 +2266,120 @@ unsafe fn step_club_stage_move(
     }
 }
 
+/// Drives Delights' native 6-step three-pole closed loop in Jason's clock-in show, using the
+/// exact fixed `.zas` scene transform and step durations as `escort::DanceMode::Pole::big_stage`.
+unsafe fn step_big_stage_move(
+    st: &mut Show,
+    t: &StageTuning,
+    pole: Pole,
+    idx: usize,
+    state: MoveState,
+    now: u64,
+) {
+    let lucia = st.lucia;
+    let steps = escort::DELIGHTS_BIG_STAGE_ROUTINE.steps.len();
+    let step = idx % steps;
+    let (dict, clip, label, clip_name, looping, hold_ms) =
+        escort::delights_big_stage_step_clip(step);
+    let scene = escort::delights_big_stage_scene(escort::DELIGHTS_BIG_STAGE_MOVE_IDX);
+    let flags = ANIM_FLAG_OVERRIDE_PHYSICS
+        | ANIM_FLAG_USE_KINEMATIC_PHYSICS
+        | ANIM_FLAG_NOT_INTERRUPTABLE
+        | ANIM_FLAG_EXTRACT_INITIAL_OFFSET
+        | if looping { ANIM_FLAG_LOOPING } else { 0 };
+    let limit_ms = if looping {
+        hold_ms
+    } else {
+        CLUB_STAGE_TRANSITION_CAP_MS
+    };
+    let skip = |st: &mut Show| {
+        tracing::warn!("intimacy[lucia_stage]: big stage move '{clip_name}' skipped");
+        st.big_stage = None;
+        st.phase = Phase::Dancing {
+            move_idx: 0,
+            state: MoveState::Loading { since_ms: now },
+        };
+    };
+    match state {
+        MoveState::Loading { since_ms } => unsafe {
+            if !rva::has_current_script_handler_locked() {
+                return;
+            }
+            if !rva::does_anim_dict_exist_locked(dict) {
+                return skip(st);
+            }
+            rva::request_anim_dict_locked(dict);
+            if !rva::has_anim_dict_loaded_locked(dict) {
+                if now.saturating_sub(since_ms) > DICT_TIMEOUT_MS {
+                    return skip(st);
+                }
+                return;
+            }
+            if rva::get_anim_clip_locked(dict, clip) == 0 {
+                return skip(st);
+            }
+            if rva::task_scripted_anim_at_origin_locked(
+                lucia,
+                dict,
+                clip,
+                -1,
+                flags,
+                0,
+                0.30,
+                0.35,
+                scene.origin,
+                scene.scene_yaw,
+            )
+            .is_some()
+            {
+                st.active_anim = Some((dict, clip));
+                tracing::info!(
+                    "intimacy[lucia_stage]: big stage native step {step}/{steps} '{clip_name}' ({label}) origin=({:.3},{:.3},{:.3}) yaw={:.1}deg",
+                    scene.origin.x,
+                    scene.origin.y,
+                    scene.origin.z,
+                    scene.scene_yaw.to_degrees()
+                );
+                st.phase = Phase::Dancing {
+                    move_idx: step,
+                    state: MoveState::Playing { since_ms: now },
+                };
+            } else {
+                skip(st);
+            }
+        },
+        MoveState::Playing { since_ms } => {
+            let age = now.saturating_sub(since_ms);
+            let ended = if looping {
+                age >= limit_ms
+            } else {
+                (age >= MOVE_MIN_MS
+                    && !unsafe { rva::is_script_task_active_locked(lucia, TASK_ID_SCRIPTED_ANIM) })
+                    || age >= limit_ms
+            };
+            if ended {
+                unsafe { stop_move(st, pole, step) };
+                tracing::info!(
+                    "intimacy[lucia_stage]: big stage step {step} '{clip_name}' ended after {age} ms; next in {} ms",
+                    t.pause_ms
+                );
+                // The native `.zas` steps chain with zero gap; start the next authored clip
+                // immediately instead of inserting a resting pause.
+                st.phase = Phase::Dancing {
+                    move_idx: (step + 1) % steps,
+                    state: MoveState::Loading { since_ms: now },
+                };
+            }
+        }
+        MoveState::Resting { .. } => {
+            st.phase = Phase::Dancing {
+                move_idx: (step + 1) % steps,
+                state: MoveState::Loading { since_ms: now },
+            };
+        }
+    }
+}
+
 unsafe fn step_move(
     st: &mut Show,
     t: &StageTuning,
@@ -2198,6 +2388,10 @@ unsafe fn step_move(
     state: MoveState,
     now: u64,
 ) {
+    if st.big_stage.is_some() {
+        unsafe { step_big_stage_move(st, t, pole, idx, state, now) };
+        return;
+    }
     if matches!(pole.kind, Spot::CageSolo { .. }) {
         unsafe { step_club_stage_move(st, t, pole, idx, state, now) };
         return;
@@ -2627,6 +2821,7 @@ unsafe fn end_show(st: &mut Show, now: u64, why: &str, run_after: bool) {
         }
     }
     st.reapply_lingerie_ms = 0;
+    st.big_stage = None;
     st.swap_target = None;
     st.clear_stage_dancers = false;
     st.stage_mode_pending = false;
@@ -2725,5 +2920,83 @@ unsafe fn running(
             since_ms,
             tasked_ms: now,
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pole_at(pos: Vec3) -> Pole {
+        Pole {
+            kind: Spot::Pole,
+            pos,
+            floor_z: pos.z - PED_HALF_HEIGHT,
+            club_floor_z: pos.z - PED_HALF_HEIGHT,
+            interior: 0,
+            venue: 1,
+            prompt_radius_m: 5.0,
+        }
+    }
+
+    #[test]
+    fn jason_big_stage_next_cycle_stays_exclusive_to_three_poles() {
+        let big_pole = pole_at(escort::DELIGHTS_BIG_STAGE_POLES[1]);
+        let mut st = Show::new();
+        st.pole = Some(big_pole);
+        st.big_stage = Some(0);
+        // Leaving the loop re-anchors to a real pole and starts ordinary move 0.
+        assert_eq!(advance_pole_next(&mut st, big_pole, 0, big_pole.pos), 0);
+        assert!(st.big_stage.is_none());
+        assert_eq!(st.pole.unwrap().pos, escort::DELIGHTS_BIG_STAGE_POLES[1]);
+        // A full rotation re-enters the native loop on the exclusive final slot.
+        let mut idx = 0;
+        for _ in 1..=escort::POLE_MOVES.len() {
+            idx = advance_pole_next(&mut st, big_pole, idx, big_pole.pos);
+        }
+        assert_eq!(st.big_stage, Some(0));
+        assert_eq!(idx, 0);
+        // Re-entering at another of the three poles uses that pole's flourish step.
+        st.big_stage = None;
+        st.pole = Some(pole_at(escort::DELIGHTS_BIG_STAGE_POLES[2]));
+        assert_eq!(
+            advance_pole_next(
+                &mut st,
+                pole_at(escort::DELIGHTS_BIG_STAGE_POLES[2]),
+                escort::POLE_MOVES.len() - 1,
+                escort::DELIGHTS_BIG_STAGE_POLES[2]
+            ),
+            2
+        );
+        assert_eq!(st.big_stage, Some(2));
+        // Other club poles never enter the big-stage loop.
+        let other = pole_at(Vec3::new(-684.5675, 1218.8293, 4.052));
+        st.pole = Some(other);
+        st.big_stage = None;
+        for i in 0..escort::POLE_MOVES.len() + 2 {
+            let expected = if i + 1 == escort::POLE_MOVES.len() {
+                0
+            } else {
+                (i + 1) % pole_next_bank_len()
+            };
+            assert_eq!(advance_pole_next(&mut st, other, i, other.pos), expected);
+            assert!(st.big_stage.is_none());
+        }
+    }
+
+    #[test]
+    fn jason_big_stage_tracks_native_scene_and_mover_span() {
+        let dict = 0xDD9C7F84;
+        assert_eq!(escort::DELIGHTS_BIG_STAGE_ROUTINE.steps.len(), 6);
+        for step in 0..6 {
+            assert_eq!(escort::delights_big_stage_step_clip(step).0, dict);
+            for frac in [0.0, 0.5, 1.0] {
+                let mover = escort::big_stage_step_mover_world(step, frac);
+                assert!(escort::delights_big_stage_contains(mover));
+            }
+        }
+        assert!(!escort::delights_big_stage_contains(Vec3::new(
+            -684.5675, 1218.8293, 4.052
+        )));
     }
 }

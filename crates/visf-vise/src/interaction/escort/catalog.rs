@@ -130,6 +130,26 @@ impl NativeDanceMove {
 /// `tools/panim/pole_grip_from_rpf.py`. Anchors verified within 2..5cm in-game (pose A/C/B-low,
 /// VIP low/CCW/high-C spins) are preserved; Lucia's apartment practice uses its 1mm-verified
 /// `scene_pole_local` and is never altered by grip calibration.
+/// Authored grip offset `g = hand_local - m` for each of the six `delights@big_stage` clips,
+/// recovered from live `intimacy[pole-align]` `rhand_d` over two yaw-different sessions
+/// (agreement <0.02m). Shared by the base anchor and the grounded D variant.
+const DELIGHTS_BIG_STAGE_GRIPS: &[(&str, f32, f32)] = &[
+    ("polea_flourish_1_ped_00", 0.3181, 0.0730),
+    ("polea_to_poleb_ped_00", 0.3291, 0.1081),
+    ("poleb_flourish_1_ped_00", -0.2905, 0.1946),
+    ("poleb_to_poled1_ped_00", -0.3173, 0.1646),
+    ("poled1_flourish_1_ped_00", 0.3546, -0.3137),
+    ("poled1_to_polea_ped_00", 0.3550, -0.3143),
+];
+
+/// Native `16830c8aa8e08d0b.zas` places the big-stage scene root at `z = floor_z = 7.09` (the
+/// stage deck), while all authored clips share `mover.z = 1.0256` as the *ped-centre height above
+/// that deck* — not the pole's deck offset. The D flourish's `toe0 = -1.016` therefore lands at
+/// `7.09 + 1.0256 - 1.016 = 7.0996` (~1 cm above the deck), with its low gripping hand at
+/// `7.1006`. The dedicated loop and the single-pole A/B/D entries all anchor the scene root at
+/// `z = floor_z` (`pole_grip_scene_local` returns `P_local.z = 0`), so this lift stays `0.0`.
+pub(crate) const BIG_STAGE_D_Z_LIFT: f32 = 0.0;
+
 pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Pole Pose B (High)",
@@ -437,14 +457,7 @@ pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
         // by inverse-rotating live `rhand_d` over two yaw-different sessions (agreement <0.02m).
         // `pole_grip_scene_local` turns them into a per-clip `scene_pole_local` so the hand lands
         // dead-center on the world pole instead of orbiting it by 0.32..0.47m.
-        clip_pole_grips: &[
-            ("polea_flourish_1_ped_00", 0.3181, 0.0730),
-            ("polea_to_poleb_ped_00", 0.3291, 0.1081),
-            ("poleb_flourish_1_ped_00", -0.2905, 0.1946),
-            ("poleb_to_poled1_ped_00", -0.3173, 0.1646),
-            ("poled1_flourish_1_ped_00", 0.3546, -0.3137),
-            ("poled1_to_polea_ped_00", 0.3550, -0.3143),
-        ],
+        clip_pole_grips: DELIGHTS_BIG_STAGE_GRIPS,
     },
     // `a_high_base_ped_00` / `a_high_trans_a_low_ped_00` start as an inverted pole hang: at the
     // deck-relative scene origin the pelvis reads ~1.36m BELOW the stage deck while the feet sit
@@ -464,6 +477,24 @@ pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
         scene_pole_from_clip_init: false,
         origin_z_offset: 1.30,
         clip_pole_grips: &[],
+    },
+    // Standalone single-pole rotation entry for `poled1_flourish_1_ped_00`. Uses the same
+    // native `.zas` deck-level scene anchor (`P_local.z = 0`) as the big-stage closed loop,
+    // so the low ground-pole pose keeps its authored toe/hand clearance above the deck.
+    NativeDanceMove {
+        label: "Delights Big Stage Pole D (Grounded)",
+        dict: "scripted@businesses@strip_club@delights@big_stage",
+        dict_hash_override: 0,
+        clip_hash_override: 0,
+        clip: "poled1_flourish_1_ped_00",
+        looping: true,
+        scene_pole_local: None,
+        grip_right: -0.09,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
+        scene_pole_from_clip_init: true,
+        origin_z_offset: BIG_STAGE_D_Z_LIFT,
+        clip_pole_grips: DELIGHTS_BIG_STAGE_GRIPS,
     },
 ];
 
@@ -1827,64 +1858,46 @@ pub(crate) const POLE_ROUTINES: &[DanceSequence] = &[
             },
         ],
     },
+    // Single-pole rotation: only the three authored in-place flourish clips. Cross-pole
+    // transitions are intentionally excluded here — on one world pole they would walk Lucia to a
+    // different pole and then snap her back on the next step. The full 6-step closed loop lives in
+    // `DELIGHTS_BIG_STAGE_ROUTINE` and is only used on Delights' three-pole big stage, where one
+    // locked scene origin lets all six clips flow continuously without teleporting.
     DanceSequence {
-        label: "Delights Big Stage Pole Routine",
-        steps: &[
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0xF68CA7FA,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "polea_flourish_1_ped_00",
-                looping: true,
-                hold_ms: 26333,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0x63B0C32E,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "polea_to_poleb_ped_00",
-                looping: false,
-                hold_ms: 6567,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0x7B9891C8,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "poleb_flourish_1_ped_00",
-                looping: true,
-                hold_ms: 15733,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0xE050B763,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "poleb_to_poled1_ped_00",
-                looping: false,
-                hold_ms: 15133,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0xECB610C9,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "poled1_flourish_1_ped_00",
-                looping: true,
-                hold_ms: 12933,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-            DanceStep {
-                dict_hash: 0xDD9C7F84,
-                clip_hash: 0x61F2298F,
-                dict_name: "scripted@businesses@strip_club@delights@big_stage",
-                clip_name: "poled1_to_polea_ped_00",
-                looping: false,
-                hold_ms: 18133,
-                pole_move: Some(POLE_MOVES[18]),
-            },
-        ],
+        label: "Delights Big Stage Pole A",
+        steps: &[DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0xF68CA7FA,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "polea_flourish_1_ped_00",
+            looping: true,
+            hold_ms: 26333,
+            pole_move: Some(POLE_MOVES[18]),
+        }],
+    },
+    DanceSequence {
+        label: "Delights Big Stage Pole B",
+        steps: &[DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0x7B9891C8,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "poleb_flourish_1_ped_00",
+            looping: true,
+            hold_ms: 15733,
+            pole_move: Some(POLE_MOVES[18]),
+        }],
+    },
+    DanceSequence {
+        label: "Delights Big Stage Pole D",
+        steps: &[DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0xECB610C9,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "poled1_flourish_1_ped_00",
+            looping: true,
+            hold_ms: 12933,
+            pole_move: Some(POLE_MOVES[20]),
+        }],
     },
     DanceSequence {
         label: "Delights Small Stage Pole Routine",
@@ -2228,6 +2241,74 @@ pub(crate) const POLE_ROUTINES: &[DanceSequence] = &[
         ],
     },
 ];
+
+/// Delights Cabaret's native three-pole big-stage closed loop (6 authored clips, 78.633 s total),
+/// transcribed from `anim.rpf/.../16830c8aa8e08d0b.zas` step keys `0x8A493E52`, `0xE15163ED`,
+/// `0x8A6A92A5`, `0x4FD0ADB5`, `0xD4CCA0F2`, `0xB99EC501`. The three physical brass poles are
+/// `polea`, `poleb`, `polec` (the native `poled1` flourish is a floor spot at `mover = (-1.859,
+/// +0.049)` with hands at deck height, not a vertical pole). Every step shares one fixed native
+/// scene transform (origin `(-6374.585, 3558.525, 7.09)`, yaw `-90 deg`) and `mover.z = 1.0256`;
+/// consecutive `mover` endpoints match to <0.001 m, so the authored `_to_` clips carry the dancer
+/// continuously from pole to pole with zero custom origin drift or snap.
+pub(crate) const DELIGHTS_BIG_STAGE_ROUTINE: DanceSequence = DanceSequence {
+    label: "Delights Big Stage Pole Routine",
+    steps: &[
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0xF68CA7FA,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "polea_flourish_1_ped_00",
+            looping: true,
+            hold_ms: 26333,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0x63B0C32E,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "polea_to_poleb_ped_00",
+            looping: false,
+            hold_ms: 6567,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0x7B9891C8,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "poleb_flourish_1_ped_00",
+            looping: true,
+            hold_ms: 15733,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0xE63F5CEC,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "poleb_to_polec_ped_00",
+            looping: false,
+            hold_ms: 4500,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0x0EA37BED,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "polec_flourish_2_ped_00",
+            looping: true,
+            hold_ms: 25500,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+        DanceStep {
+            dict_hash: 0xDD9C7F84,
+            clip_hash: 0x013EDE59,
+            dict_name: "scripted@businesses@strip_club@delights@big_stage",
+            clip_name: "polec_to_polea_ped_00",
+            looping: false,
+            hold_ms: 10000,
+            pole_move: Some(POLE_MOVES[18]),
+        },
+    ],
+};
 
 /// Curated quiet Leonida pull-offs / beach lots / motels used as preferred secluded car-sex spots
 /// when within `100m..650m` of pickup (and clear of dense/hostile NPC clusters); falls back to a

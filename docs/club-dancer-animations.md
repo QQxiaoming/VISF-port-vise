@@ -698,3 +698,76 @@ Big Stage 原生是五杆位完全连通图（无独立 `.zas` 状态机，`runt
 - `cargo test --manifest-path mods/intimacy/Cargo.toml --lib` → 400 passed / 0 failed / 2 ignored。
 - `verify_dance_dicts.py --names ".../names.txt"` → 122 个 `(dict, clip)` 步、18 个派发字典、255 条捕获锚点 OK。
 - 若实机在切步处仍感到轻微回弹，下一层是让 `advance_sequence_step` 不再写 `pending_stop_anim`（仅 `stop_dance_inner` 结束舞蹈时保留），改由 `TASK_SCRIPTED_ANIMATION` 以 `blend_in_sec≈0.15..0.30` 直接接管旧 clip；需实机确认 `ANIM_FLAG_NOT_INTERRUPTABLE` 下新任务能稳定替换旧任务，并保留一键回退开关。
+
+## 17. 单杆拆分与 Delights 大舞台三杆连贯舞（2026-12-31）
+
+- **根因**：`POLE_ROUTINES` 中的 `Delights Big Stage Pole Routine`（6 步跨杆闭环）在每步派发时都由 `compute_native_pole_origin` 把当前 clip 的作者杆心 `P_local = clip_init + grip` 映射到进入时选中的**同一根** `pole_pos`。`polea_to_poleb` 让角色沿动画走到 poleb 后，下一步 `poleb_flourish_1` 又把作者杆心拉回原杆，实机表现为「从一个杆走到另一个杆后瞬间瞬移回原来的杆」（`visf.log` 中 step 3 的 `origin` 重算可证）。
+- **单杆拆分**：常规 `POLE_ROUTINES` 里将该 6 步段替换为 3 个单步原地循环段（`Delights Big Stage Pole A/B/D`，分别对应 `polea_flourish_1` / `poleb_flourish_1` / `poled1_flourish_1`），全部不含 `_to_` 跨杆转场；单杆按 Y 在这 3 段间轮换，全程贴住当前杆无瞬移。
+- **大舞台三杆检测**：`DELIGHTS_BIG_STAGE_POLES` 记录 2026-12-31 实机物理探测的 Delights 大舞台三根黄铜杆 `(-6376.690,3560.371,8.490)` / `(-6372.631,3560.550,8.490)` / `(-6374.579,3558.523,8.490)`（`floor_z=7.09`），三角形与原生 `polea/poleb/poled1` 杆心布局同形，边长比约 1.53。`delights_big_stage_start_step` 在进入杆舞时匹配这三根（2D ≤0.90 m、Z ≤1.0 m），分别把 `DELIGHTS_BIG_STAGE_ROUTINE`（原 6 步 94.832 s 闭环）的起始步设为 `0/2/4`；其它杆（含 JOH 主舞台与 Delights 小舞台）走单杆轮换。
+- **固定场景原点**：`DanceMode::Pole::big_stage` 在首个 clip 派发时计算并锁定 `(origin_pos, scene_yaw)`，后续 5 步全部复用同一原点与朝向，让动画原生 `mover` 位移在三杆间自然过渡，彻底消除逐步重算造成的瞬移；该模式下 Y 键切段与「Next Pole Move」提示均停用，只保留换装/停止。
+- **已知尺度差**：原生三杆边长 2.686 / 1.805 / 1.833 m，实机三杆 4.063 / 2.812 / 2.806 m（约 1.53×）。固定原点优先保证起始杆亚厘米握持与全程零瞬移，其余两杆的转动半径小于真实杆距；若实机希望三杆全部贴手，需要后续做过渡步原点平滑或逐杆标定。
+
+### 17.1 三杆贴手与尾部原点漂移、Y 切其他杆舞（2026-12-31）
+- **三杆贴手**：`BIG_STAGE_MOVERS` / `BIG_STAGE_FLOURISH_CLIPS` 记录三段原地 flourish 的作者 `mover` 与 clip，`delights_big_stage_scene` 在共享 `scene_yaw` 下分别计算 `origin = W_pole - R(scene_yaw) * P_local`，把每段作者杆心精确映射到 polea / poleb / poled1 三根实机黄铜杆，手均贴杆（<0.001 m）。
+- **弃用原生 `_to_` 转场**：原生 3 个 `_to_` clip 的作者根运动三角形（3.23 / 2.10 / 1.83 m）与实机三根黄铜杆三角形（4.06 / 2.81 / 2.81 m）不同形，无法同时贴住起止两杆；实机表现为「从一杆走到另一杆后瞬移到第三杆」。`DELIGHTS_BIG_STAGE_ROUTINE` 改为 3 个原地 flourish（A→B→D→A，55.0 s），在每段末尾 `BIG_STAGE_DRIFT_MS = 1400` ms 内由 `smooth_big_stage_origin_locked` 以 smoothstep 把活动 `CTaskScriptedAnimation` 的场景原点从当前杆漂移到下一杆，再派发下一段 flourish，全程无瞬移。
+- **原点字段自校准**：`rva::find_active_scripted_anim_origin_fields_locked` 在 `[task + 0x400 .. 0xA00]`（原生 `initial_pos` 位于 `task + 0x520`，对应 `params.raw[0x58]`）内按已派发原点匹配字段地址，每段派发后重校准以适配新任务；定位失败则安全退化，不写内存。
+- **入口顺序修复**：`request_start_nearby_pole_dance`（club Y/E 提示入口）原先硬编码 `st.seq_step = 0`，导致从 D 杆进入却被拉到 A 杆；现与 VISE 入口一致使用 `big_stage_start.unwrap_or(0)`，从进入杆对应的 flourish 起播。
+- **Y 切其他杆舞**：大舞台专属组合期间恢复「Next Pole Move」提示与 Y 切段；按下 Y 时退出专属循环，按玩家当前 2D 位置取三杆中最近的一根作为新锚点（`delights_big_stage_nearest_pole`），重算 `stand/yaw/exit` 后从 `resume_move_idx + 1` 进入常规 `POLE_ROUTINES` 中的其他杆舞。
+
+### 17.2 D 段低位杆垂直补偿与实测对齐诊断（2026-12-31）
+- **问题**：`poled1_flourish_1_ped_00` 是原生低位地面杆动作，手线比 `polea`/`poleb` 低 1.49～1.69 m、`toe0` 低约 0.13～0.14 m。首轮 `BIG_STAGE_D_Z_LIFT = 0.14` m 只补了脚线，实机遥测显示双手仍在舞台地板（`floor_z=7.09`）以下约 0.12 m（`rhand_d.z=-1.520`），人物视觉上陷进地板。
+- **修复**：`BIG_STAGE_D_Z_LIFT` 提高到 **0.36 m**，同步作用于 `POLE_MOVES[20]`（`Delights Big Stage Pole D (Grounded)`，与 `POLE_MOVES[18]` 共享 `DELIGHTS_BIG_STAGE_GRIPS`）和专属 D 段 `delights_big_stage_scene` 的 `origins[2]`，使手、脚、脚尖均高于舞台甲板（原生 Foot-IK 负责落地）；D→A 尾部漂移连同 Z 一起 smoothstep 回到 A 杆高度。
+- **诊断**：`intimacy[pole-align]` 在专属模式按当前步实际物理杆心（`DELIGHTS_BIG_STAGE_POLES[step]`）测量 `pelvis/lhand/rhand/toe/foot`，Normal 等级每步输出 1 行 `big stage step=... clip=...`，供后续按实测微调三段握杆偏移。
+
+### 17.3 大舞台镜头随人物位置跟随
+- `pump_pole_orbit_camera` 原先以**进入时的杆**作为焦点锚点，人物在三杆间移动时镜头几乎不动。现大舞台模式按当前 `seq_step` 取 `DELIGHTS_BIG_STAGE_POLES[step]` 作为 `active_pole`（同时用于天花板/墙面探测），并把焦点混合权重从 0.40 提高到 0.75（以人物 `SKEL_Spine2` 为主），由既有 0.22 平滑系数连续跟随人物在三杆之间的位移。
+
+## 18. 原生 `.zas` 反编译定论与三杆原生闭环（2026-12-31）
+
+用 `vicerpf refs 0xDD9C7F84` 定位到权威动画场景 `anim.rpf/anim/animscenes/scripted@businesses.rpf/16830c8aa8e08d0b.zas`（XML 12.2 MB），并把 `big_stage.zcd`（20.6 MB）导出为 `.zcd.json` 与原始 RSC8 体逐帧复核，纠正了 §17 系列的几处误判：
+
+- **唯一根变换**：`<_0x31E3AD46> = 0,-1,0, 0,1,0, 0,0,1, 0, -6374.585, 3558.525, 7.09, 0`，即 `origin = (-6374.585, 3558.525, 7.09)`（舞台甲板高度）、`yaw = -90°`（`wx = ox + local.y`, `wy = oy - local.x`）。所有 clip 共用这一个场景原点，没有逐杆原点变化，也不需要写 `CTaskScriptedAnimation` 内存字段。
+- **三根实体黄铜杆的真实身份**：由 `.zas` `<_0x59CA5626>` 四层杆标记（`z = -0.022 / 0.4056 / 1.253 / 2.103`）与 mover 锚点反查得到：
+  - `polea` mover `(-2.342, +1.818)` → 杆 `(-2.0254, +1.9552)` → 实机 `pole[1] (-6372.631, 3560.550)`；
+  - `poleb` mover `(+0.232, -0.134)` → 杆 `(0.0002, -0.0010)` → 实机 `pole[2] (-6374.579, 3558.523)`；
+  - `polec` mover `(-1.813, -2.368)` → 杆 `(-1.8473, -2.1100)` → 实机 `pole[0] (-6376.690, 3560.371)`。
+  而 `poled1` / `poled2` 的 `mover = (-1.859, +0.049)` / `(-1.708, +0.126)` 是**低位地面舞点**（双手 `z≈-1.015` 即世界 `7.10 m`，贴近甲板），并非竖杆。§17 把 `poled1` 当成第三根杆、把人工 `BIG_STAGE_D_Z_LIFT` 抬到 0.36 m，是人物陷地且第三杆不连贯的根因。
+- **原生三杆闭环（6 步，78.633 s）**：`polea_flourish_1` (26.333s) → `polea_to_poleb` (6.567s) → `poleb_flourish_1` (15.733s) → `poleb_to_polec` (4.500s) → `polec_flourish_2` (25.500s) → `polec_to_polea` (10.000s)。所有 6 步 `mover.z = 1.0256`，相邻 `_0x904F2ADF` / `_0xEA5FAD61` 端点误差 <0.3 mm；双手在各自 flourish 中距杆约 0.04–0.5 m，均为原生作者握杆位，无需人工偏移。
+- **落地修复**：`DELIGHTS_BIG_STAGE_ROUTINE` 恢复为上述 6 步原生闭环、`BIG_STAGE_D_Z_LIFT = 0.0`、专属模式固定 `origin/yaw` 派发并启用 `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`；入口按三杆映射到起始步 `[4, 0, 2]`（polec→polec_flourish_2、polea→polea_flourish_1、poleb→poleb_flourish_1）；`pole-align` 与镜头按 6 步 `DELIGHTS_BIG_STAGE_STEP_POLES` / 原生 mover 轨迹跟随；删除 `find_active_scripted_anim_origin_fields_locked` / `update_scripted_anim_origin_fields_locked` 等自校准代码。Y 退出专属组合后仍按最近三杆重锚进入其他杆舞。
+
+### 18.1 F 循环切回与专属边界（2026-12-31）
+- 专属 6 步闭环现在作为 `F`（`INPUT_CONTEXT_Y`）杆舞循环的最后一档（`DELIGHTS_BIG_STAGE_MOVE_IDX = POLE_ROUTINES.len()`，共 20 档）；进入任一三根大舞台杆时 `move_idx` 即为该档且 `big_stage.resume_move_idx` 记为同一档。
+- 在大舞台按 F 切到普通单杆编组（从档 0 开始）后，再按 F 轮满一圈会落到专属档：`resolve_pole_f_cycle` 用 `delights_big_stage_start_step(pole_pos)` 校验当前舞确实锚在大舞台三杆上，才恢复 `big_stage` 并按人物当前位置重锚最近杆的 flourish 起始步，实现「下一轮切回」。
+- **专属边界**：只有三根实机黄铜杆坐标（±0.90 m、Z ±1.0 m）匹配时才允许进入/切回专属闭环；公寓杆、Delights 小舞台或其他任何杆都会跳过该档，保持原有单杆编组循环。`request_next_dance_move` 与非循环 clip 自动前进同样跳过该档。
+
+## 19. 全杆舞原生 `.zas` 高度核验与 D 段陷地根因（2026-12-31）
+
+用 `vicerpf refs <dict_hash>` 定位并反编译了目录内**全部 12 个原生杆舞动画场景**（`tools/vicerpf/out_zas_all`），与 `catalog.rs` 的 102 个 clip（其中 83 个杆舞 clip 命中原生 `.zas`）逐一交叉核对：
+
+| 原生 `.zas` | 字典 / 舞种 | 根 origin (x, y, z) | yaw | clip `mover.z` |
+|---|---|---|---|---|
+| `16830c8aa8e08d0b` | `delights@big_stage`（三杆闭环 6 步 + D 段） | `-6374.585, 3558.525, 7.090` | -90° | 全 7 个 `1.0256` |
+| `96dbaeb976ed1289` | `delights@big_stage` 变体 | `-6373.717, 3561.769, 8.116` | +2.25° | `0.0..1.0` |
+| `a6bec0c8275b1dfc` | `delights@small_stage@pole_dancer` | `-6365.288, 3573.411, 7.107` | -90° | `0.9819` |
+| `10a93a2d7ddc689c` | `delights@small_stage@pole_dancer` | `-6364.252, 3571.813, 8.071` | -177.92° | `0.0 / 1.0` |
+| `10c3cabaaea95cc1` | `delights@pole_dancer@counterclockwise` | `-6365.294, 3573.380, 7.089` | -90° | `0.961..1.425` |
+| `6d135d04424f300c` | `delights@single_pole_dancer` | `-6365.294, 3573.410, 7.089` | -90° | `0.9819` |
+| `club_joh_vip_pole_dancer` | JOH VIP `low_a/b/d, high_b/c, pose_x` | `-684.387, 1228.702, 5.925` | 0° | `0.890..0.915` |
+| `8810513a86e84404` | `joh@pole_dancer@pose_a_and_b` | `-684.387, 1228.702, 5.925` | 0° | `0.8829` |
+| `90378cbefcb96105` | `joh@pole_dancer@pose_c_and_d` | `-684.387, 1228.702, 5.925` | 0° | `0.9104` |
+| `4bce2c3688066485` | JOH `pose_x` | `-684.387, 1228.702, 5.925` | 0° | `0.8999` |
+| `455fc85ff223dd5f` | `joh@pole_dancer@pose_e_and_f` | `-684.571, 1220.100, 2.882` | 0° | `0.9751 / 0.9785` |
+| `ig1_stripper_pole_interaction` | 公寓 `pole_dance_practice_lucia` | `-468.140, 1237.740, 8.850` | 0° | `-0.8088`（杆底局部 `z = -1.753`） |
+
+**统一规律**：场景根 z 就是舞台甲板高度；`mover.z ≈ 0.88..1.03`（高阶换杆姿态到 `1.425`）是 ped 中心相对甲板的高度，脚底在 `mover.z - ~1.016 ≈ 0.01`，**不是杆底在场景中的 z**。
+
+**D 段陷地根因**：`pole_grip_scene_local` 曾把 `m.z - PED_STANDING_HALF_HEIGHT = 1.0256 - 0.965 = 0.0606` 当作杆底局部 z 传给 `compute_native_pole_origin`，令 `origin_z = floor_z - 0.0606`，比原生 `.zas` 根 `7.09` 低约 6 cm。这使单杆编组 `Delights Big Stage Pole D`（`poled1_flourish_1_ped_00`）实机 `foot_above` 落到 `-0.0215..-0.0012`；而 6 步原生闭环的其余 7 个 clip 全为 `+0.070..+0.073`。
+
+**修复**：`pole_grip_scene_local` 的 `P_local.z` 改为 `0.0`，于是 A/B/D 单杆编组的 `origin_z = floor_z`，与原生 `.zas` 根及 6 步闭环一致；`BIG_STAGE_D_Z_LIFT` 保持 `0.0`。公寓硬编码 `scene_pole_local = [-0.863, 2.846, -1.753]` 的 1mm 校准不受影响。其他 10 个场景的普通杆舞走 `origin_z = floor_z`（`m.z >= 0.45` 分支），与原生「根=甲板」规律一致，无需改动。
+
+## 20. 杰森视角「要求上班 / 换班」接入三杆原生闭环（2026-12-31）
+- 此前 `ambient/npc/lucia_stage.rs` 与 `escort` 完全独立，只走 `POLE_MOVES` 单杆循环；`keep_on_stage` 的 1.9 m 单杆 leash 会打断大舞台原生跨杆 root motion。
+- `escort/mod.rs` 导出权威三杆参数与查询：`DELIGHTS_BIG_STAGE_POLES`、`DELIGHTS_BIG_STAGE_POLE_MATCH_M`、`DELIGHTS_BIG_STAGE_NATIVE_ORIGIN`、`DELIGHTS_BIG_STAGE_NATIVE_YAW`、`DELIGHTS_BIG_STAGE_START_STEPS`、`DELIGHTS_BIG_STAGE_MOVE_IDX`、`delights_big_stage_start_step` / `nearest_pole` / `contains` / `step_clip` / `scene`、`big_stage_step_mover_world`。
+- `Show.big_stage: Option<usize>`：`begin_stage_show`（杰森要求露西亚打卡上台）与 `begin_shift_swap_show`（换班目标在三杆区域）均按 `delights_big_stage_start_step` 设置入口 flourish 步；`step_big_stage_move` 用与 `escort` 完全一致的固定 `.zas` origin/yaw、flags 与 6 步无间隙衔接派发；`walk_target` / `walk_to_spot` 入场走到入口步的原生 mover 点；`keep_on_stage` 在闭环中用 `delights_big_stage_contains` 替代单杆 leash，重锚取当前步 mover 中点。
+- 杰森侧 `Next Pole Move` 末档同样设为专属闭环：从闭环切出时按最近实机杆重锚为普通 move 0，普通轮转回到末档且当前杆命中三杆时进入闭环，其他舞台直接跳过。
+- `escort::rescan_nearby_pole` 新增大舞台三杆兜底：换班目标落在 polea/poleb 但只捕捉到 polec 槽位时，仍解析到权威实机杆与正确起始步。
