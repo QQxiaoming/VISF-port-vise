@@ -1022,3 +1022,8 @@ The upstream multi-guest and compatible pair/trio changes have been rebased onto
 - 杰森侧 `begin_stage_show` 与 `begin_shift_swap_show` 命中三杆时设置 `Show.big_stage`，由 `step_big_stage_move` 派发同一 6 步闭环；入场走到入口步 mover 点，`keep_on_stage` 改用三杆区域判定避免跨杆被打断；`Next Pole Move` 末档与 `escort` 的 F 轮转一样严格限定三杆专属。
 - `escort::rescan_nearby_pole` 补 polea/poleb 兜底，解决换班目标在三杆但只捕捉到 polec 槽位时扫不到杆。
 - 新增 2 个杰森视角大舞台回归测试；校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `65A6F12F916AE2BC48757F8A45A008D446806CE9DDFA985838234F974CC53420`，25 个动画包一致。
+
+## 模型网格蒙皮定标修复 D 段单杆陷地
+- 直接解析 `ambient_femalebody_head.zft`（fr1 骨架）+ `cs_lucia_legacypedcs_fr1_000_fullbody_ws00_full.zdd`（874 顶点）+ `delights@big_stage.zcd` 全帧骨骼，逐帧蒙皮复核鞋底高度：高杆三 clip 为 `+0.071..+0.093 m`，而 `poled1_flourish_1_ped_00` 全段鞋底 `-0.0907..-0.0137 m`（手 `+0.010..+0.019 m`）。
+- 仅将 `POLE_MOVES[20]` 的 `BIG_STAGE_D_Z_LIFT` 设为 `0.10 m`（鞋底 `+0.009..+0.086 m`、手 `≈+0.11 m`）；6 步原生闭环、A/B 单杆与其他舞台保持 `7.09` 原点不变；同步 2 项单测断言与 `docs/club-dancer-animations.md` §19.1。
+- 校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `2F7712A0357CA400FED6302F2DFDEBD6B911CF166A637EFBE764963525B8369C`，25 个动画包一致。

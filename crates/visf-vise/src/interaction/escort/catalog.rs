@@ -144,11 +144,18 @@ const DELIGHTS_BIG_STAGE_GRIPS: &[(&str, f32, f32)] = &[
 
 /// Native `16830c8aa8e08d0b.zas` places the big-stage scene root at `z = floor_z = 7.09` (the
 /// stage deck), while all authored clips share `mover.z = 1.0256` as the *ped-centre height above
-/// that deck* — not the pole's deck offset. The D flourish's `toe0 = -1.016` therefore lands at
-/// `7.09 + 1.0256 - 1.016 = 7.0996` (~1 cm above the deck), with its low gripping hand at
-/// `7.1006`. The dedicated loop and the single-pole A/B/D entries all anchor the scene root at
-/// `z = floor_z` (`pole_grip_scene_local` returns `P_local.z = 0`), so this lift stays `0.0`.
-pub(crate) const BIG_STAGE_D_Z_LIFT: f32 = 0.0;
+/// that deck* — not the pole's deck offset. `pole_grip_scene_local` therefore keeps `P_local.z = 0`
+/// and the dedicated 6-step loop (plus the single-pole A/B entries) anchors at `z = 7.09`.
+///
+/// The standalone low-floor D move (`poled1_flourish_1_ped_00`) is different: skinning Lucia's
+/// actual `.zdd` body mesh (874 vertices, fr1 skeleton from `ambient_femalebody_head.zft`) over
+/// every frame of the `.zcd` playback window shows its **mesh sole** sits `-0.0907..-0.0137 m`
+/// relative to the native scene root (median `-0.034 m`), while its hands sit `+0.010..+0.019 m`
+/// — i.e. the bone-level `toe0 ≈ -1.016` understates the sole penetration because the foot is
+/// rotated heel-down. The three high-pole flourishes clear the same root by `+0.071..+0.093 m`.
+/// Lifting only `POLE_MOVES[20]`'s scene origin by `0.10 m` puts D's sole at `+0.009..+0.086 m`
+/// (flush with / just above the deck like the other clips) and its low grip `+0.11 m` up the pole.
+pub(crate) const BIG_STAGE_D_Z_LIFT: f32 = 0.10;
 
 pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
@@ -478,9 +485,9 @@ pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
         origin_z_offset: 1.30,
         clip_pole_grips: &[],
     },
-    // Standalone single-pole rotation entry for `poled1_flourish_1_ped_00`. Uses the same
-    // native `.zas` deck-level scene anchor (`P_local.z = 0`) as the big-stage closed loop,
-    // so the low ground-pole pose keeps its authored toe/hand clearance above the deck.
+    // Standalone single-pole rotation entry for `poled1_flourish_1_ped_00`. Shares the native
+    // `.zas` deck-level anchor (`P_local.z = 0`) with the big-stage loop, plus the model-skinned
+    // `BIG_STAGE_D_Z_LIFT` so the rotated low-floor foot mesh clears the deck instead of sinking.
     NativeDanceMove {
         label: "Delights Big Stage Pole D (Grounded)",
         dict: "scripted@businesses@strip_club@delights@big_stage",

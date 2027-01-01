@@ -765,6 +765,16 @@ Big Stage 原生是五杆位完全连通图（无独立 `.zas` 状态机，`runt
 
 **修复**：`pole_grip_scene_local` 的 `P_local.z` 改为 `0.0`，于是 A/B/D 单杆编组的 `origin_z = floor_z`，与原生 `.zas` 根及 6 步闭环一致；`BIG_STAGE_D_Z_LIFT` 保持 `0.0`。公寓硬编码 `scene_pole_local = [-0.863, 2.846, -1.753]` 的 1mm 校准不受影响。其他 10 个场景的普通杆舞走 `origin_z = floor_z`（`m.z >= 0.45` 分支），与原生「根=甲板」规律一致，无需改动。
 
+### 19.1 直接解析角色模型网格修正 D 单杆陷地（2026-12-31）
+仅把 `toe0`/`foot` 骨骼与 `.zas` 根对齐仍不足以消除 D 段陷地；本轮改为**直接解析模型文件**定标：
+
+- 模型源：`packs.rpf/packs/base/models/metaped_fragments.rpf/ambient_femalebody_head.zft`（fr1 598 骨绑定骨架）+ `cs_lucia_legacypedcs_fr1_000_fullbody_ws00_full.zdd`（874 顶点蒙皮网格）+ `scripted@businesses@strip_club@delights@big_stage.zcd`（RSC8 精确 clip→`.anim` 绑定，30 fps）。以 `target_fr1_bind.json` 的 `world_pos/world_rot` 求逆绑定矩阵，按 `JOINTS_0/WEIGHTS_0` 逐帧蒙皮；静态绑定姿态复算与原始网格最低点 `-1.01671` 完全一致。
+- 结论（相对原生 `.zas` 根 `z=7.09`，即甲板）：
+  - `polea_flourish_1` / `poleb_flourish_1` / `polec_flourish_2`：网格鞋底 `+0.071..+0.093 m`；
+  - `poled1_flourish_1_ped_00`：网格鞋底在**全部 388 帧均低于甲板**，`-0.0907..-0.0137 m`（中位 `-0.0339 m`），握杆手 `+0.0099..+0.0193 m`。根因是低位俯身时脚掌旋转使鞋底比 `toe0 ≈ -1.016` 骨骼再低约 7 cm，仅看骨骼 Z 会低估穿透。
+  - 字典内全部 47 条 `poled*` 低位 clip 均呈同一系统性偏差（鞋底 `-0.09..-0.11 m`、手 `+0.00..+0.019 m`）。
+- **修复**：仅对 `POLE_MOVES[20]`（`Delights Big Stage Pole D (Grounded)`）设 `BIG_STAGE_D_Z_LIFT = 0.10 m`，将 D 段鞋底抬至 `+0.009..+0.086 m`（与其他高杆 clip 同档），手部抬至 `≈ +0.11 m`（杆底上方低握位）；6 步原生闭环与 A/B 单杆仍锚定 `7.09` 不变。`pole_grip_scene_local` 的 `P_local.z = 0.0` 不动。
+
 ## 20. 杰森视角「要求上班 / 换班」接入三杆原生闭环（2026-12-31）
 - 此前 `ambient/npc/lucia_stage.rs` 与 `escort` 完全独立，只走 `POLE_MOVES` 单杆循环；`keep_on_stage` 的 1.9 m 单杆 leash 会打断大舞台原生跨杆 root motion。
 - `escort/mod.rs` 导出权威三杆参数与查询：`DELIGHTS_BIG_STAGE_POLES`、`DELIGHTS_BIG_STAGE_POLE_MATCH_M`、`DELIGHTS_BIG_STAGE_NATIVE_ORIGIN`、`DELIGHTS_BIG_STAGE_NATIVE_YAW`、`DELIGHTS_BIG_STAGE_START_STEPS`、`DELIGHTS_BIG_STAGE_MOVE_IDX`、`delights_big_stage_start_step` / `nearest_pole` / `contains` / `step_clip` / `scene`、`big_stage_step_mover_world`。

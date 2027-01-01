@@ -1554,8 +1554,10 @@ pub(crate) fn select_open_pole_yaw(
 /// ped centre height above that deck (`1.0256` on Delights big stage, `0.88..1.02` elsewhere), with
 /// the feet at `mover.z - ~1.016 ≈ 0.01`. Treating `m.z - 0.965` as the pole's deck height offset
 /// shifted `origin_z` down by ~6 cm on `poled1_flourish_1_ped_00`, sinking Lucia into the floor.
-/// With `P_local.z = 0`, `compute_native_pole_origin` yields `origin_z = floor_z`, matching the
-/// native scene root and the dedicated 6-step closed loop exactly.
+/// With `P_local.z = 0`, `compute_native_pole_origin` yields `origin_z = floor_z +
+/// mv.origin_z_offset`, matching the native scene root and the dedicated 6-step closed loop. The
+/// standalone low-floor D entry additionally uses `BIG_STAGE_D_Z_LIFT = 0.10` because its rotated
+/// foot mesh reaches below the authored `toe0` bone (see `catalog.rs`).
 #[inline]
 fn pole_grip_scene_local(
     mv: NativeDanceMove,
@@ -8042,7 +8044,9 @@ mod tests {
             DELIGHTS_BIG_STAGE_NATIVE_ORIGIN,
             Vec3::new(-6374.585, 3558.525, 7.09)
         );
-        assert_eq!(BIG_STAGE_D_Z_LIFT, 0.0);
+        // Model-skinned standalone low-floor D clip needs a +0.10 m scene lift; the 6-step
+        // native loop itself stays anchored at 7.09.
+        assert!((BIG_STAGE_D_Z_LIFT - 0.10).abs() < 0.001);
         assert_eq!(DELIGHTS_BIG_STAGE_STEP_MOVERS.len(), 6);
         for i in 0..6 {
             let (_, end) = DELIGHTS_BIG_STAGE_STEP_MOVERS[i];
@@ -8074,19 +8078,22 @@ mod tests {
                 "polea_flourish_1_ped_00",
                 Vec3::new(-2.341921, 1.818381, 1.0256),
                 POLE_MOVES[18],
+                0.0,
             ),
             (
                 "poleb_flourish_1_ped_00",
                 Vec3::new(0.232108, -0.134333, 1.0256),
                 POLE_MOVES[18],
+                0.0,
             ),
             (
                 "poled1_flourish_1_ped_00",
                 Vec3::new(-1.858856, 0.048776, 1.0256),
                 POLE_MOVES[20],
+                BIG_STAGE_D_Z_LIFT,
             ),
         ];
-        for (clip, mover, mv) in clips {
+        for (clip, mover, mv, expected_lift) in clips {
             let p = pole_grip_scene_local(mv, clip, Some(mover)).expect("calibrated grip");
             assert_eq!(p[2], 0.0, "{clip}: deck height in scene space must be 0");
             let mv = NativeDanceMove {
@@ -8103,9 +8110,10 @@ mod tests {
             );
             assert!(extract, "{clip}: extract initial offset must stay enabled");
             assert!(
-                (origin.z - DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z).abs() < 0.001,
-                "{clip}: origin.z {:.4} must match native scene root 7.09",
-                origin.z
+                (origin.z - (DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z + expected_lift)).abs() < 0.001,
+                "{clip}: origin.z {:.4} must match native scene root + {:.4}",
+                origin.z,
+                expected_lift
             );
         }
         // Apartment vignette keeps its 1mm-verified pole-base local z (-1.753).
