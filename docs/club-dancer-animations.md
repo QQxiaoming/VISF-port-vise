@@ -773,7 +773,36 @@ Big Stage 原生是五杆位完全连通图（无独立 `.zas` 状态机，`runt
   - `polea_flourish_1` / `poleb_flourish_1` / `polec_flourish_2`：网格鞋底 `+0.071..+0.093 m`；
   - `poled1_flourish_1_ped_00`：网格鞋底在**全部 388 帧均低于甲板**，`-0.0907..-0.0137 m`（中位 `-0.0339 m`），握杆手 `+0.0099..+0.0193 m`。根因是低位俯身时脚掌旋转使鞋底比 `toe0 ≈ -1.016` 骨骼再低约 7 cm，仅看骨骼 Z 会低估穿透。
   - 字典内全部 47 条 `poled*` 低位 clip 均呈同一系统性偏差（鞋底 `-0.09..-0.11 m`、手 `+0.00..+0.019 m`）。
-- **修复**：仅对 `POLE_MOVES[20]`（`Delights Big Stage Pole D (Grounded)`）设 `BIG_STAGE_D_Z_LIFT = 0.10 m`，将 D 段鞋底抬至 `+0.009..+0.086 m`（与其他高杆 clip 同档），手部抬至 `≈ +0.11 m`（杆底上方低握位）；6 步原生闭环与 A/B 单杆仍锚定 `7.09` 不变。`pole_grip_scene_local` 的 `P_local.z = 0.0` 不动。
+- **首轮修复（不足）**：仅对 `POLE_MOVES[20]`（`Delights Big Stage Pole D (Grounded)`）设 `BIG_STAGE_D_Z_LIFT = 0.10 m`；6 步原生闭环的 D 步（step 2）未应用，且 `+0.10 m` 只把单杆 D 段鞋底抬到 `+0.009..+0.086 m`（贴地边缘），实机仍偏低。
+
+### 19.2 三舞台地板高度核验与 6 步闭环 D 段同步抬升（2027-01-01）
+直接从模型/地图/原生 `.zas` 与实机遥测交叉核对三处舞台高度，确认**舞台地板确实是抬高的，此前错在只补 D 单杆而漏掉 6 步闭环**：
+
+| 场地 | 主地板面 | 舞台甲板面 | 台上舞女 ped 中心 | 依据 |
+|---|---|---|---|---|
+| 红心杰克 1F 主舞台 | `2.619`（`nm19_clb_1_bespoke` 放置） | `3.087`（`levels.rpf@0xfbabd7000 #76` 杆底，与 `JACK_OF_HEARTS_STAGE_POLES` 一致；`455fc85f.zas` 根 `2.882`） | `4.052` | `venues.rs` 实机校准、`joh@pole_dancer@pose_e_and_f` 场景 |
+| 红心杰克 2F VIP 舞台 | `5.62`（`DELIGHTS/JOH VIP` 楼层） | `5.62..5.925`（`8810513a/90378cbe/4bce2c36` 根 `5.925`） | `≈6.59` | `club_joh_vip_pole_dancer` 场景原点 |
+| 快感大舞台（三杆） | `6.688`（`tw10_04_strpclb_01.zdr` 模型水平面 / `placements.csv` 门垫） | `7.090`（实机 `probe_stage_deck_floor_z` 与 `16830c8a.zas` 根一致；`96dbaeb9.zas` 根 `8.116 = 7.090 + mover.z 1.0256` 是 ped 中心变体） | `8.080`（`CAPTURED_DANCERS` 4 名舞女） | 模型 glTF 顶点、`visf.log` `floor_z=7.090`、实机 `floor_z=7.44` male ped 中心 |
+| 快感小舞台 | `6.688` | `7.107`（`a6bec0c8.zas` 根；`10c3caba` `7.0886`；`10a93a2d` 变体 `8.071 = 7.107 + 0.9819`） | `8.080` | 原生 `.zas` 与 `CAPTURED_DANCERS` #3 |
+
+- 舞台普遍比主地板抬高 `0.40..0.47 m`；`8.071/8.080/8.116` 全都是**站在甲板上的 ped 中心**，不是甲板高度。
+- **实机为何 0.10 无效**：`visf.log` 2027-01-01T01:25:12 显示 `POLE_MOVES[20]` 的 `above_floor` 从 `0.968` 变为 `1.068`（+0.10），但 `pelvis_d.z=-1.482`、`toe_above=-0.00835`、`foot_above=-0.02150` 与抬升前**逐位相同**——开启 `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` 时骨骼根被 clip 自身的 mover 高度锁定，`origin_pos.z` 只抬了 ped 缓存，不动骨骼。
+- **首次 direct-root 尝试（失败，见 §19.3）**：`BIG_STAGE_D_Z_LIFT` 提到 `0.14 m`，并通过 `big_stage_d_needs_direct_root` 对 `poled1_flourish_1_ped_00` 关闭 `EXTRACT_INITIAL_OFFSET`，但未补偿帧 0 mover，导致实机反而更低（`foot_above -0.0215 → -0.9521`）。正确补偿见 §19.3。
+
+### 19.3 direct-root 的帧 0 mover 补偿（2027-01-01，实机日志定论）
+- 失败现场：`visf.log` 2027-01-01T01:56:21（仅关闭 extraction + `origin.z = 7.09 + 0.14 = 7.23`）：`ent_d` 从 `(-0.385, 0.273)` 漂到 `(1.526, -0.081)`，`above_floor` 从 `1.068` 掉到 `0.082`，`pelvis_d.z` 从 `-1.4823` 掉到 `-2.3264`，`foot_above` 从 `-0.0215` 掉到 `-0.9521`。
+- 根因：关闭 `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` 后，native 不再把 `poled1_flourish_1_ped_00` 的帧 0 mover `m = (-1.858856, 0.048776, 1.0256)` 提取进角色根，而是把 ped 直接钉在 `origin`。`P_local = m + grip` 已是场景空间中的杆心，所以角色根少了 `R(scene_yaw) * m`（XY 漂移约 1.9 m、Z 下沉 `m.z = 1.0256 m`）。
+- 实机逐帧诊断还证伪了两个错误补偿方向：`origin = pole - R*(P_local + m)`（把 `m` 减两次）令 `ent_d` 漂到 `(1.876, -2.801)` 约 3.37 m；而 `origin = pole - R*P_local` 只把 XY 留在 `ent_vs_pole=(1.072, -1.090) = -R*m`、离杆 1.53 m。
+- **最终解**：`compute_native_pole_origin` 的 `scene_pole_local` 分支在 `big_stage_d_needs_direct_root(mv.clip)` 时，XY 取 `origin = pole - R(scene_yaw) * (P_local - m) = pole - R * grip`（即 `ox = px - m.x, oy = py - m.y`），Z 加回 `m.z`、返回 `use_extract = false`。于是 `origin.z = 7.09 + 1.0256 = 8.1156`，与 extraction 模式的 ped 高度一致；实机 `ent_vs_pole=(0.241, 0.407)`、距杆 0.473 m，XY 归位。
+- 作用范围严格限定 `poled1_flourish_1_ped_00`（`POLE_MOVES[20]` 与杰森侧 `lucia_stage` 共享）；6 步原生闭环（不含 D clip）、A/B 单杆与其他舞台的 `P_local.z = 0.0` 与 extraction 均不变。单测 `big_stage_grip_origins_match_native_scene_deck` 增加 direct-root 的 XY/Z mover 补偿断言。
+
+### 19.4 pose-time 骨骼刚性抬升定稿（2027-01-01，实机确认）
+- **为什么 `origin.z` 无效**：`visf.log` 07:38 与 07:44 显示 `origin.z` 从 `8.2552` 提到 `8.4552` 只把 ped 缓存从 `ent.z=8.197` 抬到 `8.397`（+0.20），而 `pelv_z=-0.0755`、`lhand_z=-0.1966`、`lfoot_z=0.081` 逐位不变；脚本骨骼根由 native 锁定在甲板，场景根 Z 到不了骨骼。直接抬 `origin.z` 还会让角色悬空，故 `BIG_STAGE_D_Z_LIFT` 最终归 `0.0`。
+- **可用的骨骼入口**：插件已挂钩 `crSkeleton::PoseAndUpdateFused`（`animation/skeleton/mod.rs::hook_pose_update`）。原生完成 pose 与骨骼矩阵合成后，active bone object 位于 `pose_buf + n*0x30 + 0x30`，每个 0x30 字节 slot 为 `{ quat[4], trans[4], scale[4] }`，平移 Z 在 `obj + 0x18`（见 `rebuild_object_matrices_range`）。
+- **最终实现**：仅当 `BIG_STAGE_D_LIFT_PED` 绑定的 ped 正在播 `poled1_flourish_1_ped_00` 时，在 pose hook 末尾给每个有效 slot 的 `trans.z` 加 `BIG_STAGE_D_BONE_LIFT = 0.20 m`。因为 native 已把父子层级合成为各骨骼的对象矩阵，对所有 slot 加同一 Z 偏移是**刚性整体上移**：旋转、缩放与骨骼相对位置逐位不变，姿态/蒙皮不失真；原生下一帧重算覆盖，不累积，实体坐标、碰撞和 `origin` 均不动。
+- **安全守卫**：仅当原生 `SKEL_Pelvis` 世界 Z 落在 `6.0..9.0`（Delights 大舞台甲板附近）才执行；跳过四元数未归一化（`0.9..1.1` 之外）或非有限/异常平移的 slot；任何非 D clip 通过每帧 `escort::handle_in_dance_controls` 与 `lucia_stage::step_move` 自动清除绑定。
+- **排错记录**：写 `+0x38`（非平移字段）曾污染四元数/缩放导致身体变形并已彻底回退；只改根对象 `root_obj_ptr + 0x18` 被校验拦下（根 Z 恒 `0.0`），均未进入最终代码。临时 `[pole-dbg]` / `[pole-dbg-hook]` 日志与 `debug_scripted_anim_origin_locked` 已清理。
+- 实机确认 D 段不再陷入 `7.09` 甲板且身体形态正常；6 步原生闭环、A/B 单杆、其他舞台及杰森视角原路径不受影响。
 
 ## 20. 杰森视角「要求上班 / 换班」接入三杆原生闭环（2026-12-31）
 - 此前 `ambient/npc/lucia_stage.rs` 与 `escort` 完全独立，只走 `POLE_MOVES` 单杆循环；`keep_on_stage` 的 1.9 m 单杆 leash 会打断大舞台原生跨杆 root motion。

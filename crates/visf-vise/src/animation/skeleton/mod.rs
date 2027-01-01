@@ -30,6 +30,13 @@ use crate::world::furniture::{BackPlaneProfile, CarSceneConstraint};
 
 mod guest_fit;
 
+/// Delights big-stage grounded D flourish (`poled1_flourish_1_ped_00`) pose-time deck-clearance
+/// lift: the ped currently playing that clip, and the rigid Z offset applied to its skeleton.
+/// Set every in-dance frame by `escort`/`lucia_stage`; cleared automatically on any other clip.
+/// Entity position, collision and the native scene origin stay untouched.
+pub static BIG_STAGE_D_LIFT_PED: AtomicUsize = AtomicUsize::new(0);
+pub static BIG_STAGE_D_BONE_LIFT_BITS: AtomicU32 = AtomicU32::new(0);
+
 pub static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SMH_UPDATE_BBOX: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
@@ -8029,6 +8036,58 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
     // Kino141 butt smack: apply the arm swing on this same required pose hook (no second detour).
     if ACTIVE.load(Ordering::Acquire) {
         unsafe { crate::animation::kino::butt_smack::apply_from_pose_hook(skel) };
+    }
+    // Last step in the pose hook so no later rebuild can overwrite the lifted matrices.
+    let d_ped = BIG_STAGE_D_LIFT_PED.load(Ordering::Acquire);
+    let d_lift = f32::from_bits(BIG_STAGE_D_BONE_LIFT_BITS.load(Ordering::Acquire));
+    if d_ped != 0 && d_lift.is_finite() && d_lift.abs() > 0.0001 {
+        if let Some(s) = entity_skeleton(d_ped) {
+            if s == skel {
+                unsafe { apply_big_stage_d_bone_lift(skel, d_lift) };
+            }
+        }
+    }
+}
+
+/// Rigidly raise the grounded D flourish's rendered skeleton by `lift` metres without touching
+/// animation poses, entity physics or collision. Native has already composed every parent/child
+/// transform into the active bone object matrices at `obj_base = pose_buf + n*0x30 + 0x30`, where
+/// each 0x30-byte slot is `{ quat[4], trans[4], scale[4] }` and `trans.z` sits at `obj + 0x18`
+/// (see `rebuild_object_matrices_range`). Adding the same Z offset to every valid slot is therefore
+/// a whole-body translation: rotations, scales, and all relative bone offsets stay bit-identical.
+/// Slots are guarded by a normalized quaternion and finite translation, and the whole lift is
+/// guarded by the pelvis being at the Delights big-stage deck height (`6.0..9.0`). Native recomputes
+/// these matrices on the next pose pass, so the offset never accumulates and needs no restore.
+unsafe fn apply_big_stage_d_bone_lift(skel: usize, lift: f32) {
+    let ped = BIG_STAGE_D_LIFT_PED.load(Ordering::Acquire);
+    let Some(pelv) = crate::runtime::rva::entity_bone_world_pos(ped, joaat32("SKEL_Pelvis")) else {
+        return;
+    };
+    if !pelv.z.is_finite() || !(6.0..9.0).contains(&pelv.z) {
+        return;
+    }
+    let (Some(pose_buf), Some(n)) = (unsafe { rd::<usize>(skel) }, unsafe {
+        rd::<i32>(skel + 0x1D8)
+    }) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || n <= 0 {
+        return;
+    }
+    let obj_base = pose_buf + (n as usize) * 0x30 + 0x30;
+    for slot in 0..(n as usize) {
+        let obj = obj_base + slot * 0x30;
+        let q = unsafe { rd::<[f32; 4]>(obj) }.unwrap_or([0.0; 4]);
+        let q_norm_sq = q.iter().map(|v| v * v).sum::<f32>();
+        if !(0.9..1.1).contains(&q_norm_sq) {
+            continue;
+        }
+        let z_addr = obj + 0x18;
+        if let Some(z) = unsafe { rd::<f32>(z_addr) } {
+            if z.is_finite() && z.abs() < 100.0 {
+                unsafe { std::ptr::write_unaligned(z_addr as *mut f32, z + lift) };
+            }
+        }
     }
 }
 

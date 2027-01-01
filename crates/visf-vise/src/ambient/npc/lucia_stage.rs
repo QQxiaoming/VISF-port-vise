@@ -2525,6 +2525,12 @@ unsafe fn step_move(
                 } else {
                     0
                 };
+            // Bind the grounded D flourish's pose-time skeletal lift only while it is active.
+            let d_dispatch = escort::big_stage_d_needs_direct_root(mv.clip);
+            crate::animation::skeleton::BIG_STAGE_D_BONE_LIFT_BITS
+                .store(escort::BIG_STAGE_D_BONE_LIFT.to_bits(), Ordering::Release);
+            crate::animation::skeleton::BIG_STAGE_D_LIFT_PED
+                .store(if d_dispatch { lucia } else { 0 }, Ordering::Release);
             if rva::task_scripted_anim_at_origin_locked(
                 lucia, dict, clip, -1, flags, 0, 0.30, 0.35, origin, yaw,
             )

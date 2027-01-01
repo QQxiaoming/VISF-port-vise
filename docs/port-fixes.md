@@ -1027,3 +1027,21 @@ The upstream multi-guest and compatible pair/trio changes have been rebased onto
 - 直接解析 `ambient_femalebody_head.zft`（fr1 骨架）+ `cs_lucia_legacypedcs_fr1_000_fullbody_ws00_full.zdd`（874 顶点）+ `delights@big_stage.zcd` 全帧骨骼，逐帧蒙皮复核鞋底高度：高杆三 clip 为 `+0.071..+0.093 m`，而 `poled1_flourish_1_ped_00` 全段鞋底 `-0.0907..-0.0137 m`（手 `+0.010..+0.019 m`）。
 - 仅将 `POLE_MOVES[20]` 的 `BIG_STAGE_D_Z_LIFT` 设为 `0.10 m`（鞋底 `+0.009..+0.086 m`、手 `≈+0.11 m`）；6 步原生闭环、A/B 单杆与其他舞台保持 `7.09` 原点不变；同步 2 项单测断言与 `docs/club-dancer-animations.md` §19.1。
 - 校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `2F7712A0357CA400FED6302F2DFDEBD6B911CF166A637EFBE764963525B8369C`，25 个动画包一致。
+
+## 三舞台高度核验与 D 段抬升真正生效
+- 从 `tw10_04_strpclb_01.zdr` 模型、`nm19_clb_1_bespoke` 放置、原生 `.zas` 根与 `visf.log` 实机遥测交叉核验：Delights 主地板 `6.688`（male ped 中心 `7.44`）、大舞台甲板 `7.090`（`stage_z=7.09`、三杆 ped 中心 `8.080`、`96dbaeb9.zas` 根 `8.116=7.090+1.0256`）、小舞台甲板 `7.107`（`10a93a2d.zas` 根 `8.071=7.107+0.9819`）；JOH 1F 主舞台 `3.087`（ped `4.052`、`455fc85f.zas` 根 `2.882`）、2F VIP `5.62..5.925`。`8.07/8.08/8.116` 都是台上 ped 中心，不是甲板。
+- 实机 `visf.log` 证明 `+0.10 m` 的 `origin_z_offset` 只抬了 `above_floor`（`0.968→1.068`），而 `pelvis_d.z=-1.482`、`toe_above=-0.00835`、`foot_above=-0.02150` 逐位不变：`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` 把 scripted scene root Z 重锚回物理甲板。
+- 修复：`BIG_STAGE_D_Z_LIFT` `0.10→0.14 m`，并由共享 `big_stage_d_needs_direct_root` 在 `escort` 与 Jason 侧 `lucia_stage` 对 `poled1_flourish_1_ped_00` 关闭 `EXTRACT_INITIAL_OFFSET`、直接按 `origin + mover` 放置；6 步闭环（不含 D clip）、A/B 单杆与其他舞台均不变。同步 `docs/club-dancer-animations.md` §19.2 与单测断言。
+- 校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `D43C83A00A42DE3EBE55B2FDB51C303CD40A35BCACD341173C41E3844861825A`，25 个动画包一致。
+
+## direct-root 补回帧 0 mover，修复 D 段反而更低
+- 实机 `visf.log` 2027-01-01T01:56:21：关闭 `EXTRACT_INITIAL_OFFSET` 但未补偿帧 0 mover 时，`ent_d` 漂 `(1.526,-0.081)`、`above_floor=0.082`、`foot_above=-0.9521`（比 `-0.0215` 更低约 0.93 m）。
+- `compute_native_pole_origin` 对 `big_stage_d_needs_direct_root` 的 clip 在 origin XY 补 `R(scene_yaw)*m`、origin Z 加 `m.z=1.0256`，`origin.z=8.2556`、返回 `extract=false`；仅作用 `POLE_MOVES[20]` 单杆 D，其他舞台/闭环不变。`docs/club-dancer-animations.md` §19.3 同步。
+- 校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `EF9EAE674DD58661C47E4EFBB55F8AC078E14FBC724AC0AAD109A4BA6CE90A2D`，25 个动画包一致。
+- 注：以上两节为本轮排错中间态，最终定论以「D 段甲板净空定稿」为准。
+
+## D 段甲板净空定稿（实机确认，临时日志已清理）
+- **XY 定准**：诊断日志证实关闭 `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` 后 native 把 ped 钉在 `origin`（`ent_vs_origin=(0.001,-0.000)`）。因 `P_local = m + grip` 已含帧 0 mover，正确 origin 为 `pole - R(scene_yaw) * (P_local - m) = pole - R * grip`（`ox = px - m.x, oy = py - m.y`），Z 加回 `m.z`：`origin.z = 7.09 + 1.0256 = 8.1156`。实机 `ent_vs_pole=(0.241,0.407)`、距杆 0.473 m。`BIG_STAGE_D_Z_LIFT` 最终归 `0.0`。
+- **Z 生效路径**：实机证实 `origin.z` 只抬 ped 缓存（`ent.z 8.197→8.397`），骨骼读数逐位不动。最终在已挂钩的 `crSkeleton::PoseAndUpdateFused`（`animation/skeleton/mod.rs::apply_big_stage_d_bone_lift`）末尾，仅对正在播 `poled1_flourish_1_ped_00` 的 ped，把所有有效骨骼对象矩阵的 `trans.z`（`obj + 0x18`）统一加 `BIG_STAGE_D_BONE_LIFT = 0.20 m`。因 native 已合成父子层级，这是刚性整体上移（旋转/缩放/相对骨骼不变、不累积、不碰实体碰撞与 origin）；守卫为 `SKEL_Pelvis` 世界 Z 在 `6.0..9.0`、四元数归一化 `0.9..1.1`、平移有限且 `|z|<100`。错写 `+0x38` 曾导致身体变形，已彻底回退。
+- **生命周期与范围**：每帧 `escort::handle_in_dance_controls` 与 Jason 侧 `lucia_stage::step_move` 按当前 clip 绑定/清除 `BIG_STAGE_D_LIFT_PED`；6 步原生闭环、A/B 单杆、其他舞台均不受影响。已删除全部 `[pole-dbg]` / `[pole-dbg-hook]` 临时日志、`PoleDbgInfo`、`debug_scripted_anim_origin_locked` 与密集采样，并修正 `docs/club-dancer-animations.md` §19.3–§19.4。
+- 校验：`scripts\check.ps1` **116 passed / 0 failed / 0 ignored**；部署至 `Larp\bin`，`visf-vise.asi` SHA256 `F8F8EA395148A7FC07F3C5DAC425D08E839CF1CE572D087CFE5C853CCEC592A4`，25 个动画包一致。

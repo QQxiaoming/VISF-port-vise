@@ -153,9 +153,19 @@ const DELIGHTS_BIG_STAGE_GRIPS: &[(&str, f32, f32)] = &[
 /// relative to the native scene root (median `-0.034 m`), while its hands sit `+0.010..+0.019 m`
 /// — i.e. the bone-level `toe0 ≈ -1.016` understates the sole penetration because the foot is
 /// rotated heel-down. The three high-pole flourishes clear the same root by `+0.071..+0.093 m`.
-/// Lifting only `POLE_MOVES[20]`'s scene origin by `0.10 m` puts D's sole at `+0.009..+0.086 m`
-/// (flush with / just above the deck like the other clips) and its low grip `+0.11 m` up the pole.
-pub(crate) const BIG_STAGE_D_Z_LIFT: f32 = 0.10;
+/// Live telemetry proved `origin_pos.z` never reaches the scripted bone root: raising it by
+/// `+0.20 m` lifted only the ped cache (`ent.z 8.197 -> 8.397`) while pelvis/hand/foot bones were
+/// bit-identical. So `origin_pos.z` stays at the authored native scene height (`0.0` offset plus
+/// `m.z` to cancel disabled extraction): `origin.z = 7.09 + 1.0256 = 8.1156`, matching the
+/// extraction-enabled ped height. The actual bone/mesh clearance comes from `BIG_STAGE_D_BONE_LIFT`
+/// applied at pose time in `crSkeleton::PoseAndUpdateFused`.
+pub(crate) const BIG_STAGE_D_Z_LIFT: f32 = 0.0;
+
+/// Rigid pose-time Z lift (metres) applied to the rendered skeleton only while
+/// `poled1_flourish_1_ped_00` plays, so its low grip and rotated shoe soles clear the `7.09` deck.
+/// Offsetting every valid bone object's `trans.z` by the same amount preserves all rotations,
+/// scales and relative bone offsets; native recomputes these matrices on the next pose pass.
+pub(crate) const BIG_STAGE_D_BONE_LIFT: f32 = 0.20;
 
 pub(crate) const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {

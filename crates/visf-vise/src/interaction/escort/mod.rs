@@ -91,7 +91,9 @@ use crate::world::furniture_catalog::FurnitureKind;
 
 mod catalog;
 use catalog::*;
-pub(crate) use catalog::{DELIGHTS_BIG_STAGE_ROUTINE, NativeDanceMove, POLE_MOVES, TWERK_MOVES};
+pub(crate) use catalog::{
+    BIG_STAGE_D_BONE_LIFT, DELIGHTS_BIG_STAGE_ROUTINE, NativeDanceMove, POLE_MOVES, TWERK_MOVES,
+};
 
 // ============================================================================
 // Constants & Verified Native Catalogs
@@ -569,6 +571,16 @@ pub(crate) fn delights_big_stage_step_clip(
         s.looping,
         s.hold_ms,
     )
+}
+
+/// Grounded D flourish needs direct scene-root placement (without
+/// `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`) so its XY stays on the pole; its frame-0 mover
+/// `(-1.8589, 0.0488, 1.0256)` is re-added in `compute_native_pole_origin`
+/// (`origin = pole - R * (P_local - m)`, `+m.z`). Actual bone/mesh deck clearance comes from
+/// `BIG_STAGE_D_BONE_LIFT` applied rigidly to the rendered skeleton during the native pose pass.
+#[inline]
+pub(crate) fn big_stage_d_needs_direct_root(clip_name: &str) -> bool {
+    clip_name == "poled1_flourish_1_ped_00"
 }
 
 /// Maps a native `.zas` scene-local point onto world space using the fixed native root transform.
@@ -1556,8 +1568,9 @@ pub(crate) fn select_open_pole_yaw(
 /// shifted `origin_z` down by ~6 cm on `poled1_flourish_1_ped_00`, sinking Lucia into the floor.
 /// With `P_local.z = 0`, `compute_native_pole_origin` yields `origin_z = floor_z +
 /// mv.origin_z_offset`, matching the native scene root and the dedicated 6-step closed loop. The
-/// standalone low-floor D entry additionally uses `BIG_STAGE_D_Z_LIFT = 0.10` because its rotated
-/// foot mesh reaches below the authored `toe0` bone (see `catalog.rs`).
+/// standalone grounded D flourish (`POLE_MOVES[20]`) keeps `origin_z_offset = 0` and gets its deck
+/// clearance from `BIG_STAGE_D_BONE_LIFT` at pose time, since `origin_pos.z` never reaches the
+/// scripted bone root (see `catalog.rs`).
 #[inline]
 fn pole_grip_scene_local(
     mv: NativeDanceMove,
@@ -1597,17 +1610,28 @@ pub(crate) fn compute_native_pole_origin(
                 normalize_yaw_rad(eff_yaw)
             };
             let (sy, cy) = scene_yaw_rad.sin_cos();
-            let rx = cy * px - sy * py;
-            let ry = sy * px + cy * py;
-            return (
-                Vec3::new(
-                    pole_pos.x - rx + nudge_pos.x,
-                    pole_pos.y - ry + nudge_pos.y,
-                    floor_z - pz + mv.origin_z_offset + nudge_pos.z,
-                ),
-                scene_yaw_rad,
-                true,
+            // With `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` native applies `R(scene_yaw) * m` to the
+            // ped root, so `origin = pole - R * P_local` (with `P_local = m + grip`) lands the
+            // ped at `pole - R * grip`. With extraction disabled on the grounded D flourish,
+            // native leaves `m` unapplied and pins the ped at `origin` (live 04:22 telemetry:
+            // `ent_vs_origin=(0.001,-0.000)` while `ent_vs_pole=(1.072,-1.090) = -R*m`).
+            // Therefore the direct-root origin must be `pole - R * (P_local - m) = pole - R * grip`
+            // in XY, i.e. subtract `m` from `P_local` before rotating. Z still adds `m.z` so the
+            // bone root keeps its authored height when extraction is off.
+            let direct = big_stage_d_needs_direct_root(mv.clip);
+            let (ox, oy) = if direct {
+                (px - m.x, py - m.y)
+            } else {
+                (px, py)
+            };
+            let rx = cy * ox - sy * oy;
+            let ry = sy * ox + cy * oy;
+            let origin = Vec3::new(
+                pole_pos.x - rx + nudge_pos.x,
+                pole_pos.y - ry + nudge_pos.y,
+                floor_z - pz + mv.origin_z_offset + if direct { m.z } else { 0.0 } + nudge_pos.z,
             );
+            return (origin, scene_yaw_rad, !direct);
         }
         // `scene_pole_from_clip_init` anchors are resolved into `mv.scene_pole_local` by
         // `pole_grip_scene_local` at dispatch time. If the live clip has no table entry, the
@@ -5590,6 +5614,17 @@ fn handle_in_dance_controls(
     just_started_pole: bool,
     just_started_twerk: bool,
 ) {
+    // Bind the D-flourish root lift on every in-dance frame, not only in `pump_tid0_locked`
+    // (which is gated by `HAS_SCRIPT_WORK` and stops running while the authored clip plays).
+    let d_lift_bound = st.dance_mode != DanceMode::None
+        && st
+            .active_anim
+            .is_some_and(|(_, clip_hash)| clip_hash == joaat32("poled1_flourish_1_ped_00"));
+    crate::animation::skeleton::BIG_STAGE_D_BONE_LIFT_BITS
+        .store(BIG_STAGE_D_BONE_LIFT.to_bits(), Ordering::Release);
+    crate::animation::skeleton::BIG_STAGE_D_LIFT_PED
+        .store(if d_lift_bound { player } else { 0 }, Ordering::Release);
+
     if st.dance_mode != DanceMode::None && !just_started_pole && !just_started_twerk {
         // Ensure script-thread native pole camera keeps ticking every frame while on a pole.
         if matches!(st.dance_mode, DanceMode::Pole { .. }) {
@@ -7552,6 +7587,11 @@ pub unsafe fn pump_tid0_locked(now_ms: u64) {
                                 mv,
                             )
                         };
+                        // The grounded D flourish disables extraction so the pose-time bone lift
+                        // takes effect; `compute_native_pole_origin` compensates its frame-0 mover
+                        // XY/Z so the ped lands on the authored pole.
+                        let use_extract =
+                            use_extract && !big_stage_d_needs_direct_root(req.clip_name);
                         let flags1 = ANIM_FLAG_OVERRIDE_PHYSICS
                             | ANIM_FLAG_USE_KINEMATIC_PHYSICS
                             | ANIM_FLAG_NOT_INTERRUPTABLE
@@ -8044,9 +8084,15 @@ mod tests {
             DELIGHTS_BIG_STAGE_NATIVE_ORIGIN,
             Vec3::new(-6374.585, 3558.525, 7.09)
         );
-        // Model-skinned standalone low-floor D clip needs a +0.10 m scene lift; the 6-step
-        // native loop itself stays anchored at 7.09.
-        assert!((BIG_STAGE_D_Z_LIFT - 0.10).abs() < 0.001);
+        // Skinned grounded D move (POLE_MOVES[20]) keeps origin_z_offset = 0 and lifts its
+        // skeleton root object by +0.20 m during the native pose pass.
+        assert!(BIG_STAGE_D_Z_LIFT.abs() < 0.001);
+        assert!((BIG_STAGE_D_BONE_LIFT - 0.20).abs() < 0.001);
+        assert!(big_stage_d_needs_direct_root("poled1_flourish_1_ped_00"));
+        for step in 0..6 {
+            let (_, _, _, clip_name, _, _) = delights_big_stage_step_clip(step);
+            assert!(!big_stage_d_needs_direct_root(clip_name));
+        }
         assert_eq!(DELIGHTS_BIG_STAGE_STEP_MOVERS.len(), 6);
         for i in 0..6 {
             let (_, end) = DELIGHTS_BIG_STAGE_STEP_MOVERS[i];
@@ -8108,13 +8154,51 @@ mod tests {
                 Some(mover),
                 mv,
             );
-            assert!(extract, "{clip}: extract initial offset must stay enabled");
-            assert!(
-                (origin.z - (DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z + expected_lift)).abs() < 0.001,
-                "{clip}: origin.z {:.4} must match native scene root + {:.4}",
-                origin.z,
-                expected_lift
-            );
+            if clip == "poled1_flourish_1_ped_00" {
+                assert!(
+                    !extract,
+                    "{clip}: direct root must disable offset extraction"
+                );
+                assert!(
+                    (origin.z - (7.09 + expected_lift + mover.z)).abs() < 0.001,
+                    "{clip}: origin.z {:.4} must add back mover.z {:.4}",
+                    origin.z,
+                    mover.z
+                );
+                // Live 04:22 telemetry: with extraction disabled native pins the ped at `origin`
+                // instead of applying `R(scene_yaw) * m`, so origin XY must add that exact vector
+                // to the extraction-enabled baseline (which already had `R * m` applied by native).
+                let base_mv = NativeDanceMove {
+                    clip: "polea_flourish_1_ped_00",
+                    ..mv
+                };
+                let (base, base_yaw, base_extract) = compute_native_pole_origin(
+                    DELIGHTS_BIG_STAGE_POLES[1],
+                    7.09,
+                    0.0,
+                    Vec3::ZERO,
+                    Some(mover),
+                    base_mv,
+                );
+                assert!(base_extract);
+                let (sy, cy) = base_yaw.sin_cos();
+                let dx = cy * mover.x - sy * mover.y;
+                let dy = sy * mover.x + cy * mover.y;
+                assert!(
+                    (origin.x - (base.x + dx)).abs() < 0.001
+                        && (origin.y - (base.y + dy)).abs() < 0.001,
+                    "{clip}: direct-root origin XY must re-add R(scene_yaw) * mover.xy"
+                );
+                assert!((origin.z - (base.z + mover.z)).abs() < 0.001);
+            } else {
+                assert!(extract, "{clip}: extract initial offset must stay enabled");
+                assert!(
+                    (origin.z - (DELIGHTS_BIG_STAGE_NATIVE_ORIGIN.z + expected_lift)).abs() < 0.001,
+                    "{clip}: origin.z {:.4} must match native scene root + {:.4}",
+                    origin.z,
+                    expected_lift
+                );
+            }
         }
         // Apartment vignette keeps its 1mm-verified pole-base local z (-1.753).
         let apt = POLE_MOVES[1];
