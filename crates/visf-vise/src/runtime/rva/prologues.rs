@@ -1019,4 +1019,5 @@ pub(super) const VERIFIED_PROLOGUES: &[(&str, usize, &[u8])] = &[
         RVA_SET_CZ_GROUP_ALERTED,
         ENTRY_SET_CZ_GROUP_ALERTED,
     ),
+    ("SetPedSweat", RVA_SET_PED_SWEAT, ENTRY_SET_PED_SWEAT),
 ];

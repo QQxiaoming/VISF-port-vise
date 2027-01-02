@@ -33,7 +33,7 @@ mod util;
 mod vise;
 mod world;
 
-use animation::{audio, camera, face, finisher, pack, skeleton, slap, sounds, voice};
+use animation::{audio, camera, face, finisher, pack, skeleton, slap, sounds, sweat, voice};
 use input::{dualsense, gamepad, haptics, keybinds, mouse, stick_look};
 use interaction::{companion, escort, flirt, strip_club, target};
 use people::{outfit_scope, person_capture, strangers, undress};
@@ -2007,6 +2007,7 @@ fn stop_scene(reason: &str) {
     if !was_active {
         return;
     }
+    sweat::clear(&[a0, a1, stopped_guests.map_or(0, |g| g.second.ped)]);
     if reason == "finisher done" {
         let now = now_ms();
         if let Some(g) = stopped_guests {
@@ -2193,6 +2194,13 @@ fn tick_frame() {
             SCENE_START_MS.load(Ordering::Acquire),
         )
     };
+    if active {
+        sweat::tick(
+            now,
+            ambient_started,
+            &[actor0, actor1, guests.map_or(0, |g| g.second.ped)],
+        );
+    }
     if ambient_until != 0 {
         if !ambient::npc::scene::frame(now, dt, actor0, actor1, ambient_until, ambient_started) {
             return;

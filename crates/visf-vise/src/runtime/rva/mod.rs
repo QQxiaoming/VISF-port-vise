@@ -4805,6 +4805,32 @@ pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
     unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
 }
 
+/// Scripted ped sweat override via the title's own `PED::SET_PED_SWEAT` native handler
+/// (`0x1404BDA790`, hash `0xA69C82E0D84FBFA0`), dispatched through VISE's `invoke_native` on
+/// the active script thread. The native takes a 16-byte `EntityRef16` handle (two 64-bit slots)
+/// and an IEEE-754 `f32` sweat level; Delights Show Night uses `40/70/100` for visible dance
+/// sweat. Negative `sweat` calls `PED::_CLEAR_PED_SWEAT` to restore automatic sweating.
+/// Must run inside VISE's script tick (`on_vise_tick`) WITHOUT `RVA_NATIVES_LOCK`: VISE supplies
+/// the native call frame itself, and acquiring the game's native lock there inverts lock order.
+pub unsafe fn set_ped_sweat_native(ped: usize, sweat: f32) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) || !check_bytes(b + RVA_SET_PED_SWEAT, ENTRY_SET_PED_SWEAT) {
+        return false;
+    }
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    if sweat < 0.0 {
+        crate::vise::call_game_native(NATIVE_CLEAR_PED_SWEAT, &[r.0[0], r.0[1]]).is_ok()
+    } else {
+        crate::vise::call_game_native(
+            NATIVE_SET_PED_SWEAT,
+            &[r.0[0], r.0[1], sweat.to_bits() as u64],
+        )
+        .is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

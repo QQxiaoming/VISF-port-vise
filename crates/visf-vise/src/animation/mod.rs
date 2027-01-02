@@ -10,4 +10,5 @@ pub(crate) mod pack;
 pub(crate) mod skeleton;
 pub(crate) mod slap;
 pub(crate) mod sounds;
+pub(crate) mod sweat;
 pub(crate) mod voice;

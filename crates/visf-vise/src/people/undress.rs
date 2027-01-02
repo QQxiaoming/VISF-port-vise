@@ -2353,6 +2353,35 @@ pub fn request_force_idle_motion(ped: usize) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
+/// Queues a `PED::SET_PED_SWEAT` override (non-negative; Delights uses `40/70/100`) or a
+/// `PED::_CLEAR_PED_SWEAT` restore (`< 0.0`). Deliberately uses its own queue and NEVER enters
+/// `STATE`: VISE's `invoke_native` runs on the script tick without `RVA_NATIVES_LOCK`, and taking
+/// `STATE` inside the VISE tick callback would invert lock order and deadlock the game thread.
+static SWEAT_CMDS: Mutex<VecDeque<(usize, f32)>> = Mutex::new(VecDeque::new());
+static SWEAT_HAS_WORK: AtomicBool = AtomicBool::new(false);
+
+pub fn request_set_ped_sweat(ped: usize, sweat: f32) {
+    if ped == 0 {
+        return;
+    }
+    let Ok(mut q) = SWEAT_CMDS.lock() else { return };
+    q.push_back((ped, sweat));
+    SWEAT_HAS_WORK.store(true, Ordering::Release);
+}
+
+/// Drains queued sweat overrides on the VISE script tick (`on_vise_tick` -> `Core::dispatch`),
+/// the only context where `host.invoke_native` is valid. Must NOT hold `RVA_NATIVES_LOCK`.
+pub(crate) fn pump_sweat_natives() {
+    if !SWEAT_HAS_WORK.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(mut q) = SWEAT_CMDS.lock() else { return };
+    SWEAT_HAS_WORK.store(false, Ordering::Release);
+    for (ped, sweat) in q.drain(..) {
+        let _ = unsafe { crate::runtime::rva::set_ped_sweat_native(ped, sweat) };
+    }
+}
+
 /// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 /// Every mod message replaces the one before it straight away instead of waiting in line.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {

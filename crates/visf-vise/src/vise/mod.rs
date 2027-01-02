@@ -304,6 +304,32 @@ fn native_call(host: &HostState, hash: u64, stack_hash: u64) -> Option<NativeCtx
     (status == VISE_OK).then_some(call)
 }
 
+/// Invokes a hash-addressed game native with caller-populated 64-bit argument slots on the
+/// active script thread (`register_tick`). Each slot maps to one 8-byte RAGE script stack cell;
+/// 16-byte entity handles span two consecutive slots (`lo`, `hi`) and floats are bit-cast into
+/// the low 32 bits of one slot. See `VISE/docs/natives-abi-1.1.md`.
+pub(crate) fn call_game_native(hash: u64, args: &[u64]) -> Result<(), Status> {
+    let host = HOST.get().ok_or(VISE_ERR_UNAVAILABLE)?;
+    if args.len() > 32 {
+        return Err(VISE_ERR_INVALID_ARG);
+    }
+    let mut call = NativeCtx {
+        size: std::mem::size_of::<NativeCtx>() as u32,
+        arg_count: args.len() as u32,
+        return_count: 0,
+        flags: 0,
+        args: [0; 32],
+        returns: [0; 4],
+    };
+    call.args[..args.len()].copy_from_slice(args);
+    let status = unsafe { (host.invoke_native)(host.ctx as *mut c_void, hash, &mut call) };
+    if status == VISE_OK {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
 /// Return slots from a VISE built-in native, preserving the host's `return_count`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BuiltinReturns {
@@ -962,6 +988,8 @@ unsafe extern "C" fn on_vise_tick(_user: *mut c_void, _dt_seconds: f64) {
     // VISE dispatches tick callbacks from the `scrThread_interp` inline hook, where
     // `TLS + 0x1478` holds a live `CGameScriptHandler*`. That is the safe replacement for our
     // former `RVA_UNLOCK` detour for REQUEST_ANIM_DICT / PTFX streaming (all dance clips).
+    // `invoke_native` is valid only here (inside `Core::dispatch`), without `RVA_NATIVES_LOCK`.
+    crate::people::undress::pump_sweat_natives();
     crate::pump_script_handler_locked();
     crate::pump_model_outfits(|hash, args| {
         let ret = call_vise_builtin(hash, args)?;

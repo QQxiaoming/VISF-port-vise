@@ -898,6 +898,20 @@ pub const ENTRY_IS_PED_IN_GROUP_OF: &[u8] = &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83
 pub const RVA_REMOVE_PED_FROM_GROUP: usize = 0x04BE_5690;
 pub const ENTRY_REMOVE_PED_FROM_GROUP: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B];
 
+/// `PED::SET_PED_SWEAT` (`0x1404BDA790`, hash `0xA69C82E0D84FBFA0`) — script-VM native handler
+/// taking `(EntityRef16 handle[2 slots], f32 sweat)`. Delights Show Night uses `40/70/100` for
+/// the visible dance sweat; values above `1.0` overdrive RAGE9's water-drip sheet. Must be called
+/// through VISE's `invoke_native` (which builds the `Gta6NativeCallCtx` call frame), never as a
+/// direct C function. Kept as a version-checked sentinel; see `set_ped_sweat_locked`.
+pub const RVA_SET_PED_SWEAT: usize = 0x04BD_A790;
+pub const ENTRY_SET_PED_SWEAT: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x40, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x30, 0x83, 0x79, 0x10, 0x00, 0x48,
+];
+/// Native hashes (VISE `profiles/natives.1.0.2.1.json`):
+/// `PED::SET_PED_SWEAT` and `PED::_CLEAR_PED_SWEAT` (the latter restores automatic sweating).
+pub const NATIVE_SET_PED_SWEAT: u64 = 0xA69C_82E0_D84F_BFA0;
+pub const NATIVE_CLEAR_PED_SWEAT: u64 = 0xEBD9_4156_96AC_CF5C;
+
 /// Verified native in-game companion relationship & non-temporary event blocking RVAs (1.0.2.1):
 /// - `REL_PLAYER_ALLY_HASH = 0xA448_EF1C` (`joaat("REL_PLAYER_ALLY")`, `.rdata 0x1465B0328`):
 ///   used by the game's own `CPedGroup` companion recruitment (`0x1439A702C..0x1439A704E`) and

@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-use crate::animation::{audio, face, finisher, pack, skeleton, sounds, voice};
+use crate::animation::{audio, face, finisher, pack, skeleton, sounds, sweat, voice};
 use crate::people::undress;
 use crate::runtime::rva::{self, entity_world_pos, entity_yaw, is_ped_live};
 use crate::util::math::Vec3;
@@ -261,6 +261,7 @@ pub(crate) fn stop_ambient_scene(male: usize, female: usize, reason: &str) {
     face::clear();
     audio::request_stop_scene_audio();
     voice::clear_scene_cast();
+    sweat::clear(&[male, female]);
     undress::request_restore_all();
     undress::request_unlock_all();
     npc_sex::on_ambient_scene_ended(male, female, reason == "ambient done");
